@@ -20,7 +20,7 @@ Use **Sleep Timer** on iPhone or **Timers** on Android to set a duration. The pl
 
 ## Favourites and result actions
 
-Use a result’s accessibility actions in VoiceOver or TalkBack to add it to **Favourites** or copy its address. On Android, touch and hold a result to open its actions. Finite files also offer a download action.
+Use a result’s accessibility actions in VoiceOver or TalkBack to add it to **Favourites** or copy its address. On Android, touch and hold a result to open its actions. Android also offers Download for finite audio files.
 
 Open **Favourites** from the toolbar to play saved items or pick one at random. Use the menu there to import or export an M3U8 playlist. You can move a favourites list between StreamSift on your phone and desktop.
 
