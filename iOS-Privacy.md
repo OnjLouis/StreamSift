@@ -1,0 +1,19 @@
+# StreamSift for iPhone privacy policy
+
+StreamSift does not require an account. It contains no app analytics, advertising SDKs or cross-app tracking. The developer does not collect your searches, listening history or payment information through StreamSift.
+
+## Information on your device
+
+StreamSift keeps your preferences, recent successful searches, saved results, playback position and favourites on your device. These details let you find earlier results and resume playback. StreamSift does not operate a service that synchronises this information. You manage playlists you export and recordings you download in Files.
+
+Use Recent Searches to clear saved searches, or remove a station or track from Favourites. Deleting the app removes its local app data. Files you already exported or saved outside the app stay where you put them.
+
+## When StreamSift connects to the internet
+
+When you search, play audio or download a file, StreamSift connects directly to the relevant directories, sites and media providers. Those services can see ordinary connection information, including your IP address and the address requested. A station directory can also receive the station name or search term you entered. Each provider's own privacy policy applies. Help links open GitHub in your browser. You can also ask Siri to start a search, subject to your Apple settings.
+
+Apple handles optional tips through the App Store. StreamSift uses StoreKit to verify and finish the purchase. The developer does not receive your payment card or account details through the app.
+
+## Support
+
+For help with the app, see the [StreamSift mobile manual](https://github.com/OnjLouis/StreamSift/blob/main/Mobile-Manual.md). For privacy questions or bug reports, contact the developer through the [StreamSift support tracker](https://github.com/OnjLouis/StreamSift/issues). Reports posted there are public.
