@@ -8,7 +8,7 @@ internal sealed partial class MainForm : AppearanceForm
     private const int MinimumWindowHeight = 370;
     private const int MinimumListTextLines = 8;
     private readonly HttpClient client = PublicNetwork.CreateClient(readStreamTitles: true);
-    private readonly ComboBox url = new() { AccessibleName = "Web address or station name", Dock = DockStyle.Fill,
+    private readonly ComboBox url = new() { AccessibleName = "Web address, station or podcast", Dock = DockStyle.Fill,
         DropDownStyle = ComboBoxStyle.DropDown, MaxLength = 4096, MaxDropDownItems = SearchHistory.Capacity };
     private readonly ShortcutButton find = new() { Text = "Find streams and files", ShortcutText = "Ctrl+Enter", AutoSize = true, TabIndex = 1 };
     private readonly ShortcutButton findDirectory = new() { Text = "Look up in radio directory", ShortcutText = "Ctrl+Shift+D", AutoSize = true };
@@ -107,7 +107,12 @@ internal sealed partial class MainForm : AppearanceForm
         support.DropDownItems.Add(historyCommand);
         support.DropDownItems.Add(MenuCommand.Create("GitHub project", () => SafeAction(() => Open("https://github.com/OnjLouis/StreamSift")), Keys.Control | Keys.F1));
         support.DropDownItems.Add(MenuCommand.Create("&Donate", () => SafeAction(() => Open("https://onj.me/donate"))));
-        support.DropDownItems.Add(MenuCommand.Create("&About", () => ShowText("About StreamSift", Program.AboutText)));
+        support.DropDownItems.Add(MenuCommand.Create("&About", () =>
+        {
+            using var dialog = new TextDialog("About StreamSift", Program.AboutText,
+                () => SafeAction(() => Open("https://onj.me/software/")), linkCaption: "Andre's software c&atalogue");
+            dialog.ShowDialog(this);
+        }));
         menus.Items.AddRange([file, actions, BuildFavouritesMenu(), options, support]);
         BuildToolbar();
         MainMenuStrip = menus;
@@ -124,7 +129,7 @@ internal sealed partial class MainForm : AppearanceForm
         entry.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         entry.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         entry.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var urlLabel = new Label { Text = "&Web address or station name:", Anchor = AnchorStyles.Left, AutoSize = true, TabIndex = 0 };
+        var urlLabel = new Label { Text = "&Web address, station or podcast:", Anchor = AnchorStyles.Left, AutoSize = true, TabIndex = 0 };
         url.TabIndex = 1;
         find.TabIndex = 0;
         findDirectory.TabIndex = 1;
@@ -177,7 +182,7 @@ internal sealed partial class MainForm : AppearanceForm
         Controls.Add(toolbar);
         Controls.Add(menus);
 
-        help[url] = "Enter a public website, stream, file or folder address, station name or call sign. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
+        help[url] = "Enter a public website, stream, file or folder address, station name, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
         help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
         help[findDirectory] = "Look up a station name, call sign or website in public radio directories and verify matching streams.";
         help[cancel] = "Stop the current search. You can also press Escape.";
@@ -314,7 +319,7 @@ internal sealed partial class MainForm : AppearanceForm
         if (!hasAddress && !stationSearch)
         {
             SetStatus(mode == SearchMethod.Browser ? "Enter a public HTTP or HTTPS address." :
-                "Enter a public HTTP or HTTPS address, station name or call sign.");
+                "Enter a public HTTP or HTTPS address, station name, call sign or podcast title.");
             status.Focus();
             return;
         }
@@ -339,7 +344,7 @@ internal sealed partial class MainForm : AppearanceForm
         lastSearch = (searchText, requestedMethod);
         UpdateSelection();
         SetStatus(refreshing ? "Refreshing results..." : stationSearch && requestedMethod == SearchMethod.Passive
-            ? "Finding streams..." : StartingSearch(mode));
+            ? "Finding radio or podcasts..." : StartingSearch(mode));
         sounds.SearchStarted(operation.Token);
         url.Enabled = false;
         clearHistoryCommand.Enabled = false;
@@ -357,7 +362,8 @@ internal sealed partial class MainForm : AppearanceForm
         {
             var sequence = new SearchSequence(client, Path.Combine(Preferences.UserDirectory, "Cache"));
             var recentSearches = requestedMethod == SearchMethod.Passive ? history : null;
-            var run = await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches) :
+            var run = await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
+                    includePodcasts: requestedMethod == SearchMethod.Passive) :
                 sequence.FindAsync(searchText, mode, fallback, operation.Token,
                 (method, number) => { if (number > 1) progress.Report(method); }));
             if (closing) return;
@@ -385,13 +391,14 @@ internal sealed partial class MainForm : AppearanceForm
             {
                 SearchMethod.Browser => "Browser-assisted search: ",
                 SearchMethod.Directory => "Radio directory: ",
+                SearchMethod.Podcast => "Podcast Index: ",
                 _ => ""
             };
             var refreshed = refreshing ? "Refresh finished. " : "";
             var summary = found.Stations switch
             {
                 [] when found.EntryWasFileIndex => found.ListingNotice ?? "No supported audio files listed.",
-                [] => "No playable streams or files found.",
+                [] => found.ListingNotice ?? "No playable streams or files found.",
                 [{ IsTrack: true }] => found.EntryWasFileIndex ? "1 track listed." : "1 track found.",
                 [{ IsVideo: true }] => "1 video found.",
                 [_] => "1 stream found.",
@@ -1024,7 +1031,7 @@ internal sealed partial class MainForm : AppearanceForm
             url.TabIndex < buttons.TabIndex && find.TabIndex < findDirectory.TabIndex && findDirectory.TabIndex < cancel.TabIndex &&
             page.TabIndex < results.TabIndex && results.TabIndex < details.TabIndex && details.TabIndex < status.TabIndex &&
             results.Parent == panel && details.Parent == panel && !details.MultiSelect && status.ReadOnly &&
-            results.AccessibilityObject.Name == "Results" && url.AccessibilityObject.Name == "Web address or station name" &&
+            results.AccessibilityObject.Name == "Results" && url.AccessibilityObject.Name == "Web address, station or podcast" &&
             url.DropDownStyle == ComboBoxStyle.DropDown && url.MaxDropDownItems == SearchHistory.Capacity &&
             !clearHistoryCommand.Enabled && url.Items.Count == 0 &&
             find.AccessibilityObject.KeyboardShortcut == "Ctrl+Enter" && cancel.AccessibilityObject.KeyboardShortcut == "Esc" &&

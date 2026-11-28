@@ -98,7 +98,7 @@ import UniformTypeIdentifiers
         window.cancel = { [weak self] in
             self?.escapeMainWindow() ?? false
         }
-        let caption = NSTextField(labelWithString: "Web address or station name:")
+        let caption = NSTextField(labelWithString: "Web address, station or podcast:")
         caption.setAccessibilityServesAsTitleForUIElements([address])
         address.isBezeled = true
         address.target = self
@@ -108,15 +108,15 @@ import UniformTypeIdentifiers
         address.completes = false
         refreshHistory()
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label("Web address or station name", for: address,
-              hint: "Enter a public website, stream, file or folder address, station name or call sign, or choose a recent search.")
+        label("Web address, station or podcast", for: address,
+              hint: "Enter a public website, stream, file or folder address, station name, call sign or podcast title. You can also choose a recent search.")
         find.target = self
         find.action = #selector(findStreams)
         findDirectory.target = self
         findDirectory.action = #selector(findInDirectory)
         cancel.target = self
         cancel.action = #selector(cancelSearch)
-        label("Find Streams and Files", for: find, hint: "Search a public address for streams and files, or find a radio station by name or call sign.")
+        label("Find Streams and Files", for: find, hint: "Search a public address, a station name or call sign, or a podcast title.")
         label("Look Up in Radio Directory", for: findDirectory,
               hint: "Look up a station name, call sign or website in public radio directories and verify matching streams.")
         label("Cancel", for: cancel, hint: "Stop the current search. You can also press Escape.")
@@ -909,9 +909,20 @@ import UniformTypeIdentifiers
     @objc private func openVersionHistory() { NSWorkspace.shared.open(projectURL.appendingPathComponent("releases")) }
     @objc private func donate() { NSWorkspace.shared.open(URL(string: "https://onj.me/donate")!) }
     @objc private func about() {
-        let credits = NSAttributedString(string: "Developed by Andre Louis with help from GPT Codex.",
-                                         attributes: [.foregroundColor: NSColor.labelColor])
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "About StreamSift"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Unknown"
+        alert.informativeText = "Developed by Andre Louis with help from GPT Codex.\nVersion \(version), build \(build)"
+        let close = alert.addButton(withTitle: "Close")
+        close.keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Andre's software catalogue")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(URL(string: "https://onj.me/software/")!)
+            }
+        }
     }
     @objc private func openManual() {
         if let manual = Bundle.main.url(forResource: "Manual", withExtension: "html") { NSWorkspace.shared.open(manual) }

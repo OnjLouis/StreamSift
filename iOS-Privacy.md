@@ -10,7 +10,7 @@ Use Recent Searches to clear saved searches, or remove a station or track from F
 
 ## When StreamSift connects to the internet
 
-When you search or play audio, StreamSift connects directly to the relevant directories, sites and media providers. Those services can see ordinary connection information, including your IP address and the address requested. A station directory can also receive the station name or search term you entered. Each provider's own privacy policy applies. Help links open GitHub in your browser. You can also ask Siri to start a search, subject to your Apple settings.
+When you search or play audio, StreamSift connects directly to the relevant directories, sites and media providers. Those services can see ordinary connection information, including your IP address and the address requested. If a name search finds no playable radio station, StreamSift sends the search term to Podcast Index to look up a public podcast feed. Each provider's own privacy policy applies. Help links open GitHub in your browser. You can also ask Siri to start a search, subject to your Apple settings.
 
 Apple handles optional tips through the App Store. StreamSift uses StoreKit to verify and finish the purchase. The developer does not receive your payment card or account details through the app.
 

@@ -100,7 +100,7 @@ void Require(bool condition, string message)
 var fallbackUri = new Uri("https://radio.example/live");
 var fallbackHit = new SearchResult([new Station("Verified", fallbackUri, "MP3", 128, fallbackUri, false)], 2, 0, false);
 var fallbackMiss = new SearchResult([], 3, 1, true);
-foreach (var first in Enum.GetValues<SearchMethod>())
+foreach (var first in new[] { SearchMethod.Passive, SearchMethod.Browser, SearchMethod.Directory })
 {
     var order = new List<SearchMethod>();
     var result = await SearchSequence.RunAsync(first, true, (_, _) => Task.FromResult(order.Count == 3 ? fallbackHit : fallbackMiss),
@@ -1022,6 +1022,57 @@ try
     var warmXiph = await lookup.FindByNameAsync("xiph only radio", CancellationToken.None);
     Require(warmXiph.Stations.Count == 1 && handler.Seen.Skip(beforeWarmXiph).SequenceEqual([xiphMount]),
         "Reuse the public Icecast catalogue cache and keep station queries local.");
+    const string podcastSearch = "https://api.podcastindex.org/search?term=Stroonge%20Cast&limit=12";
+    const string namedPodcastFeed = "https://podcast.example/stroongecast/feed.xml";
+    handler.Text(podcastSearch, """
+        {"resultCount":3,"results":[
+          {"collectionName":"StroongeCast Trailer Show","kind":"podcast","feedUrl":"https://podcast.example/unrelated.xml"},
+          {"collectionName":"StroongeCast","kind":"podcast","feedUrl":"http://127.0.0.1/private.xml"},
+          {"collectionName":"STROONGECAST","kind":"podcast","feedUrl":"https://podcast.example/stroongecast/feed.xml"}
+        ]}
+        """, "application/json");
+    handler.Text(namedPodcastFeed, """
+        <rss version="2.0"><channel><title>StroongeCast</title>
+          <item><title>Episode 2</title><enclosure url="second.mp3" type="audio/mpeg" length="220"/></item>
+          <item><title>Episode 1</title><enclosure url="first.mp3" type="audio/mpeg" length="110"/></item>
+        </channel></rss>
+        """, "application/rss+xml");
+    var names = new SearchSequence(fixtureClient, directoryCache.FullName);
+    int beforePodcast = handler.Seen.Count;
+    var namedPodcast = await names.FindStationAsync("Stroonge Cast", CancellationToken.None, preferHttpsPlayback: true, includePodcasts: true);
+    Require(namedPodcast.Method == SearchMethod.Podcast && namedPodcast.Result is { EntryWasFileIndex: true, PreferListedOrder: true, Requests: 2 } &&
+        namedPodcast.Result.Stations is [{ Name: "Episode 2", IsTrack: true }, { Name: "Episode 1", IsTrack: true }] &&
+        namedPodcast.Result.Stations.All(episode => episode.FoundOn.AbsoluteUri == namedPodcastFeed) &&
+        handler.Seen.Skip(beforePodcast).SequenceEqual([podcastSearch, namedPodcastFeed]),
+        "When radio has no match, list episodes from the exact podcast title's public feed in feed order.");
+
+    int beforeRadioOnly = handler.Seen.Count;
+    var radioOnly = await names.FindStationAsync("Stroonge Cast", CancellationToken.None);
+    Require(radioOnly.Method == SearchMethod.Directory && radioOnly.Result.Stations.Count == 0 &&
+        handler.Seen.Count == beforeRadioOnly, "The dedicated radio lookup never sends a name to Podcast Index.");
+    var radioFirst = await names.FindStationAsync("Xiph only radio", CancellationToken.None, includePodcasts: true);
+    Require(radioFirst.Method == SearchMethod.Directory && radioFirst.Result.Stations is [{ Name: "Xiph only radio" }] &&
+        handler.Seen.Skip(beforeRadioOnly).SequenceEqual([xiphMount]), "A verified radio match wins without an online podcast query.");
+
+    handler.Redirect(namedPodcastFeed, "http://podcast.example/stroongecast/feed.xml");
+    int beforeInsecurePodcast = handler.Seen.Count;
+    var insecurePodcast = await names.FindStationAsync("Stroonge Cast", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true);
+    Require(insecurePodcast.Result.Stations.Count == 0 && insecurePodcast.Result.Unreachable == 1 &&
+        handler.Seen.Skip(beforeInsecurePodcast).SequenceEqual([podcastSearch, namedPodcastFeed]),
+        "A mobile podcast search never follows an insecure feed redirect.");
+
+    handler.Redirect(podcastSearch, "https://unrelated.example/collect");
+    int beforeIndexRedirect = handler.Seen.Count;
+    var redirectedIndex = await names.FindStationAsync("Stroonge Cast", CancellationToken.None, includePodcasts: true);
+    Require(redirectedIndex.Result.Stations.Count == 0 && redirectedIndex.Result.Unreachable == 1 &&
+        redirectedIndex.Result.ListingNotice == "Podcast Index lookup could not finish." &&
+        handler.Seen.Skip(beforeIndexRedirect).SequenceEqual([podcastSearch]),
+        "Do not forward a search term to an unexpected provider or treat a failed index response as a result.");
+    Require(SearchSequence.CanSearchStation("Wait Wait... Don’t Tell Me!") &&
+        !SearchSequence.CanSearchStation("https://127.0.0.1/path"),
+        "Recognize a podcast title with ordinary punctuation without turning a private address into a name search.");
+
     var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v1.json.gz");
     var previousXiph = File.ReadAllBytes(xiphCache);
     File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));

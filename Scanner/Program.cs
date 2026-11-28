@@ -7,6 +7,7 @@ static string Argument(SearchMethod method) => method switch
 {
     SearchMethod.Browser => "--browser-json",
     SearchMethod.Directory => "--directory-json",
+    SearchMethod.Podcast => "--podcast-json",
     _ => "--json"
 };
 
@@ -65,7 +66,8 @@ var lines = new string(input, 0, length).TrimEnd('\r', '\n').Split('\n');
 var searchText = lines[0].TrimEnd('\r');
 if (searchText.Length > SearchLength || lines.Length > HistoryEntries + 1 ||
     lines.Skip(1).Any(line => line.TrimEnd('\r').Length > HistoryEntryLength)) return 3;
-var recentSites = method == SearchMethod.Passive ? lines.Skip(1).Select(line => line.TrimEnd('\r')) : null;
+bool includePodcasts = method == SearchMethod.Passive;
+var recentSites = includePodcasts ? lines.Skip(1).Select(line => line.TrimEnd('\r')) : null;
 bool nameInput = SearchSequence.CanSearchStation(searchText);
 bool hasAddress = PublicNetwork.TryInput(searchText, out _) && !nameInput;
 bool stationSearch = nameInput && method != SearchMethod.Browser;
@@ -82,7 +84,7 @@ SearchRun run;
 try
 {
     var sequence = new SearchSequence(client);
-    run = stationSearch ? await sequence.FindStationAsync(searchText, cancellation.Token, recentSites) :
+    run = stationSearch ? await sequence.FindStationAsync(searchText, cancellation.Token, recentSites, includePodcasts: includePodcasts) :
         await sequence.FindAsync(searchText, method, fallback, cancellation.Token, (next, number) =>
     {
         if (number > 1)

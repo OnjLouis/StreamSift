@@ -113,7 +113,7 @@ struct SearchResult: Decodable {
         let caption: String
         switch count {
         case 0 where entryWasFileIndex == true: caption = listingNotice ?? "No supported audio files listed."
-        case 0: caption = "No playable streams or files found."
+        case 0: caption = listingNotice ?? "No playable streams or files found."
         case 1 where entryWasFileIndex == true: caption = "1 track listed."
         case 1 where stations[0].isVideo == true: caption = "1 video found."
         case 1: caption = stations[0].isTrack == true ? "1 track found." : "1 stream found."
@@ -147,7 +147,7 @@ enum StreamError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidAddress: return "Enter a public HTTP or HTTPS address, station name or call sign."
+        case .invalidAddress: return "Enter a public HTTP or HTTPS address, station name, call sign or podcast title."
         case .browserAddress: return "Enter a public HTTP or HTTPS address."
         case .search: return "Search could not finish. Check the address or try again."
         case .browserRequired: return "Find with Browser requires Chrome or Microsoft Edge."
@@ -161,13 +161,14 @@ enum StreamError: LocalizedError {
 }
 
 enum SearchMode: String, Codable {
-    case passive = "--json", browser = "--browser-json", directory = "--directory-json"
+    case passive = "--json", browser = "--browser-json", directory = "--directory-json", podcast = "--podcast-json"
 
     var starting: String {
         switch self {
         case .passive: return "Checking the address..."
         case .browser: return "Searching with a temporary browser..."
         case .directory: return "Checking public radio directories..."
+        case .podcast: return "Looking up podcasts..."
         }
     }
 
@@ -176,6 +177,7 @@ enum SearchMode: String, Codable {
         case .passive: return .search
         case .browser: return .browserSearch
         case .directory: return .directorySearch
+        case .podcast: return .search
         }
     }
 
@@ -184,6 +186,7 @@ enum SearchMode: String, Codable {
         case .passive: return ""
         case .browser: return "Browser-assisted search: "
         case .directory: return "Radio directory: "
+        case .podcast: return "Podcast Index: "
         }
     }
 }

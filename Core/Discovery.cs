@@ -58,6 +58,52 @@ public sealed class Discovery(HttpClient client)
         CancellationToken cancel, IProgress<int>? progress = null, bool preferHttpsPlayback = false) =>
         FindCoreAsync(start, candidates, cancel, progress, preferHttpsPlayback: preferHttpsPlayback);
 
+    internal async Task<FileIndex?> FindPodcastFeedAsync(Uri address, bool preferHttpsPlayback, Action count,
+        CancellationToken cancel)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(RequestLimit);
+        var token = deadline.Token;
+        using var response = await Fetch(address, count, token, requireHttps: preferHttpsPlayback);
+        response.EnsureSuccessStatusCode();
+        var final = response.RequestMessage?.RequestUri ?? address;
+        await using var body = await response.Content.ReadAsStreamAsync(token);
+        var content = await Read(body, MetadataLimit + 1, token);
+        if (content.Length > MetadataLimit)
+            return new([], true, PreferListedOrder: true, Notice: "The podcast feed is too large to read.");
+        var listing = PodcastFeed.Read(content, final, final, token);
+        if (listing == null) return null;
+        if (preferHttpsPlayback)
+            listing = listing with { Tracks = listing.Tracks.Where(track => track.Url.Scheme == Uri.UriSchemeHttps).ToArray() };
+        return await PublicTrackHostsAsync(listing, final, token);
+    }
+
+    private static async Task<FileIndex> PublicTrackHostsAsync(FileIndex listing, Uri document, CancellationToken token)
+    {
+        const int HostLimit = 16;
+        const int LookupTimeoutSeconds = 2;
+        bool NeedsLookup(Uri address) => address.IdnHost != document.IdnHost && address.HostNameType == UriHostNameType.Dns;
+        var hosts = listing.Tracks.Where(track => NeedsLookup(track.Url)).Select(track => track.Url.IdnHost)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(HostLimit + 1).ToArray();
+        if (hosts.Length == 0) return listing;
+
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
+        lookup.CancelAfter(TimeSpan.FromSeconds(LookupTimeoutSeconds));
+        var verified = await Task.WhenAll(hosts.Take(HostLimit).Select(async host =>
+        {
+            try { return await PublicNetwork.ArePublicMediaHostsAsync([host], lookup.Token) ? host : null; }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
+        }));
+        var publicHosts = verified.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var tracks = listing.Tracks.Where(track => !NeedsLookup(track.Url) || publicHosts.Contains(track.Url.IdnHost)).ToArray();
+        return listing with
+        {
+            Tracks = tracks,
+            Truncated = listing.Truncated || hosts.Length > HostLimit,
+            Notice = tracks.Length == 0 ? "The listed audio hosts could not be verified as public." : listing.Notice
+        };
+    }
+
     private async Task<SearchResult> FindCoreAsync(Uri start, IEnumerable<Link>? observed,
         CancellationToken cancel, IProgress<int>? progress, Uri? plain = null, bool preferHttpsPlayback = false)
     {
@@ -431,32 +477,6 @@ public sealed class Discovery(HttpClient client)
             Extraction.IsWatchPage(address) || PublicDemos.IsNativeInstruments(address) || SoundsOfChanges.IsPage(address)
                 ? RichPageTextLimit : TextLimit;
 
-        static async Task<FileIndex> PublicTrackHostsAsync(FileIndex listing, Uri document, CancellationToken token)
-        {
-            const int HostLimit = 16;
-            const int LookupTimeoutSeconds = 2;
-            bool NeedsLookup(Uri address) => address.IdnHost != document.IdnHost && address.HostNameType == UriHostNameType.Dns;
-            var hosts = listing.Tracks.Where(track => NeedsLookup(track.Url)).Select(track => track.Url.IdnHost)
-                .Distinct(StringComparer.OrdinalIgnoreCase).Take(HostLimit + 1).ToArray();
-            if (hosts.Length == 0) return listing;
-
-            using var lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
-            lookup.CancelAfter(TimeSpan.FromSeconds(LookupTimeoutSeconds));
-            var verified = await Task.WhenAll(hosts.Take(HostLimit).Select(async host =>
-            {
-                try { return await PublicNetwork.ArePublicMediaHostsAsync([host], lookup.Token) ? host : null; }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
-            }));
-            var publicHosts = verified.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var tracks = listing.Tracks.Where(track => !NeedsLookup(track.Url) || publicHosts.Contains(track.Url.IdnHost)).ToArray();
-            return listing with
-            {
-                Tracks = tracks,
-                Truncated = listing.Truncated || hosts.Length > HostLimit,
-                Notice = tracks.Length == 0 ? "The listed audio hosts could not be verified as public." : listing.Notice
-            };
-        }
-
         async Task VerifyServerAsync(ServerListing listing)
         {
             bool limited = listing.Truncated;
@@ -602,7 +622,7 @@ public sealed class Discovery(HttpClient client)
     }
 
     private async Task<HttpResponseMessage> Fetch(Uri uri, Action count, CancellationToken token, string? tuneInId = null,
-        bool followRedirects = true, string? demoGroup = null)
+        bool followRedirects = true, string? demoGroup = null, bool requireHttps = false)
     {
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
@@ -622,6 +642,8 @@ public sealed class Discovery(HttpClient client)
             {
                 if (response.Headers.Location is not Uri location || !PublicNetwork.TryUrl(location.OriginalString, uri, out var next))
                     throw new HttpRequestException("The redirect does not lead to a public HTTP or HTTPS address.");
+                if (requireHttps && next.Scheme != Uri.UriSchemeHttps)
+                    throw new HttpRequestException("The feed redirect does not use HTTPS.");
                 if (tuneInId != null && !TuneIn.TryClean(next, tuneInId, out next))
                     throw new HttpRequestException("The redirect points to a different TuneIn station.");
                 uri = next;
@@ -636,7 +658,7 @@ public sealed class Discovery(HttpClient client)
     private static bool IsAudioType(string type) => type.StartsWith("audio/") &&
         !type.Contains("mpegurl") && !type.Contains("scpls") && !type.Contains("xspf");
 
-    private static async Task<byte[]> Read(Stream source, int cap, CancellationToken token, bool stopOnAudio = false)
+    internal static async Task<byte[]> Read(Stream source, int cap, CancellationToken token, bool stopOnAudio = false)
     {
         using var value = new MemoryStream();
         var buffer = new byte[8192];
