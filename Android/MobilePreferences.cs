@@ -2,6 +2,8 @@ using Android.Content;
 
 namespace StreamSift.Mobile;
 
+internal enum MobileAppearance { System, Light, Dark }
+
 internal sealed class MobilePreferences(Context context)
 {
     private const string SearchHistory = "SearchHistory";
@@ -9,6 +11,17 @@ internal sealed class MobilePreferences(Context context)
     private readonly ISharedPreferences data = context.GetSharedPreferences("stream_sift", FileCreationMode.Private)!;
 
     internal static int[] SkipIntervals { get; } = [5, 10, 30, 60];
+
+    internal MobileAppearance Appearance
+    {
+        get => (MobileAppearance)data.GetInt("Appearance", 0) switch
+        {
+            MobileAppearance.Light => MobileAppearance.Light,
+            MobileAppearance.Dark => MobileAppearance.Dark,
+            _ => MobileAppearance.System
+        };
+        set => data.Edit()!.PutInt("Appearance", (int)value)!.Apply();
+    }
 
     internal bool Sounds
     {

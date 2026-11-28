@@ -428,7 +428,8 @@ public sealed class Discovery(HttpClient client)
         static bool IsAdvertisedFeed(Link source) => source.Kind is LinkKind.PodcastFeed or LinkKind.PodcastSubscription;
 
         static int PageTextLimit(Uri address) =>
-            Extraction.IsWatchPage(address) || PublicDemos.IsNativeInstruments(address) ? RichPageTextLimit : TextLimit;
+            Extraction.IsWatchPage(address) || PublicDemos.IsNativeInstruments(address) || SoundsOfChanges.IsPage(address)
+                ? RichPageTextLimit : TextLimit;
 
         static async Task<FileIndex> PublicTrackHostsAsync(FileIndex listing, Uri document, CancellationToken token)
         {

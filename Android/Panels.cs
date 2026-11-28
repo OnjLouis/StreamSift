@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Views;
 using Android.Widget;
+using AndroidX.Core.Content.PM;
 using static Android.Views.ViewGroup;
 
 namespace StreamSift.Mobile;
@@ -133,6 +134,15 @@ public sealed partial class MainActivity
         content.AddView(interval);
         content.AddView(Text("The skip interval controls both skip buttons in Now Playing."));
         AddHeading(content, "Display");
+        string[] appearanceNames = ["System", "Light", "Dark"];
+        var appearance = preferences.Appearance;
+        content.AddView(Button($"Appearance, {appearanceNames[(int)appearance]}", () =>
+            Choose("Appearance", appearanceNames, (int)appearance, chosen =>
+            {
+                if ((MobileAppearance)chosen == appearance) return;
+                preferences.Appearance = (MobileAppearance)chosen;
+                main.Post(Recreate);
+            })));
         content.AddView(Switch("Show underscores as spaces", preferences.UnderscoresAsSpaces, enabled =>
         {
             playback.SetUnderscoresAsSpaces(enabled);
@@ -142,13 +152,46 @@ public sealed partial class MainActivity
         content.AddView(Button("Check for Updates", () => _ = CheckForUpdateAsync()));
         AddHeading(content, "Support StreamSift");
         content.AddView(Button("Donate", () =>
-        {
-            try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse("https://onj.me/donate"))); }
-            catch (ActivityNotFoundException) { Toast.MakeText(this, "No browser is available.", ToastLength.Short)?.Show(); }
-        }));
+            OpenWebPage("https://onj.me/donate")));
+        AddHeading(content, "Help");
+        content.AddView(Button("Open Manual", () => OpenWebPage(MobileAbout.ManualUrl)));
+        AddHeading(content, "About");
+        AddAbout(content);
         content.AddView(Button("Privacy", () => new AlertDialog.Builder(this).SetTitle("Privacy")!
             .SetMessage(PrivacyNotice.Text)!.SetPositiveButton("Back", (_, _) => { })!.Show()));
-        OpenPanel("Settings", content, settings, showDone: false);
+        var panel = OpenPanel("Settings", content, settings, showDone: false);
+        settingsOpen = true;
+        panel.DismissEvent += (_, _) => settingsOpen = false;
+    }
+
+    private void OpenWebPage(string url)
+    {
+        try { StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url))); }
+        catch (ActivityNotFoundException) { Toast.MakeText(this, "No browser is available.", ToastLength.Short)?.Show(); }
+    }
+
+    private void AddAbout(LinearLayout content)
+    {
+        const string title = "About StreamSift";
+        using var package = PackageManager?.GetPackageInfo(PackageName!, global::Android.Content.PM.PackageInfoFlags.MetaData);
+        var details = Column();
+        details.AddView(Text(MobileAbout.Credit));
+        details.AddView(Text($"Version {package?.VersionName ?? "Unknown"}"));
+        details.AddView(Text($"Build {(package == null ? "Unknown" : PackageInfoCompat.GetLongVersionCode(package).ToString())}"));
+        details.Visibility = ViewStates.Gone;
+
+        var toggle = Button(title, () => details.Visibility =
+            details.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible);
+        void SetDisclosureState()
+        {
+            string state = details.Visibility == ViewStates.Visible ? "Expanded" : "Collapsed";
+            if (OperatingSystem.IsAndroidVersionAtLeast(30)) toggle.StateDescription = state;
+            else toggle.ContentDescription = $"{title}, {state}";
+        }
+        toggle.Click += (_, _) => SetDisclosureState();
+        SetDisclosureState();
+        content.AddView(toggle);
+        content.AddView(details);
     }
 
     private void ShowNowPlaying()

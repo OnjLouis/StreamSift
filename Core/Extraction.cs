@@ -152,6 +152,11 @@ internal static class Extraction
             if (allowFileIndex && (fileIndex = FileIndex.Read(document, page, token)) != null) return;
             if (discoverPageMedia)
             {
+                if (SoundsOfChanges.IsPage(page))
+                {
+                    links.AddRange(SoundsOfChanges.Recordings(document, page, token).Take(MaxPageLinks));
+                    return;
+                }
                 article = document.QuerySelector("meta[property='og:type']")?.GetAttribute("content") == "article";
                 foreach (var demo in PublicDemos.Advertised(document, page))
                     if (seen.Add(demo.Url.AbsoluteUri)) links.Add(demo);

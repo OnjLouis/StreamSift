@@ -1,6 +1,7 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.Media;
 using Android.OS;
 using Android.Views;
@@ -42,6 +43,23 @@ public sealed partial class MainActivity : Activity
     private string summary = "";
     private CancellationTokenSource? search;
     private MediaPlayer? cue;
+    private bool settingsOpen;
+
+    protected override void AttachBaseContext(Context? context)
+    {
+        base.AttachBaseContext(context);
+        if (context == null) return;
+        var mode = new MobilePreferences(context).Appearance;
+        if (mode == MobileAppearance.System) return;
+
+        using var configuration = new Configuration
+        {
+            UiMode = mode == MobileAppearance.Dark ? UiMode.NightYes : UiMode.NightNo
+        };
+        ApplyOverrideConfiguration(configuration);
+    }
+
+    public override Java.Lang.Object? OnRetainNonConfigurationInstance() => new RetainedScreen(this);
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -49,11 +67,38 @@ public sealed partial class MainActivity : Activity
         playback = PlaybackService.For(this);
         preferences = playback.Preferences;
         BuildHome();
-        RestoreResults();
+        if (LastNonConfigurationInstance is RetainedScreen retained)
+        {
+            address.Text = retained.Query;
+            found = retained.Found;
+            view = retained.View;
+            resultsId = retained.ResultsId;
+            focused = retained.Focused;
+            fileIndex = retained.FileIndex;
+            summary = retained.Summary;
+            ApplyResults();
+            firstResume = false;
+            if (retained.SettingsOpen) settings.Post(ShowSettings);
+            else if (focused != null) list.Post(() => FocusResult(focused));
+        }
+        else RestoreResults();
         playback.Changed += UpdatePlayback;
         playback.RevealRelativeItem += ScrollToPlayingRow;
         playback.Failed += Announce;
         UpdatePlayback();
+    }
+
+    // Theme changes recreate the activity. Keep transient queries and results in memory.
+    private sealed class RetainedScreen(MainActivity activity) : Java.Lang.Object
+    {
+        internal readonly string? Query = activity.address.Text;
+        internal readonly Station[] Found = activity.found;
+        internal readonly ResultView View = activity.view;
+        internal readonly Guid ResultsId = activity.resultsId;
+        internal readonly Uri? Focused = activity.focused;
+        internal readonly bool FileIndex = activity.fileIndex;
+        internal readonly string Summary = activity.summary;
+        internal readonly bool SettingsOpen = activity.settingsOpen;
     }
 
     protected override void OnResume()

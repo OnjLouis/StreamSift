@@ -335,6 +335,56 @@ Require(interview.Stations.Count == 2 && interview.Stations.All(track => track.I
     !handler.Seen.Skip(articleBefore).Contains("https://news.example/category.rss"),
     "Find verified audio links and audio elements on the page before choosing an unrelated RSS feed.");
 
+const string soundCatalogue = "https://www.soundsofchanges.eu/sounds/?paged=2";
+const string soundCataloguePage = "https://www.soundsofchanges.eu/sounds/page/2/";
+const string compressorPage = "https://www.soundsofchanges.eu/sound/compressor/";
+const string compressorWav = "https://www.soundsofchanges.eu/soundfiles/test/compressor.wav";
+const string bellMp3 = "https://www.soundsofchanges.eu/soundfiles/test/bell.mp3";
+const string compressorPlayer = """
+    <div class="sound-player"><audio>
+      <source src="/soundfiles/test/compressor.ogg" type="audio/ogg">
+      <source src="/soundfiles/test/compressor.wav" type="audio/wav">
+    </audio></div>
+    """;
+handler.Redirect(soundCatalogue, soundCataloguePage);
+handler.Text(soundCataloguePage, "<title>Sound catalogue</title><!--" + new string(' ', 790000) + """
+    --><div id="sound-filter-results">
+      <article class="sound">
+        <h3><a class="post-title-link" href="/sound/compressor/">Piston Compressor</a></h3>
+    """ + compressorPlayer + """
+      </article>
+      <article class="sound">
+        <h3><a class="post-title-link" href="/sound/bell/">Factory Bell</a></h3>
+        <div class="sound-player"><audio>
+          <source src="https://other.example/soundfiles/test/bell.mp3" type="audio/mpeg">
+          <source src="/soundfiles/test/bell.wav" type="audio/wav">
+          <source src="/soundfiles/test/bell.mp3" type="audio/mpeg">
+        </audio></div>
+      </article>
+      <a href="/sounds/?paged=3">Next page</a>
+    </div>
+    """);
+handler.Audio(compressorWav, "RIFFxxxxWAVE"u8.ToArray(), finite: true);
+handler.Audio(bellMp3, mp3, finite: true);
+var soundBefore = handler.Seen.Count;
+var soundCatalogueResult = await engine.FindAsync(new Uri(soundCatalogue), CancellationToken.None);
+Require(soundCatalogueResult.Stations is
+    [{ Name: "Piston Compressor", IsTrack: true, Format: "WAV" } compressor,
+     { Name: "Factory Bell", IsTrack: true, Format: "MP3" }] && compressor.FoundOn.AbsoluteUri == compressorPage &&
+    handler.Seen.Skip(soundBefore).SequenceEqual([soundCatalogue, soundCataloguePage, compressorWav, bellMp3]),
+    "Read a large Sounds of Changes results page and verify one named, player-compatible track per recording.");
+
+handler.Text(compressorPage, """
+    <main><div><h1 class="wp-block-post-title">Piston Compressor</h1>
+    """ + compressorPlayer + """
+    </div><aside><audio src="/soundfiles/test/bell.mp3"></audio></aside></main>
+    """);
+var soundBeforeDetail = handler.Seen.Count;
+var soundDetail = await engine.FindAsync(new Uri(compressorPage), CancellationToken.None);
+Require(soundDetail.Stations is [{ Name: "Piston Compressor", IsTrack: true, Format: "WAV" }] &&
+    handler.Seen.Skip(soundBeforeDetail).SequenceEqual([compressorPage, compressorWav]),
+    "Find the featured recording on its Sounds of Changes page without probing related recordings.");
+
 const string sonicDemoPage = "https://www.soniccouture.com/en/products/test-demo/";
 const string sonicPlaylist = "https://www.soniccouture.com/mp3player/ajax.php";
 const string sonicDemo = "https://www.soniccouture.com/files/demos/Folder/Vibe%20%231.mp3";
