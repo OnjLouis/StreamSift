@@ -73,6 +73,12 @@ internal sealed class MobilePreferences(Context context)
         set => data.Edit()!.PutFloat("PlaybackVolume", Math.Clamp(value, 0, 1))!.Apply();
     }
 
+    internal float Speed
+    {
+        get => PlaybackSpeed.Normalize(data.GetFloat("PlaybackSpeed", PlaybackSpeed.Normal));
+        set => data.Edit()!.PutFloat("PlaybackSpeed", PlaybackSpeed.Normalize(value))!.Apply();
+    }
+
     internal int SkipSeconds
     {
         get

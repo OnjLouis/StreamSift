@@ -1,6 +1,6 @@
 namespace StreamSift;
 
-public enum SearchMethod { Passive, Browser, Directory }
+public enum SearchMethod { Passive, Browser, Directory, Podcast }
 
 public sealed record SearchRun(SearchResult Result, SearchMethod Method, int Attempts, int FailedMethods);
 
@@ -34,7 +34,8 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
                 System.Globalization.CultureInfo.InvariantCulture, out var frequency) && frequency is >= 76 and <= 108)
             return true;
         return input is { Length: >= 2 and <= 96 } && input.Any(char.IsLetterOrDigit) &&
-            input.All(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c) && !char.IsControl(c) || c is '.' or '-' or '\'' or '&') &&
+            input.All(c => char.IsLetterOrDigit(c) || char.IsWhiteSpace(c) && !char.IsControl(c) ||
+                c is '.' or '-' or '\'' or '&' or '’' or '‘' or '–' or '—' or ',' or '!' or '?' or '(' or ')') &&
             (!input.Contains('.') || input.Any(char.IsWhiteSpace)) &&
             !PublicNetwork.TryInput(input, out _);
     }
@@ -50,7 +51,7 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
     }
 
     public async Task<SearchRun> FindStationAsync(string name, CancellationToken cancel,
-        IEnumerable<string>? recentSearches = null, bool preferHttpsPlayback = false)
+        IEnumerable<string>? recentSearches = null, bool preferHttpsPlayback = false, bool includePodcasts = false)
     {
         if (!CanSearchStation(name)) throw new ArgumentException("Invalid station name.");
         SearchResult? fromWebsite = null;
@@ -65,11 +66,34 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { }
         }
-        var result = await new DirectoryDiscovery(client, cacheDirectory).FindByNameAsync(name, cancel, preferHttpsPlayback).ConfigureAwait(false);
-        return new SearchRun(result with { Requests = result.Requests + (fromWebsite?.Requests ?? 0),
-            Unreachable = result.Unreachable + (fromWebsite?.Unreachable ?? 0),
-            LimitReached = result.LimitReached || (fromWebsite?.LimitReached ?? false) },
-            SearchMethod.Directory, fromWebsite != null ? 2 : 1, 0);
+        int failedMethods = 0;
+        SearchResult radio;
+        try
+        {
+            radio = await new DirectoryDiscovery(client, cacheDirectory).FindByNameAsync(name, cancel, preferHttpsPlayback).ConfigureAwait(false);
+        }
+        catch (HttpRequestException) when (includePodcasts && !cancel.IsCancellationRequested)
+        {
+            radio = new SearchResult([], 0, 1, false);
+            failedMethods = 1;
+        }
+        var attempts = fromWebsite != null ? 2 : 1;
+        radio = radio with { Requests = radio.Requests + (fromWebsite?.Requests ?? 0),
+            Unreachable = radio.Unreachable + (fromWebsite?.Unreachable ?? 0),
+            LimitReached = radio.LimitReached || (fromWebsite?.LimitReached ?? false) };
+        if (!includePodcasts || radio.Stations.Any(station => !preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps))
+            return new SearchRun(radio, SearchMethod.Directory, attempts, failedMethods);
+
+        cancel.ThrowIfCancellationRequested();
+        var podcast = await new PodcastDirectory(client).FindAsync(StationText(name), preferHttpsPlayback, cancel).ConfigureAwait(false);
+        bool foundPodcast = podcast.Stations.Count != 0;
+        var result = foundPodcast ? podcast : radio with { ListingNotice = podcast.ListingNotice };
+        return new SearchRun(result with
+        {
+            Requests = podcast.Requests + radio.Requests,
+            Unreachable = podcast.Unreachable + radio.Unreachable,
+            LimitReached = podcast.LimitReached || radio.LimitReached
+        }, foundPodcast ? SearchMethod.Podcast : SearchMethod.Directory, attempts + 1, failedMethods);
     }
 
     private static Uri? FindRecentSite(string name, IEnumerable<string>? searched)

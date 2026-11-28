@@ -18,13 +18,14 @@ public sealed partial class MainActivity
     private static readonly (int Id, string Label)[] FileActions =
     [
         (Resource.Id.copy_result_url, "Copy URL"),
+        (Resource.Id.open_result_website, "Open in Browser"),
         (Resource.Id.share_result_url, "Share URL"),
         (Resource.Id.download_result, "Download")
     ];
 
     private (int Id, string Label)[] Actions(Station row)
     {
-        var actions = row.IsTrack ? FileActions : FileActions[..2];
+        var actions = row.IsTrack ? FileActions : FileActions[..^1];
         return SessionStore.CanSave(row) ? [.. actions, (Resource.Id.favourite_result,
             playback.Store.IsFavourite(row) ? "Remove from Favourites" : "Add to Favourites")] : actions;
     }
@@ -97,6 +98,11 @@ public sealed partial class MainActivity
             if (clipboard == null) return false;
             clipboard.PrimaryClip = ClipData.NewPlainText("Media URL", row.Url.AbsoluteUri)!;
             Toast.MakeText(this, "URL copied.", ToastLength.Short)?.Show();
+            return true;
+        }
+        if (action == Resource.Id.open_result_website && ResultWebsite.Address(row) is { } address)
+        {
+            OpenWebPage(address.AbsoluteUri);
             return true;
         }
         if (action == Resource.Id.share_result_url)

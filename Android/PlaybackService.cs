@@ -94,12 +94,14 @@ public sealed class PlaybackService : Service
         if (playback.CanNext) actions |= PlaybackState.ActionSkipToNext;
         if (playback.Duration > 0) actions |= PlaybackState.ActionSeekTo;
         session.SetPlaybackState(new PlaybackState.Builder().SetActions(actions)!
-            .SetState(state, playback.Position, playback.State == TransportState.Playing ? 1 : 0)!.Build());
+            .SetState(state, playback.Position, playback.State == TransportState.Playing ? playback.EffectiveSpeed : 0)!.Build());
         string station = playback.StationTitle!;
-        string title = playback.StreamTitle ?? station;
-        string subtitle = playback.StreamTitle != null ? station : item.IsTrack ? "Track" : "Live stream";
+        var tags = playback.TrackInfo;
+        string title = playback.StreamTitle ?? (tags?.Title is { } trackTitle ? playback.Preferences.DisplayName(trackTitle) : station);
+        string subtitle = playback.StreamTitle != null ? station : tags?.Artist ?? tags?.Album ?? (item.IsTrack ? "Track" : "Live stream");
         var metadata = new MediaMetadata.Builder().PutString(MediaMetadata.MetadataKeyTitle, title)!
             .PutString(MediaMetadata.MetadataKeyArtist, subtitle)!;
+        if (tags?.Album is { } album) metadata.PutString(MediaMetadata.MetadataKeyAlbum, album);
         if (playback.Duration > 0) metadata.PutLong(MediaMetadata.MetadataKeyDuration, playback.Duration);
         session.SetMetadata(metadata.Build());
 

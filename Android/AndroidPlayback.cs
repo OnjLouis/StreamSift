@@ -28,6 +28,7 @@ internal sealed partial class AndroidPlayback
     private bool holdingFocus;
     private bool seekOnReady;
     private int stagedPosition;
+    private CancellationTokenSource? trackMetadataRead;
     private bool launchResume;
     private readonly Action tick;
     private SavedPlace? savedPlace;
@@ -42,8 +43,11 @@ internal sealed partial class AndroidPlayback
     internal TransportState State { get; private set; }
     internal bool Active => State is TransportState.Playing or TransportState.Buffering or TransportState.Reconnecting;
     internal string? StreamTitle { get; private set; }
+    internal TrackMetadata? TrackInfo { get; private set; }
+    internal float EffectiveSpeed { get; private set; } = PlaybackSpeed.Normal;
     internal string? StationTitle => Current is { } row ? Preferences.DisplayName(row.Name) : null;
-    internal string? DisplayTitle => StreamTitle == null ? StationTitle : $"{StationTitle}, {StreamTitle}";
+    internal string? DisplayTitle => TrackInfo?.Title is { } title ? Preferences.DisplayName(title) :
+        StreamTitle == null ? StationTitle : $"{StationTitle}, {StreamTitle}";
     internal bool CanPrevious => index > 0 || Current?.IsTrack == true;
     internal bool CanNext => index >= 0 && index + 1 < queue.Length;
     internal int Position => Current?.IsTrack != true ? 0 : !prepared || seekOnReady ? stagedPosition : native?.CurrentPosition ?? stagedPosition;
@@ -398,8 +402,38 @@ internal sealed partial class AndroidPlayback
     private void StartNative()
     {
         if (!Active || native is not { } engine) return;
+        float speed = Preferences.Speed;
+        if (speed != EffectiveSpeed) ApplySpeed(engine, speed);
         engine.Start();
         SetState(TransportState.Playing);
+    }
+
+    internal bool SetSpeed(float speed)
+    {
+        if (Current?.IsTrack != true) return false;
+        speed = PlaybackSpeed.Normalize(speed);
+        // Android starts a prepared player when its speed is set. Defer changes while paused.
+        if (State == TransportState.Playing && native is { } engine && !ApplySpeed(engine, speed)) return false;
+        Preferences.Speed = speed;
+        Changed?.Invoke();
+        return true;
+    }
+
+    private bool ApplySpeed(MediaPlayer engine, float speed)
+    {
+        try
+        {
+            using var parameters = engine.PlaybackParams;
+            if (parameters == null) return false;
+            parameters.SetSpeed(speed);
+            engine.PlaybackParams = parameters;
+            EffectiveSpeed = speed;
+            return true;
+        }
+        catch (Exception error) when (error is Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException)
+        {
+            return false;
+        }
     }
 
     private MediaPlayer CreateFilePlayer()
@@ -415,6 +449,13 @@ internal sealed partial class AndroidPlayback
     {
         native = engine;
         nativeInput = source;
+        if (item.Format.Equals("MP3", StringComparison.OrdinalIgnoreCase))
+        {
+            trackMetadataRead?.Cancel();
+            trackMetadataRead?.Dispose();
+            trackMetadataRead = new CancellationTokenSource();
+            _ = ReadTrackMetadataAsync(item.Url, trackMetadataRead.Token);
+        }
         engine.SeekComplete += (_, _) =>
         {
             if (native != engine) return;
@@ -440,6 +481,18 @@ internal sealed partial class AndroidPlayback
         };
     }
 
+    private async Task ReadTrackMetadataAsync(Uri url, CancellationToken token)
+    {
+        var tags = await Id3TrackMetadata.ReadAsync(url, token).ConfigureAwait(false);
+        if (token.IsCancellationRequested || tags == null) return;
+        main.Post(() =>
+        {
+            if (token.IsCancellationRequested) return;
+            TrackInfo = tags;
+            Changed?.Invoke();
+        });
+    }
+
     private void Complete()
     {
         if (timers.SleepRemaining == TimeSpan.Zero)
@@ -455,8 +508,7 @@ internal sealed partial class AndroidPlayback
         if (Current?.IsTrack == true && Preferences.RepeatFile)
         {
             Seek(0);
-            native?.Start();
-            SetState(TransportState.Playing);
+            StartNative();
             return;
         }
         if (Current?.IsTrack == true && Preferences.AutoAdvance && CanNext && (favouritesQueue || queue[index + 1].IsTrack))
@@ -489,6 +541,11 @@ internal sealed partial class AndroidPlayback
         if (watchStall != null) main.RemoveCallbacks(watchStall);
         reconnect = watchStall = null;
         StreamTitle = null;
+        trackMetadataRead?.Cancel();
+        trackMetadataRead?.Dispose();
+        trackMetadataRead = null;
+        TrackInfo = null;
+        EffectiveSpeed = PlaybackSpeed.Normal;
         var previousRadio = radio;
         radio = null;
         previousRadio?.Release();

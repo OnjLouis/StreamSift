@@ -10,6 +10,7 @@ using Android.Views.InputMethods;
 using Android.Widget;
 using OperationCanceledException = System.OperationCanceledException;
 using Orientation = Android.Widget.Orientation;
+using AndroidX.SwipeRefreshLayout.Widget;
 using static Android.Views.ViewGroup;
 
 namespace StreamSift.Mobile;
@@ -31,6 +32,8 @@ public sealed partial class MainActivity : Activity
     private LinearLayout resultActions = null!;
     private Button previous = null!, playPause = null!, next = null!, nowPlaying = null!;
     private ListView list = null!;
+    private SwipeRefreshLayout refreshLayout = null!;
+    private string? lastSearchInput;
     private ListView? favouritesList;
     private (Uri Url, bool IsTrack)? playingResult;
     private ResultAdapter adapter = null!;
@@ -157,7 +160,7 @@ public sealed partial class MainActivity : Activity
 
         address = new EditText(this)
         {
-            Hint = "Web address or station name",
+            Hint = "Web address, station or podcast",
             InputType = Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationUri,
             ImeOptions = ImeAction.Search,
             Text = preferences.History().FirstOrDefault()
@@ -198,7 +201,10 @@ public sealed partial class MainActivity : Activity
             playback.Select(rows, index);
         }, RememberRow);
         list.Adapter = adapter;
-        root.AddView(list, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
+        refreshLayout = new SwipeRefreshLayout(this) { Enabled = false };
+        refreshLayout.AddView(list, new LayoutParams(LayoutParams.MatchParent, LayoutParams.MatchParent));
+        refreshLayout.Refresh += (_, _) => _ = RefreshResultsAsync();
+        root.AddView(refreshLayout, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
         var searchBar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         searchBar.SetGravity(GravityFlags.CenterVertical);
         searchBar.AddView(address, new LinearLayout.LayoutParams(0, Dp(52), 1));
@@ -252,6 +258,8 @@ public sealed partial class MainActivity : Activity
     {
         if (playback.Store.ReadResults() is not { } saved || !MobilePreferences.CanRemember(saved.Input)) return;
         address.Text = saved.Input;
+        lastSearchInput = saved.Input;
+        refreshLayout.Enabled = true;
         resultsId = saved.Id;
         found = saved.Stations;
         fileIndex = saved.FileIndex;
@@ -270,25 +278,43 @@ public sealed partial class MainActivity : Activity
         await Find();
     }
 
-    private async Task Find()
+    private async Task RefreshResultsAsync()
+    {
+        if (search != null || lastSearchInput is not { } input)
+        {
+            refreshLayout.Refreshing = false;
+            return;
+        }
+        refreshLayout.Refreshing = true;
+        try { await Find(input); }
+        finally { refreshLayout.Refreshing = false; }
+    }
+
+    private async Task Find(string? refreshInput = null)
     {
         if (search != null) return;
-        string input = address.Text?.Trim() ?? "";
+        bool refreshing = refreshInput != null;
+        string input = refreshInput ?? address.Text?.Trim() ?? "";
         bool byName = SearchSequence.CanSearchStation(input);
         bool byUrl = PublicNetwork.TryInput(input, out var url) && url.Scheme == Uri.UriSchemeHttps;
         if (!byName && !byUrl)
         {
-            status.Text = "Enter a public HTTPS address, station name or call sign.";
+            status.Text = "Enter a public HTTPS address, station name, call sign or podcast title.";
             return;
         }
 
-        (GetSystemService(InputMethodService) as InputMethodManager)?.HideSoftInputFromWindow(address.WindowToken, HideSoftInputFlags.None);
-        address.ClearFocus();
+        lastSearchInput = input;
+        refreshLayout.Enabled = true;
+        if (!refreshing)
+        {
+            (GetSystemService(InputMethodService) as InputMethodManager)?.HideSoftInputFromWindow(address.WindowToken, HideSoftInputFlags.None);
+            address.ClearFocus();
+        }
         using var operation = new CancellationTokenSource();
         search = operation;
         recent.Enabled = filter.Enabled = random.Enabled = false;
         UpdateSearchButtons();
-        status.Text = "Searching…";
+        status.Text = refreshing ? "Refreshing results…" : "Searching…";
         Feedback(Resource.Raw.search);
         using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
         var heartbeatToken = heartbeat.Token;
@@ -302,13 +328,16 @@ public sealed partial class MainActivity : Activity
             using var client = PublicNetwork.CreateClient(readStreamTitles: true);
             var result = byName
                 ? (await new SearchSequence(client, Path.Combine(CacheDir!.AbsolutePath, "stations"))
-                    .FindStationAsync(input, operation.Token, preferHttpsPlayback: true)).Result
+                    .FindStationAsync(input, operation.Token, preferHttpsPlayback: true, includePodcasts: true)).Result
                 : await new Discovery(client).FindAsync(url, operation.Token);
             operation.Token.ThrowIfCancellationRequested();
-            found = result.Stations.Where(row => !row.IsVideo && row.Url.Scheme == Uri.UriSchemeHttps).ToArray();
+            var audio = result.Stations.Where(row => !row.IsVideo && row.Url.Scheme == Uri.UriSchemeHttps).ToArray();
+            if (refreshing && audio.Length == 0 && (result.Unreachable > 0 || result.LimitReached))
+                throw new HttpRequestException("Refresh returned no results from an incomplete search.");
+            found = audio;
             fileIndex = result.EntryWasFileIndex;
-            view = ResultView.ForSearch(fileIndex, result.PreferListedOrder);
-            focused = null;
+            view = refreshing ? view.RetainAvailable(found, fileIndex) : ResultView.ForSearch(fileIndex, result.PreferListedOrder);
+            var keepFocus = refreshing ? focused : null;
             summary = found.Length == 0
                 ? result.Stations.Any(row => !row.IsVideo) ? "The audio results only use HTTP. StreamSift needs HTTPS on Android."
                     : result.ListingNotice ?? "No playable HTTPS streams or files found."
@@ -319,19 +348,24 @@ public sealed partial class MainActivity : Activity
             var saved = MobilePreferences.CanRemember(input) ? SavedResults.Capture(input, found, fileIndex) : null;
             resultsId = saved != null && playback.Store.WriteResults(saved) ? saved.Id : Guid.Empty;
             if (saved == null) playback.Store.ClearResults();
-            ApplyResults();
-            focused = rows.FirstOrDefault(SessionStore.CanSave)?.Url;
+            ApplyResults(preserveUnchanged: refreshing);
+            focused = rows.FirstOrDefault(row => row.Url == keepFocus && SessionStore.CanSave(row))?.Url ??
+                rows.FirstOrDefault(SessionStore.CanSave)?.Url;
             SaveBrowse();
-            FocusResult(rows.FirstOrDefault()?.Url);
+            if (refreshing) status.Text = "Refresh finished. " + status.Text;
+            else FocusResult(rows.FirstOrDefault()?.Url);
             Feedback(rows.Length > 0 ? Resource.Raw.done : Resource.Raw.error);
         }
         catch (OperationCanceledException)
         {
-            status.Text = operation.IsCancellationRequested ? "Search cancelled." : "The search timed out.";
+            status.Text = refreshing ? (operation.IsCancellationRequested
+                ? "Refresh cancelled. Previous results kept." : "Refresh timed out. Previous results kept.")
+                : operation.IsCancellationRequested ? "Search cancelled." : "The search timed out.";
         }
         catch (Exception error) when (error is IOException or HttpRequestException or ArgumentException)
         {
-            status.Text = "The search could not finish. Check the address and try again.";
+            status.Text = refreshing ? "Refresh could not finish. Previous results kept."
+                : "The search could not finish. Check the address and try again.";
         }
         finally
         {
@@ -352,11 +386,13 @@ public sealed partial class MainActivity : Activity
         return $"{count} {(count == 1 ? "result" : "results")} found.";
     }
 
-    private void ApplyResults()
+    private void ApplyResults(bool preserveUnchanged = false)
     {
-        rows = view.Apply(found);
+        var nextRows = view.Apply(found);
+        bool changed = !preserveUnchanged || !rows.SequenceEqual(nextRows);
+        rows = nextRows;
         random.Enabled = rows.Length > 0;
-        adapter.NotifyDataSetChanged();
+        if (changed) adapter.NotifyDataSetChanged();
         resultActions.Visibility = found.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
         status.Text = rows.Length == found.Length ? summary : $"{rows.Length} of {found.Length} results shown.";
     }

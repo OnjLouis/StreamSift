@@ -15,6 +15,9 @@ public sealed partial class MainActivity
     private SeekBar? position;
     private bool trackingPosition;
     private Action? refreshPanel;
+    private Button? panelSpeed, panelCommentButton;
+    private TextView? panelComment;
+    private Uri? panelCommentTrack;
 
     private void ShowHistory()
     {
@@ -65,6 +68,7 @@ public sealed partial class MainActivity
         content.AddView(format);
         content.AddView(sort);
         new AlertDialog.Builder(this).SetTitle("Filter and Sort")!.SetView(Scroll(content))!
+            .SetNeutralButton("Refresh Results", (_, _) => _ = RefreshResultsAsync())!
             .SetNegativeButton("Cancel", (_, _) => { })!
             .SetPositiveButton("Apply", (_, _) =>
             {
@@ -178,6 +182,7 @@ public sealed partial class MainActivity
         details.AddView(Text(MobileAbout.Credit));
         details.AddView(Text($"Version {package?.VersionName ?? "Unknown"}"));
         details.AddView(Text($"Build {(package == null ? "Unknown" : PackageInfoCompat.GetLongVersionCode(package).ToString())}"));
+        details.AddView(Button(MobileAbout.CatalogueLabel, () => OpenWebPage(MobileAbout.CatalogueUrl)));
         details.Visibility = ViewStates.Gone;
 
         var toggle = Button(title, () => details.Visibility =
@@ -225,6 +230,18 @@ public sealed partial class MainActivity
         forward.ContentDescription = $"Skip forward {seconds} seconds";
         seekControls.AddView(Bar(back, forward));
         content.AddView(seekControls);
+        panelSpeed = Button("Playback Speed", ChooseSpeed);
+        content.AddView(panelSpeed);
+        var comment = Text("");
+        panelComment = comment;
+        panelCommentButton = Button("Comment", () =>
+        {
+            comment.Visibility = comment.Visibility == ViewStates.Visible ? ViewStates.Gone : ViewStates.Visible;
+            UpdateCommentDisclosure();
+        });
+        content.AddView(panelCommentButton);
+        content.AddView(comment);
+        comment.Visibility = ViewStates.Gone;
 
         var volume = new SeekBar(this) { Max = 100, Progress = (int)Math.Round(preferences.Volume * 100) };
         SliderText(volume, "Playback volume", $"{volume.Progress} percent");
@@ -246,6 +263,9 @@ public sealed partial class MainActivity
             if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
             refreshPanel = null;
             panelStatus = null;
+            panelSpeed = panelCommentButton = null;
+            panelComment = null;
+            panelCommentTrack = null;
             panelPrevious = panelPlay = panelNext = null;
             seekControls = null;
             position = null;
@@ -266,17 +286,59 @@ public sealed partial class MainActivity
             seekControls == null || position == null) return;
         string description = playback.DisplayTitle is { } title
             ? $"{playback.State} {title}" : "Nothing playing";
+        if (playback.TrackInfo?.Details is { } details) description += $"\n{details}";
         if (panelStatus.Text != description) panelStatus.Text = description;
         panelPrevious.Enabled = playback.CanPrevious;
         panelPlay.Enabled = playback.Current != null;
         panelPlay.Text = playback.Active ? "Pause" : "Play";
         panelNext.Enabled = playback.CanNext;
+        UpdateTrackOptions();
         int duration = playback.Duration;
         seekControls.Visibility = duration > 0 ? ViewStates.Visible : ViewStates.Gone;
         if (duration <= 0 || trackingPosition) return;
         position.Max = duration;
         position.Progress = Math.Min(playback.Position, duration);
         SliderText(position, "Playback position", $"{TimeLabel(position.Progress)} of {TimeLabel(duration)}");
+    }
+
+    private void ChooseSpeed()
+    {
+        if (playback.Current?.IsTrack != true) return;
+        var values = PlaybackSpeed.Options.ToArray();
+        float current = playback.State == TransportState.Playing ? playback.EffectiveSpeed : preferences.Speed;
+        Choose("Playback Speed", values.Select(PlaybackSpeed.Label).ToArray(), Array.IndexOf(values, current), chosen =>
+        {
+            if (!playback.SetSpeed(values[chosen]))
+                Toast.MakeText(this, "This playback speed is unavailable.", ToastLength.Short)?.Show();
+            UpdatePanel();
+        });
+    }
+
+    private void UpdateTrackOptions()
+    {
+        if (panelSpeed == null || panelCommentButton == null || panelComment == null) return;
+        var item = playback.Current;
+        panelSpeed.Visibility = item?.IsTrack == true ? ViewStates.Visible : ViewStates.Gone;
+        float rate = playback.State == TransportState.Playing ? playback.EffectiveSpeed : preferences.Speed;
+        string title = $"Playback Speed · {PlaybackSpeed.Label(rate)}";
+        if (panelSpeed.Text != title) panelSpeed.Text = title;
+        var comment = playback.TrackInfo?.Comment;
+        panelCommentButton.Visibility = comment == null ? ViewStates.Gone : ViewStates.Visible;
+        if (panelCommentTrack != item?.Url || panelComment.Text != (comment ?? ""))
+        {
+            panelCommentTrack = item?.Url;
+            panelComment.Text = comment ?? "";
+            panelComment.Visibility = ViewStates.Gone;
+            UpdateCommentDisclosure();
+        }
+    }
+
+    private void UpdateCommentDisclosure()
+    {
+        if (panelCommentButton == null || panelComment == null) return;
+        string state = panelComment.Visibility == ViewStates.Visible ? "Expanded" : "Collapsed";
+        if (OperatingSystem.IsAndroidVersionAtLeast(30)) panelCommentButton.StateDescription = state;
+        else panelCommentButton.ContentDescription = $"Comment, {state}";
     }
 
     private static string TimeLabel(int milliseconds)
