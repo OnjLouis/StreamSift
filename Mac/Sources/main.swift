@@ -52,6 +52,7 @@ import UniformTypeIdentifiers
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         preferences = Preferences(reading: defaults)
+        NSApp.appearance = preferences.appearance.appKitAppearance
         _ = try? PlaybackHandoff.prune()
         startSound = sound(named: "search")
         doneSound = sound(named: "done")
@@ -896,6 +897,7 @@ import UniformTypeIdentifiers
             guard let self else { return }
             choice.save(to: defaults)
             preferences = choice
+            NSApp.appearance = choice.appearance.appKitAppearance
             if !choice.startupUpdates { deferredOffer = false }
             setStatus("Settings saved.")
         }
@@ -906,7 +908,11 @@ import UniformTypeIdentifiers
     @objc private func openProject() { NSWorkspace.shared.open(projectURL) }
     @objc private func openVersionHistory() { NSWorkspace.shared.open(projectURL.appendingPathComponent("releases")) }
     @objc private func donate() { NSWorkspace.shared.open(URL(string: "https://onj.me/donate")!) }
-    @objc private func about() { NSApp.orderFrontStandardAboutPanel(nil) }
+    @objc private func about() {
+        let credits = NSAttributedString(string: "Developed by Andre Louis with help from GPT Codex.",
+                                         attributes: [.foregroundColor: NSColor.labelColor])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
     @objc private func openManual() {
         if let manual = Bundle.main.url(forResource: "Manual", withExtension: "html") { NSWorkspace.shared.open(manual) }
     }

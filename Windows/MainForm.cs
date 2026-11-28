@@ -3,7 +3,7 @@ using System.Windows.Forms.Automation;
 
 namespace StreamSift;
 
-internal sealed partial class MainForm : Form
+internal sealed partial class MainForm : AppearanceForm
 {
     private const int MinimumWindowHeight = 370;
     private const int MinimumListTextLines = 8;
@@ -30,7 +30,7 @@ internal sealed partial class MainForm : Form
     private readonly ToolStripMenuItem clearHistoryCommand;
     private readonly SearchSounds sounds = new();
     private readonly System.Windows.Forms.Timer handoffs = new() { Interval = 30000 };
-    private Preferences preferences = Preferences.Load(Preferences.UserDirectory);
+    private Preferences preferences;
     private string[] history;
     private readonly bool restoreLastResults;
     private Station[] searchResults = [], visibleResults = [];
@@ -46,8 +46,9 @@ internal sealed partial class MainForm : Form
     private bool waitForScanOnClose;
     private bool closeAfterScan;
 
-    internal MainForm(bool readHistory = true)
+    internal MainForm(bool readHistory = true, Preferences? currentPreferences = null)
     {
+        preferences = currentPreferences ?? Preferences.Load(Preferences.UserDirectory);
         history = readHistory ? SearchHistory.Load(Preferences.UserDirectory) : [];
         restoreLastResults = readHistory;
         favourites = new FavouriteStore(readHistory ? Preferences.UserDirectory : null);
@@ -106,7 +107,7 @@ internal sealed partial class MainForm : Form
         support.DropDownItems.Add(historyCommand);
         support.DropDownItems.Add(MenuCommand.Create("GitHub project", () => SafeAction(() => Open("https://github.com/OnjLouis/StreamSift")), Keys.Control | Keys.F1));
         support.DropDownItems.Add(MenuCommand.Create("&Donate", () => SafeAction(() => Open("https://onj.me/donate"))));
-        support.DropDownItems.Add(MenuCommand.Create("&About", () => ShowText("About StreamSift", "StreamSift " + Program.Version + "\r\nBy Andre Louis")));
+        support.DropDownItems.Add(MenuCommand.Create("&About", () => ShowText("About StreamSift", Program.AboutText)));
         menus.Items.AddRange([file, actions, BuildFavouritesMenu(), options, support]);
         BuildToolbar();
         MainMenuStrip = menus;
@@ -601,6 +602,7 @@ internal sealed partial class MainForm : Form
         SafeAction(() =>
         {
             dialog.Value.Save(Preferences.UserDirectory);
+            bool appearanceChanged = preferences.Appearance != dialog.Value.Appearance;
             preferences = dialog.Value;
             sounds.Enabled = preferences.SearchSounds;
             if (!preferences.CheckUpdatesAtStartup)
@@ -608,7 +610,7 @@ internal sealed partial class MainForm : Form
                 startupUpdate?.Cancel();
                 pendingUpdateNotice = false;
             }
-            SetStatus("Preferences saved.");
+            SetStatus(appearanceChanged ? "Preferences saved. Reopen StreamSift to apply its appearance." : "Preferences saved.");
         });
     }
 
@@ -1243,6 +1245,15 @@ internal sealed partial class MainForm : Form
         if (results.AccessibilityObject.GetChild(0)?.Name != "Theme, MP3, Size 631 KiB, Date modified 5 December 2019, 13:38") return 20;
         ok &= results.CurrentLine == "Theme, MP3, Size 631 KiB, Date modified 5 December 2019, 13:38" &&
             results.Items[1].SubItems[2].Text == "Not listed" && results.Items[1].SubItems[3].Text == "Not listed";
+        var originalRow = results.Items[0];
+        var originalRowName = results.AccessibilityObject.GetChild(0)?.Name;
+        WindowsAppearance.ApplyCustom(this, true);
+        ok &= BackColor == WindowsAppearance.DarkSurface && results.BackColor == WindowsAppearance.DarkField &&
+            results.ForeColor == WindowsAppearance.DarkText && details.OwnerDraw && results.OwnerDraw &&
+            ReferenceEquals(originalRow, results.Items[0]) && originalRowName == results.AccessibilityObject.GetChild(0)?.Name;
+        WindowsAppearance.ApplyCustom(this, false);
+        ok &= !details.OwnerDraw && results.OwnerDraw && ReferenceEquals(originalRow, results.Items[0]) &&
+            originalRowName == results.AccessibilityObject.GetChild(0)?.Name;
         ok &= ContextGuide.Detail(DetailRow.Rows(directoryTrack, 1).Single(detail => detail.Kind == DetailKind.Station), true)
             .StartsWith("This is the track name shown in the results.", StringComparison.Ordinal) &&
             ContextGuide.Detail(DetailRow.Rows(a, 1).Single(detail => detail.Kind == DetailKind.Station), true)

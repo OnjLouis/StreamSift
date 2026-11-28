@@ -1,6 +1,6 @@
 namespace StreamSift;
 
-internal sealed class ResultDialog : Form
+internal sealed class ResultDialog : AppearanceForm
 {
     private readonly Action openManual;
     private readonly (Control Input, string Help)[] fields;

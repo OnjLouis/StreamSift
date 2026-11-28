@@ -1,6 +1,6 @@
 namespace StreamSift;
 
-internal sealed class PreferencesDialog : Form
+internal sealed class PreferencesDialog : AppearanceForm
 {
     private readonly TabControl tabs = new() { AccessibleName = "Preference categories", Dock = DockStyle.Fill, TabIndex = 0 };
     private readonly CheckBox sounds = new() { Text = "&Search sounds", AutoSize = true };
@@ -12,6 +12,9 @@ internal sealed class PreferencesDialog : Form
     private readonly TextBox folder = new() { AccessibleName = "Playlist folder", Dock = DockStyle.Fill, MaxLength = 1024 };
     private readonly Button browse = new() { Text = "&Browse...", AutoSize = true };
     private readonly Button defaults = new() { Text = "Use &default folder", AutoSize = true };
+    private readonly ComboBox appearance = new() { AccessibleName = "Appearance", DropDownStyle = ComboBoxStyle.DropDownList,
+        Dock = DockStyle.Fill };
+    private static readonly AppearanceMode[] AppearanceChoices = Enum.GetValues<AppearanceMode>();
     private readonly CheckBox updates = new() { Text = "Check for &updates at startup", AutoSize = true };
     private readonly Action openManual;
     private string? customPlayerPath;
@@ -22,8 +25,8 @@ internal sealed class PreferencesDialog : Form
         Value = current;
         this.openManual = openManual;
         Text = "StreamSift Preferences";
-        ClientSize = new(630, 290);
-        MinimumSize = new(480, 285);
+        ClientSize = new(630, 320);
+        MinimumSize = new(480, 315);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
         MinimizeBox = false;
@@ -38,8 +41,10 @@ internal sealed class PreferencesDialog : Form
             .Select(PlayerLabel).ToArray());
         int selectedIndex = Array.IndexOf(PlayerChoices, current.MediaPlayer);
         player.SelectedIndex = selectedIndex >= 0 && selectedIndex < player.Items.Count ? selectedIndex : 0;
+        appearance.Items.AddRange(AppearanceChoices.Select(choice => choice.ToString()).ToArray());
+        appearance.SelectedIndex = Math.Max(0, Array.IndexOf(AppearanceChoices, current.Appearance));
 
-        var general = new TableLayoutPanel { RowCount = 5, ColumnCount = 3, Dock = DockStyle.Top, AutoSize = true, Padding = new(8) };
+        var general = new TableLayoutPanel { RowCount = 7, ColumnCount = 3, Dock = DockStyle.Top, AutoSize = true, Padding = new(8) };
         general.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         general.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         general.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -52,6 +57,8 @@ internal sealed class PreferencesDialog : Form
         folder.TabIndex = 6;
         browse.TabIndex = 7;
         defaults.TabIndex = 8;
+        var appearanceLabel = new Label { Text = "&Appearance:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 9 };
+        appearance.TabIndex = 10;
         general.Controls.Add(sounds, 0, 0);
         general.SetColumnSpan(sounds, 3);
         general.Controls.Add(fallback, 0, 1);
@@ -63,6 +70,12 @@ internal sealed class PreferencesDialog : Form
         general.Controls.Add(folder, 1, 3);
         general.Controls.Add(browse, 2, 3);
         general.Controls.Add(defaults, 1, 4);
+        general.Controls.Add(appearanceLabel, 0, 5);
+        general.Controls.Add(appearance, 1, 5);
+        general.SetColumnSpan(appearance, 2);
+        var appearanceNote = new Label { Text = "Reopen StreamSift to apply an appearance change.", AutoSize = true, TabIndex = 11 };
+        general.Controls.Add(appearanceNote, 1, 6);
+        general.SetColumnSpan(appearanceNote, 2);
         var generalTab = new TabPage("General");
         generalTab.Controls.Add(general);
         var updateTab = new TabPage("Updates") { Padding = new(8) };
@@ -138,7 +151,8 @@ internal sealed class PreferencesDialog : Form
             Value = Value with
             {
                 SearchSounds = sounds.Checked, CheckUpdatesAtStartup = updates.Checked, PlaylistFolder = path,
-                AutomaticFallback = fallback.Checked, MediaPlayer = selected, CustomPlayerPath = customPlayerPath
+                AutomaticFallback = fallback.Checked, MediaPlayer = selected, CustomPlayerPath = customPlayerPath,
+                Appearance = AppearanceChoices[Math.Max(0, appearance.SelectedIndex)]
             };
             DialogResult = DialogResult.OK;
         }
@@ -161,9 +175,10 @@ internal sealed class PreferencesDialog : Form
             choosePlayer.Focused ? "Select an application that can open an M3U8 playlist. This choice is used only by StreamSift." :
             folder.Focused || browse.Focused || defaults.Focused ?
                 "Choose where Shift+Enter saves playlists. Ctrl+S starts its Save dialog in the same folder." :
+            appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
             updates.Focused || tabs.SelectedIndex == 1 ?
                 "Check for a newer signed release when StreamSift opens. Updates are installed only after you choose Install update." :
-                "Set up search options, playback, playlist files and update checks.";
+                "Set up search options, playback, playlist files, appearance and update checks.";
         using var help = new TextDialog("Preferences help", text, openManual);
         help.ShowDialog(this);
         return true;
@@ -181,7 +196,11 @@ internal sealed class PreferencesDialog : Form
         player.Parent?.GetNextControl(player.Parent.Controls.Cast<Control>().Single(c => c.Text == "&Media player:"), true) == player &&
         !folder.AcceptsTab && sounds.TabIndex < fallback.TabIndex && fallback.TabIndex < player.TabIndex &&
         player.TabIndex < choosePlayer.TabIndex && choosePlayer.TabIndex < folder.TabIndex &&
-        folder.TabIndex < browse.TabIndex && browse.TabIndex < defaults.TabIndex &&
+        folder.TabIndex < browse.TabIndex && browse.TabIndex < defaults.TabIndex && defaults.TabIndex < appearance.TabIndex &&
+        appearance.AccessibilityObject.Name == "Appearance" && appearance.DropDownStyle == ComboBoxStyle.DropDownList &&
+        appearance.Items.Cast<string>().SequenceEqual(["System", "Light", "Dark"]) &&
+        appearance.SelectedItem as string == Value.Appearance.ToString() &&
+        appearance.Parent?.GetNextControl(appearance.Parent.Controls.Cast<Control>().Single(c => c.Text == "&Appearance:"), true) == appearance &&
         AcceptButton is Button { Text: "&OK" } && CancelButton is Button { Text: "&Cancel" } && CheckCustomSelection();
 
     private bool CheckCustomSelection()

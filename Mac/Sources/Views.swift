@@ -5,6 +5,16 @@ import UniformTypeIdentifiers
 let functionOne = String(UnicodeScalar(NSF1FunctionKey)!)
 let functionFour = String(UnicodeScalar(NSF4FunctionKey)!)
 
+extension AppearanceChoice {
+    var appKitAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 func label(_ title: String, for view: NSView, hint: String) {
     view.setAccessibilityLabel(title)
     view.setAccessibilityHelp(hint)
@@ -263,6 +273,7 @@ final class StreamTable: NSTableView {
 @MainActor final class PreferencesWindow: NSObject, NSWindowDelegate {
     let window: KeyboardWindow
     private let tabs = SettingsTabs()
+    private let appearance = NSPopUpButton()
     private let sounds = NSButton(checkboxWithTitle: "Search sounds", target: nil, action: nil)
     private let fallback = NSButton(checkboxWithTitle: "Automatically try other search methods", target: nil, action: nil)
     private let mediaPlayer = NSPopUpButton()
@@ -288,6 +299,12 @@ final class StreamTable: NSTableView {
         window.isReleasedWhenClosed = false
         window.cancel = { [weak self] in self?.window.performClose(nil); return true }
         window.help = { [weak self] in self?.showHelp() }
+        for choice in AppearanceChoice.allCases {
+            appearance.addItem(withTitle: choice.title)
+            appearance.item(withTitle: choice.title)?.representedObject = choice.rawValue
+        }
+        appearance.selectItem(withTitle: current.appearance.title)
+        label("Appearance", for: appearance, hint: "System follows your Mac's appearance. Light and Dark use that appearance in StreamSift.")
         sounds.state = current.sounds ? .on : .off
         fallback.state = current.automaticFallback ? .on : .off
         customPlayerPath = current.customPlayerPath
@@ -318,7 +335,11 @@ final class StreamTable: NSTableView {
         let folderLabel = NSTextField(labelWithString: "Playlist folder:")
         folderLabel.setAccessibilityServesAsTitleForUIElements([folder])
         let row = NSStackView(views: [folderLabel, folder, browse])
-        let general = NSStackView(views: [sounds, fallback, playerRow, row, reset])
+        let appearanceLabel = NSTextField(labelWithString: "Appearance:")
+        appearanceLabel.setAccessibilityServesAsTitleForUIElements([appearance])
+        let appearanceRow = NSStackView(views: [appearanceLabel, appearance])
+        appearanceRow.alignment = .centerY
+        let general = NSStackView(views: [sounds, fallback, playerRow, row, reset, appearanceRow])
         general.orientation = .vertical
         general.alignment = .leading
         general.edgeInsets = NSEdgeInsets(top: 15, left: 15, bottom: 15, right: 15)
@@ -345,9 +366,12 @@ final class StreamTable: NSTableView {
         window.contentView = content
         window.keyOrder = { [weak self, weak browse, weak reset, weak ok, weak cancel] in
             guard let self, let ok, let cancel else { return [] }
-            let controls: [NSView?] = tabs.selectedTabViewItem?.identifier as? String == "Updates" ?
-                [tabs, updates, cancel, ok] : [tabs, sounds, fallback, mediaPlayer, choosePlayer, folder, browse, reset, cancel, ok]
-            return controls.compactMap { $0 }
+            switch tabs.selectedTabViewItem?.identifier as? String {
+            case "Updates": return [tabs, updates, cancel, ok]
+            default:
+                let controls: [NSView?] = [tabs, sounds, fallback, mediaPlayer, choosePlayer, folder, browse, reset, appearance, cancel, ok]
+                return controls.compactMap { $0 }
+            }
         }
         window.initialFirstResponder = tabs
         window.center()
@@ -409,6 +433,7 @@ final class StreamTable: NSTableView {
             return
         }
         var chosen = Preferences()
+        chosen.appearance = AppearanceChoice(rawValue: appearance.selectedItem?.representedObject as? String ?? "") ?? .system
         chosen.sounds = sounds.state == .on
         chosen.automaticFallback = fallback.state == .on
         chosen.startupUpdates = updates.state == .on

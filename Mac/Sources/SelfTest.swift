@@ -21,8 +21,12 @@ func selfTest() throws {
     let defaults = UserDefaults(suiteName: store)!
     defer { defaults.removePersistentDomain(forName: store) }
     var prefs = Preferences(reading: defaults)
-    try require(prefs.sounds && prefs.startupUpdates && !prefs.automaticFallback && prefs.mediaPlayer == .automatic &&
+    try require(prefs.appearance == .system && prefs.sounds && prefs.startupUpdates && !prefs.automaticFallback && prefs.mediaPlayer == .automatic &&
                 prefs.folder == Preferences.defaultFolder, "Initial settings")
+    try require(AppearanceChoice.system.appKitAppearance == nil && AppearanceChoice.light.appKitAppearance?.name == .aqua &&
+                AppearanceChoice.dark.appKitAppearance?.name == .darkAqua, "System, Light and Dark map to native appearances")
+    defaults.set("unknown", forKey: "Appearance")
+    try require(Preferences(reading: defaults).appearance == .system, "An unknown appearance follows the system")
     defaults.set(false, forKey: "CheckUpdatesAtStartup")
     try require(!Preferences(reading: defaults).startupUpdates, "An explicit startup update opt-out stays off")
     defaults.set(true, forKey: "CheckUpdatesAtStartup")
@@ -41,6 +45,7 @@ func selfTest() throws {
     prefs.startupUpdates = true
     prefs.automaticFallback = true
     prefs.mediaPlayer = .vlc
+    prefs.appearance = .dark
     prefs.customFolder = root.path
     prefs.save(to: defaults)
     try require(prefs == Preferences(reading: defaults), "Settings round trip")

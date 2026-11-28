@@ -31,7 +31,7 @@ internal static class MenuCommand
     }
 }
 
-internal sealed class TextDialog : Form
+internal sealed class TextDialog : AppearanceForm
 {
     private readonly TextBox body;
     private readonly Button close;

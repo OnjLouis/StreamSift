@@ -4,7 +4,7 @@ namespace StreamSift;
 
 internal sealed record Preferences(bool SearchSounds = true, bool CheckUpdatesAtStartup = true,
     string? PlaylistFolder = null, bool AutomaticFallback = false, PlayerChoice MediaPlayer = PlayerChoice.Automatic,
-    string? CustomPlayerPath = null, bool ShowToolbar = true)
+    string? CustomPlayerPath = null, bool ShowToolbar = true, AppearanceMode Appearance = AppearanceMode.System)
 {
     internal static string UserDirectory => Path.Combine(AppContext.BaseDirectory, "User");
     internal static string DefaultPlaylistFolder => Path.Combine(UserDirectory, "Playlists");
@@ -24,7 +24,8 @@ internal sealed record Preferences(bool SearchSounds = true, bool CheckUpdatesAt
             {
                 PlaylistFolder = NormalizeFolder(saved.PlaylistFolder),
                 MediaPlayer = Enum.IsDefined(typeof(PlayerChoice), saved.MediaPlayer) ? saved.MediaPlayer : PlayerChoice.Automatic,
-                CustomPlayerPath = StreamPreview.CustomPath(saved.CustomPlayerPath)
+                CustomPlayerPath = StreamPreview.CustomPath(saved.CustomPlayerPath),
+                Appearance = Enum.IsDefined(typeof(AppearanceMode), saved.Appearance) ? saved.Appearance : AppearanceMode.System
             };
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

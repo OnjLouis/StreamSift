@@ -313,7 +313,14 @@ enum Playlist {
     }
 }
 
+enum AppearanceChoice: String, CaseIterable {
+    case system, light, dark
+
+    var title: String { rawValue.capitalized }
+}
+
 struct Preferences: Equatable {
+    var appearance = AppearanceChoice.system
     var sounds = true
     var startupUpdates = true
     var automaticFallback = false
@@ -334,6 +341,7 @@ struct Preferences: Equatable {
     init() {}
 
     init(reading defaults: UserDefaults) {
+        appearance = AppearanceChoice(rawValue: defaults.string(forKey: "Appearance") ?? "") ?? .system
         sounds = (defaults.object(forKey: "SearchSounds") as? Bool) ?? true
         startupUpdates = (defaults.object(forKey: "CheckUpdatesAtStartup") as? Bool) ?? true
         automaticFallback = defaults.bool(forKey: "AutomaticFallback")
@@ -343,6 +351,7 @@ struct Preferences: Equatable {
     }
 
     func save(to defaults: UserDefaults) {
+        defaults.set(appearance.rawValue, forKey: "Appearance")
         defaults.set(sounds, forKey: "SearchSounds")
         defaults.set(startupUpdates, forKey: "CheckUpdatesAtStartup")
         defaults.set(automaticFallback, forKey: "AutomaticFallback")

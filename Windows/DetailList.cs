@@ -37,7 +37,7 @@ internal sealed record DetailRow(DetailKind Kind, string Label, string Value, Ur
     }
 }
 
-internal sealed class DetailList : ListView
+internal sealed class DetailList : AppearanceList
 {
     private DetailRow[] rows = [];
     internal DetailRow? SelectedDetail => SelectedItems.Count == 1 ? SelectedItems[0].Tag as DetailRow : null;

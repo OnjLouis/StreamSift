@@ -53,7 +53,8 @@ Check(!Preferences.Load(prefsFolder).SearchSounds, "Prior muted build stays mute
 var exportFolder = Path.Combine(directory, "my playlists");
 File.WriteAllText(Path.Combine(prefsFolder, "Preferences.json"), """{"SearchSounds":true,"CheckUpdatesAtStartup":true}""");
 Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true, AutomaticFallback: false,
-        MediaPlayer: PlayerChoice.Automatic }, "Older preferences retain Automatic playback and do not opt in to automatic search fallback.");
+        MediaPlayer: PlayerChoice.Automatic, Appearance: AppearanceMode.System },
+    "Older preferences retain Automatic playback, system appearance and opt-out of automatic search fallback.");
 string prefsFile = Path.Combine(prefsFolder, "Preferences.json");
 File.WriteAllText(prefsFile, """{"SearchSounds":false,"CheckUpdatesAtStartup":false,"MediaPlayer":2}""");
 Check(!Preferences.Load(prefsFolder).CheckUpdatesAtStartup, "An explicit startup update opt-out stays off.");
@@ -78,6 +79,24 @@ Check(Preferences.Load(prefsFolder).ShowToolbar, "The toolbar is visible by defa
 Check(Preferences.Load(prefsFolder) == settings && !Directory.Exists(exportFolder), "Saved preferences override the old marker without creating the export folder.");
 (settings with { ShowToolbar = false }).Save(prefsFolder);
 Check(!Preferences.Load(prefsFolder).ShowToolbar, "The toolbar visibility setting survives reopening the app.");
+foreach (var appearance in Enum.GetValues<AppearanceMode>())
+{
+    (settings with { Appearance = appearance }).Save(prefsFolder);
+    Check(Preferences.Load(prefsFolder) == (settings with { Appearance = appearance }),
+        $"Appearance preference round-trips with the other settings: {appearance}.");
+}
+File.WriteAllText(prefsFile, """{"Appearance":99,"SearchSounds":false}""");
+Check(Preferences.Load(prefsFolder) is { Appearance: AppearanceMode.System, SearchSounds: false },
+    "An unknown saved appearance uses System and retains other preferences.");
+Check(WindowsAppearance.ResolveDark(AppearanceMode.System, highContrast: false, systemDark: true) &&
+      !WindowsAppearance.ResolveDark(AppearanceMode.System, highContrast: false, systemDark: false) &&
+      WindowsAppearance.ResolveDark(AppearanceMode.Dark, highContrast: false, systemDark: false) &&
+      !WindowsAppearance.ResolveDark(AppearanceMode.Light, highContrast: false, systemDark: true) &&
+      Enum.GetValues<AppearanceMode>().All(appearance =>
+          !WindowsAppearance.ResolveDark(appearance, highContrast: true, systemDark: true)),
+    "Explicit choices and system dark mode resolve correctly, and high contrast takes precedence.");
+Check(StreamSift.Program.AboutText == $"{StreamSift.Program.Name} {StreamSift.Program.Version}\r\nDeveloped by Andre Louis with help from GPT Codex.",
+    "About announces the product, build version, and developer credit.");
 (settings with { SearchSounds = false }).Save(prefsFolder);
 Check(Preferences.Load(prefsFolder) == (settings with { SearchSounds = false }) &&
     !Directory.EnumerateFiles(prefsFolder, "*.tmp").Any(), "Settings can be replaced without keeping temporary files.");

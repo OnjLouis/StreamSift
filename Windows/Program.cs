@@ -8,14 +8,17 @@ internal static class Program
     internal const string Name = "StreamSift";
 #endif
     internal static string Version { get; } = typeof(Program).Assembly.GetName().Version!.ToString(3);
+    internal static string AboutText => $"{Name} {Version}\r\nDeveloped by Andre Louis with help from GPT Codex.";
 
     [STAThread]
     private static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (AppUpdate.Run(args)) return 0;
         bool checkingControls = args is ["--check-controls"];
-        using var window = new MainForm(readHistory: !checkingControls);
+        var preferences = checkingControls ? new Preferences() : Preferences.Load(Preferences.UserDirectory);
+        WindowsAppearance.Initialize(checkingControls ? AppearanceMode.Light : preferences.Appearance);
+        if (AppUpdate.Run(args)) return 0;
+        using var window = new MainForm(readHistory: !checkingControls, currentPreferences: preferences);
         if (checkingControls) return window.CheckControls();
         Application.Run(window);
         return 0;

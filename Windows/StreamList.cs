@@ -4,7 +4,7 @@ namespace StreamSift;
 
 internal enum StreamAction { Copy = 1, Save, Foobar, OpenDefault, Preview, SelectAll, OpenBrowser, Review, Favourite }
 
-internal sealed class StreamList : ListView
+internal sealed class StreamList : AppearanceList
 {
     internal const string PlayLabel = "Play result";
     internal const string BrowserLabel = "Open address in browser";
@@ -22,7 +22,7 @@ internal sealed class StreamList : ListView
     {
         if (ShowsFileColumns == show) return;
         ShowsFileColumns = show;
-        OwnerDraw = show;
+        OwnerDraw = NeedsOwnerDraw;
         Columns[0].Text = show ? "Name" : "Stream";
         HeaderStyle = show ? ColumnHeaderStyle.Nonclickable : ColumnHeaderStyle.Clickable;
         if (show)
@@ -53,34 +53,11 @@ internal sealed class StreamList : ListView
             ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4 - metadataWidth);
     }
 
-    protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e)
-    {
-        e.DrawDefault = true;
-        base.OnDrawColumnHeader(e);
-    }
+    protected override bool NeedsOwnerDraw => ShowsFileColumns || base.NeedsOwnerDraw;
 
-    protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
-    {
-        if (e.ColumnIndex == 0 && e.Item is FileResultItem file)
-        {
-            // WinForms uses item.Text as the accessible row name. Keep that text complete and draw the filename here.
-            bool selected = file.Selected && (Focused || !HideSelection);
-            bool highlighted = selected && (Focused || SystemInformation.HighContrast);
-            var background = highlighted ? SystemColors.Highlight : selected ? SystemColors.Control : BackColor;
-            var foreground = highlighted ? SystemColors.HighlightText : ForeColor;
-            var bounds = e.Bounds;
-            bounds.Width = Math.Min(bounds.Width, e.Header?.Width ?? bounds.Width);
-            var textBounds = bounds.Width > 8 ? Rectangle.Inflate(bounds, -4, 0) : bounds;
-            using var fill = new SolidBrush(background);
-            e.Graphics.FillRectangle(fill, bounds);
-            TextRenderer.DrawText(e.Graphics, file.DisplayName, Font, textBounds, foreground,
-                TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
-            if (Focused && file.Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, bounds, foreground, background);
-        }
-        else e.DrawDefault = true;
-        base.OnDrawSubItem(e);
-    }
+    // Keep the complete accessible row name in item.Text and draw only the filename in the first column.
+    protected override string? DisplayText(DrawListViewSubItemEventArgs e) =>
+        e.ColumnIndex == 0 && e.Item is FileResultItem file ? file.DisplayName : null;
 
     internal static bool OpensMenu(Keys key) => key is Keys.Apps or (Keys.Shift | Keys.F10);
     internal static bool PreviewsStream(Keys key) => key == Keys.Enter;
