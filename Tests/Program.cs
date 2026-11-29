@@ -905,6 +905,29 @@ Require(triton.Stations is [{ Name: "TESTFM", Format: "MP3" }] &&
         "https://edge.live.streamtheworld.com/TESTFM.mp3", tritonRoot + "TESTFMAAC.aac"]),
     "Only verify public advertised Triton mounts; keep the durable provider address, not a CDN edge.");
 
+const string iheartSite = "https://kube-fixture.iheart.com/";
+const string iheartApi = "https://api.iheart.com/api/v2/content/liveStations/9346";
+const string iheartStream = "https://stream.revma.ihrhls.com/zc9346";
+handler.Text(iheartSite, """
+    <title>KUBE Fixture</title><a href="https://www.iheart.com/live/kube-fixture-9346/">LISTEN LIVE</a>
+    <script>window.config = {"stream":{"id":9346,"primaryPronouncement":"KUBE"}};
+    var article = {"id":"11340","kind":"station","audio":"https://stream.revma.ihrhls.com/zc11340"};</script>
+    """);
+handler.Text(iheartApi, """
+    {"hits":[{"name":"KUBE 93.3","streams":{"shoutcast_stream":"http://stream.revma.ihrhls.com/zc9346",
+      "secure_shoutcast_stream":"https://stream.revma.ihrhls.com/zc9346",
+      "secure_hls_stream":"https://stream.revma.ihrhls.com/zc9346/hls.m3u8"}}]}
+    """, "application/json");
+handler.Audio(iheartStream, mp3);
+int beforeIHeart = handler.Seen.Count;
+var iheart = await engine.FindAsync(new Uri(iheartSite), CancellationToken.None);
+Require(iheart.Stations is [{ Name: "KUBE 93.3" }] && iheart.Stations[0].Url.AbsoluteUri == iheartStream &&
+    handler.Seen.Skip(beforeIHeart).SequenceEqual([iheartSite, iheartApi, iheartStream]),
+    "Resolve an iHeart station site to its own live station stream, ignoring stations embedded in its articles.");
+var iheartLive = await engine.FindAsync(new Uri("https://www.iheart.com/live/kube-fixture-9346/"), CancellationToken.None);
+Require(iheartLive.Stations is [{ Name: "KUBE 93.3" }] && iheartLive.Stations[0].Url.AbsoluteUri == iheartStream,
+    "Resolve an iHeart live page to the station's plain stream.");
+
 const string directoryApi = "https://de1.api.radio-browser.info/json/stations/search?hidebroken=true&order=votes&reverse=true&limit=70000";
 const string iprdApi = "https://iprd-org.github.io/iprd/site_data/metadata/catalog.json";
 const string directoryHome = "https://www.directory-fixture.example/news";
