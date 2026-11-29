@@ -36,7 +36,22 @@ fi
 mkdir -p "$bin" "$(dirname "$desktop")" "$(dirname "$icon")"
 ln -sfn "$target/StreamSift" "$bin/StreamSift"
 cp "$target/icons/hicolor/256x256/apps/me.onj.StreamSift.png" "$icon"
-sed "s|^Exec=.*|Exec=\"$target/StreamSift\"|" "$target/me.onj.StreamSift.desktop" > "$desktop"
+# Escape the quoted Exec argument first, then the desktop file's string value.
+executable="$target/StreamSift"
+executable=${executable//\\/\\\\}
+executable=${executable//\"/\\\"}
+executable=${executable//\`/\\\`}
+executable=${executable//\$/\\\$}
+executable=${executable//\\/\\\\}
+executable=${executable//%/%%}
+while IFS= read -r line || [[ -n "$line" ]]; do
+  case "$line" in
+    # Keep the path as a separate argument so launchers can resolve /bin/sh
+    # even when the path contains a desktop field-code escape.
+    Exec=*) printf '%s "%s"\n' 'Exec=/bin/sh -c "exec \\"\\$0\\""' "$executable";;
+    *) printf '%s\n' "$line";;
+  esac
+done < "$target/me.onj.StreamSift.desktop" > "$desktop"
 refresh
 echo "StreamSift is installed. Open it from the applications menu or run StreamSift."
 case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to PATH to run StreamSift from a terminal.";; esac
