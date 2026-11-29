@@ -98,10 +98,18 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 
     private sealed record Ranked(Link Link, int Score);
 
+    internal static string LinuxCacheHome()
+    {
+        var configured = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+        return !string.IsNullOrEmpty(configured) && Path.IsPathRooted(configured) ? configured
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
+    }
+
     private async Task<List<Ranked>> FindLinksAsync(Uri provider, Func<DirectoryEntry, Uri, int> score, CancellationToken cancel)
     {
         var root = cacheDirectory ?? (OperatingSystem.IsMacOS()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "StreamSift")
+            : OperatingSystem.IsLinux() ? Path.Combine(LinuxCacheHome(), "StreamSift")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamSift", "Cache"));
         var cache = Path.Combine(root, provider == XiphPage ? "xiph-v1.json.gz" :
             provider == IprdPage ? "iprd-v1.json.gz" : "radio-browser-v1.json.gz");

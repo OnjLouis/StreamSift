@@ -281,11 +281,51 @@ public sealed class BrowserDiscovery(HttpClient client)
         if (OperatingSystem.IsMacOS())
             return new[] { "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                 "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" }.FirstOrDefault(File.Exists);
+        if (OperatingSystem.IsLinux()) return LinuxBrowserPath();
         if (!OperatingSystem.IsWindows()) return null;
         return new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.LocalApplicationData }
             .Select(Environment.GetFolderPath).Where(path => path.Length != 0)
             .SelectMany(path => new[] { Path.Combine(path, @"Google\Chrome\Application\chrome.exe"),
                 Path.Combine(path, @"Microsoft\Edge\Application\msedge.exe") }).FirstOrDefault(File.Exists);
+    }
+
+    private static readonly string[] LinuxBrowsers =
+    {
+        "google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "microsoft-edge-stable", "microsoft-edge"
+    };
+
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    private static string? LinuxBrowserPath()
+    {
+        var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)
+            .Where(Path.IsPathRooted).ToList();
+        var candidates = LinuxBrowsers.SelectMany(name => folders.Select(folder => Path.Combine(folder, name)))
+            .Concat(new[] { "/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge" });
+        foreach (var candidate in candidates)
+        {
+            if (!File.Exists(candidate)) continue;
+            string resolved;
+            try { resolved = new FileInfo(candidate).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate; }
+            catch (IOException) { continue; }
+            // Snap browsers have a private /tmp, so they cannot share the temporary profile and DevTools port file.
+            if (resolved.StartsWith("/snap/", StringComparison.Ordinal) || IsSnapWrapper(resolved)) continue;
+            if ((File.GetUnixFileMode(resolved) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
+                continue;
+            return resolved;
+        }
+        return null;
+    }
+
+    private static bool IsSnapWrapper(string path)
+    {
+        // Ubuntu's chromium-browser package is a small script that hands over to the snap.
+        try
+        {
+            if (new FileInfo(path).Length > 64 * 1024) return false;
+            var text = File.ReadAllText(path);
+            return text.StartsWith("#!", StringComparison.Ordinal) && text.Contains("/snap/", StringComparison.Ordinal);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static bool SupportsAppleSilicon()

@@ -80,7 +80,7 @@ if (stationSearch) method = SearchMethod.Directory;
 using var client = PublicNetwork.CreateClient(readStreamTitles: true);
 if (method == SearchMethod.Browser && !fallback && !BrowserDiscovery.IsAvailable) return 4;
 using var cancellation = new CancellationTokenSource();
-using var termination = OperatingSystem.IsMacOS()
+using var termination = OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
     ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; cancellation.Cancel(); })
     : null;
 SearchRun run;
