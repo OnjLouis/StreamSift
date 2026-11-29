@@ -54,6 +54,7 @@ internal sealed partial class MainForm : AppearanceForm
         restoreLastResults = readHistory;
         favourites = new FavouriteStore(readHistory ? Preferences.UserDirectory : null);
         Text = Program.Name;
+        Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ClientSize = new(720, 480);
         MinimumSize = new(540, MinimumWindowHeight);
         StartPosition = FormStartPosition.CenterScreen;

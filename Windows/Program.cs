@@ -8,7 +8,7 @@ internal static class Program
     internal const string Name = "StreamSift";
 #endif
     internal static string Version { get; } = typeof(Program).Assembly.GetName().Version!.ToString(3);
-    internal static string AboutText => $"{Name} {Version}\r\nDeveloped by Andre Louis with help from GPT Codex.";
+    internal static string AboutText => $"{Name} {Version}\r\nDeveloped by Andre Louis with help from GPT Codex.\r\nArtwork by Alice Louis";
 
     [STAThread]
     private static int Main(string[] args)

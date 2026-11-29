@@ -31,6 +31,9 @@ cp "$source_dir/Mac/Info.plist" "$app/Contents/Info.plist"
 # Embed the third sound without adding an archive entry that older updaters reject.
 cue="$(/usr/bin/base64 -i "$source_dir/Windows/Assets/error.wav" | /usr/bin/tr -d '\r\n')"
 /usr/bin/plutil -insert StreamSiftFailureSound -data "$cue" "$app/Contents/Info.plist"
+# Keep icon data within the signed bundle layout expected by older updaters.
+artwork="$(/usr/bin/base64 -i "$source_dir/Mac/Artwork.png" | /usr/bin/tr -d '\r\n')"
+/usr/bin/plutil -insert StreamSiftArtwork -data "$artwork" "$app/Contents/Info.plist"
 cp "$source_dir/Mac/Manual.html" "$source_dir/AngleSharp-LICENSE.txt" "$source_dir"/Windows/Assets/{search,done}.wav "$app/Contents/Resources/"
 dotnet_executable="$(command -v "${DOTNET:-dotnet}")"
 dotnet_root="$(dirname "$(realpath "$dotnet_executable")")"

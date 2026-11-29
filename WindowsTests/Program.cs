@@ -95,7 +95,7 @@ Check(WindowsAppearance.ResolveDark(AppearanceMode.System, highContrast: false, 
       Enum.GetValues<AppearanceMode>().All(appearance =>
           !WindowsAppearance.ResolveDark(appearance, highContrast: true, systemDark: true)),
     "Explicit choices and system dark mode resolve correctly, and high contrast takes precedence.");
-Check(StreamSift.Program.AboutText == $"{StreamSift.Program.Name} {StreamSift.Program.Version}\r\nDeveloped by Andre Louis with help from GPT Codex.",
+Check(StreamSift.Program.AboutText == $"{StreamSift.Program.Name} {StreamSift.Program.Version}\r\nDeveloped by Andre Louis with help from GPT Codex.\r\nArtwork by Alice Louis",
     "About announces the product, build version, and developer credit.");
 (settings with { SearchSounds = false }).Save(prefsFolder);
 Check(Preferences.Load(prefsFolder) == (settings with { SearchSounds = false }) &&

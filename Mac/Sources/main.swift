@@ -966,7 +966,7 @@ import UniformTypeIdentifiers
         alert.messageText = "About StreamSift"
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Unknown"
-        alert.informativeText = "Developed by Andre Louis with help from GPT Codex.\nVersion \(version), build \(build)"
+        alert.informativeText = "Developed by Andre Louis with help from GPT Codex.\nArtwork by Alice Louis\nVersion \(version), build \(build)"
         let close = alert.addButton(withTitle: "Close")
         close.keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: "Andre's software catalogue")
@@ -1255,6 +1255,10 @@ if CommandLine.arguments.dropFirst().first == "--self-test" {
     signal(SIGPIPE, SIG_IGN)
     MainActor.assumeIsolated {
         let application = NSApplication.shared
+        if let artwork = Bundle.main.object(forInfoDictionaryKey: "StreamSiftArtwork") as? Data,
+           let icon = NSImage(data: artwork) {
+            application.applicationIconImage = icon
+        }
         application.setActivationPolicy(.regular)
         let app = StreamSiftApp()
         application.delegate = app
