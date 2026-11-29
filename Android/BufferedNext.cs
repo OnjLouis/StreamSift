@@ -50,6 +50,21 @@ internal sealed partial class AndroidPlayback
                 pending.File = next;
                 next.Prepared += (_, _) =>
                 {
+                    if (nextTransition != pending) return;
+                    int position = Milliseconds(Store.TrackPosition(row));
+                    if (position > 0 && position < next.Duration)
+                    {
+                        // Opening and seeking a remote file each get a bounded wait.
+                        main.RemoveCallbacks(pending.Deadline!);
+                        main.PostDelayed(pending.Deadline!, BufferNextMilliseconds);
+                        try { next.SeekTo(position, MediaPlayerSeekMode.Closest); }
+                        catch (Java.Lang.IllegalStateException) { FailNext(pending); }
+                    }
+                    else
+                        CommitNext(pending);
+                };
+                next.SeekComplete += (_, _) =>
+                {
                     if (nextTransition == pending) CommitNext(pending);
                 };
                 next.Error += (_, args) =>
@@ -87,6 +102,7 @@ internal sealed partial class AndroidPlayback
         }
         nextTransition = null;
         main.RemoveCallbacks(pending.Deadline!);
+        SaveOutgoingTrackPosition();
         ResetEngine();
         revealPlayingResult = pending.Reveal;
         queue = pending.Entries;

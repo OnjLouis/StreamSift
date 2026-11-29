@@ -87,6 +87,27 @@ internal static class MobilePlaybackChecks
                 "A one-shot alarm persists and requires a live favourite");
             Require(store.ClearAlarm() && new SessionStore(directory).ReadAlarm() == null, "A cancelled alarm stays cancelled");
             var track = row with { Name = "Café, evening mix", IsTrack = true, Format = "MP2", Url = new Uri("https://audio.example/track.mp2") };
+            var second = track with { Url = new Uri("https://audio.example/second.mp2") };
+            store.SaveTrackPosition(track, 72.5);
+            store.SaveTrackPosition(second, 140);
+            store.SaveTrackPosition(row, 900);
+            var expiring = track with { Url = new Uri("https://audio.example/track.mp2?token=secret") };
+            store.SaveTrackPosition(expiring, 90);
+            var reopened = new SessionStore(directory);
+            Require(reopened.TrackPosition(track) == 72.5 && reopened.TrackPosition(second) == 140 &&
+                reopened.TrackPosition(row) == 0 && reopened.TrackPosition(expiring) == 0 &&
+                !File.ReadAllText(Path.Combine(directory, "TrackPositions.json")).Contains("audio.example"),
+                "Mobile remembers distinct finite tracks without storing their addresses or positions for live radio.");
+            store.SaveTrackPosition(track, 0);
+            Require(new SessionStore(directory).TrackPosition(track) == 0 &&
+                new SessionStore(directory).TrackPosition(second) == 140,
+                "Restarting or finishing a track clears only that track's saved position.");
+            for (int i = 0; i < 100; i++)
+                store.SaveTrackPosition(track with { Url = new Uri($"https://audio.example/{i}.mp2") }, i + 10);
+            var bounded = new SessionStore(directory);
+            Require(bounded.TrackPosition(second) == 0 &&
+                bounded.TrackPosition(track with { Url = new Uri("https://audio.example/99.mp2") }) == 109,
+                "Only the most recent 100 unfinished tracks are retained.");
             var insecure = row with { Url = new Uri("http://audio.example/saved-station") };
             var signed = row with { Url = new Uri("https://audio.example/live?token=fixture") };
             var roundTrip = FavouritePlaylist.Parse(FavouritePlaylist.Export([row, track, insecure, signed]));
@@ -112,6 +133,7 @@ internal static class MobilePlaybackChecks
             File.Delete(Path.Combine(directory, "Favourites.json"));
             File.Delete(Path.Combine(directory, "Place.json"));
             File.Delete(Path.Combine(directory, "Alarm.json"));
+            File.Delete(Path.Combine(directory, "TrackPositions.json"));
             if (Directory.Exists(directory)) Directory.Delete(directory);
         }
         return 26;

@@ -125,6 +125,10 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
         return null;
     }
 
+    internal static string StationWords(string name) =>
+        string.Join(' ', new string(name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
     internal static string CompactStationKey(string name) => new(name.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
     private Task<SearchResult> RunMethod(Uri address, Uri? plain, SearchMethod method, CancellationToken token) => method switch

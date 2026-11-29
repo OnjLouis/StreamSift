@@ -126,16 +126,23 @@ internal sealed partial class AndroidPlayback
             Toggle();
             return;
         }
+        SaveOutgoingTrackPosition();
         ResetEngine();
         revealPlayingResult = reveal;
         queue = rows;
         index = rowIndex;
         launchResume = false;
-        stagedPosition = 0;
+        stagedPosition = Milliseconds(Store.TrackPosition(rows[rowIndex]));
         State = TransportState.Paused;
         if (wake) timers.ArmWake();
         UpdateFades();
         Play(serviceAlreadyStarted: wake);
+    }
+
+    private void SaveOutgoingTrackPosition()
+    {
+        if (State != TransportState.Finished && Current is { IsTrack: true } track)
+            Store.SaveTrackPosition(track, Position / 1000d);
     }
 
     internal void CloseTask()
@@ -495,6 +502,7 @@ internal sealed partial class AndroidPlayback
 
     private void Complete()
     {
+        Store.SaveTrackPosition(Current, 0);
         if (timers.SleepRemaining == TimeSpan.Zero)
         {
             UpdateFades();
@@ -502,6 +510,7 @@ internal sealed partial class AndroidPlayback
         }
         if (nextTransition is { } pending)
         {
+            State = TransportState.Finished;
             StartEntry(pending.Entries, pending.Index, pending.FromFavourites, reveal: pending.Reveal);
             return;
         }
@@ -513,6 +522,7 @@ internal sealed partial class AndroidPlayback
         }
         if (Current?.IsTrack == true && Preferences.AutoAdvance && CanNext && (favouritesQueue || queue[index + 1].IsTrack))
         {
+            State = TransportState.Finished;
             Move(1);
             return;
         }
@@ -529,7 +539,7 @@ internal sealed partial class AndroidPlayback
         timers.CancelWake();
         ResetEngine();
         index = target;
-        stagedPosition = 0;
+        stagedPosition = Milliseconds(Store.TrackPosition(queue[index]));
         State = TransportState.Paused;
         Play();
     }

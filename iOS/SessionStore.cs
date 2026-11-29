@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -19,6 +21,8 @@ internal sealed record SavedResults(Guid Id, string Input, Station[] Stations, b
 internal sealed record SavedPlace(Guid ResultsId, ResultView View, Uri? Focus, Station? Media, double Seconds,
     bool WasPlaying = false, bool FavouritesQueue = false);
 
+internal sealed record TrackPositionEntry(string Key, double Seconds);
+
 internal sealed class SessionStore(string directory)
 {
     private const int MaxResultsBytes = 4 * 1024 * 1024;
@@ -28,8 +32,39 @@ internal sealed class SessionStore(string directory)
     private const string FavouritesFile = "Favourites.json";
     private const string AlarmFile = "Alarm.json";
     private const int MaxFavourites = FavouritePlaylist.MaxEntries;
+    private const string TrackPositionsFile = "TrackPositions.json";
+    private const int MaxTrackPositions = 100, MaxTrackPositionBytes = 16 * 1024;
+    private const double MinimumTrackPosition = 1;
+    private TrackPositionEntry[]? trackPositions;
     private SavedPlace? writtenPlace;
     private Station[]? favourites;
+
+    internal double TrackPosition(Station row) => TrackKey(row) is string key
+        ? ReadTrackPositions().FirstOrDefault(entry => entry.Key == key)?.Seconds ?? 0
+        : 0;
+
+    internal void SaveTrackPosition(Station? row, double seconds)
+    {
+        if (TrackKey(row) is not string key || !double.IsFinite(seconds)) return;
+        var entries = ReadTrackPositions();
+        bool keep = seconds >= MinimumTrackPosition;
+        if (keep ? entries.FirstOrDefault() == new TrackPositionEntry(key, seconds) : !entries.Any(entry => entry.Key == key))
+            return;
+        var remaining = entries.Where(entry => entry.Key != key);
+        var updated = (keep ? remaining.Prepend(new TrackPositionEntry(key, seconds)) : remaining)
+            .Take(MaxTrackPositions).ToArray();
+        if (Write(TrackPositionsFile, updated, MaxTrackPositionBytes, SessionJson.Default.TrackPositionEntryArray))
+            trackPositions = updated;
+    }
+
+    private TrackPositionEntry[] ReadTrackPositions() => trackPositions ??=
+        (Read(TrackPositionsFile, MaxTrackPositionBytes, SessionJson.Default.TrackPositionEntryArray) ?? [])
+        .Where(entry => entry is { Key.Length: 64 } && double.IsFinite(entry.Seconds) && entry.Seconds >= MinimumTrackPosition)
+        .DistinctBy(entry => entry.Key).Take(MaxTrackPositions).ToArray();
+
+    private static string? TrackKey(Station? row) => row is { IsTrack: true } && CanSave(row)
+        ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri)))
+        : null;
 
     internal RadioAlarm? ReadAlarm()
     {
@@ -183,6 +218,7 @@ internal sealed class SessionStore(string directory)
 
 [JsonSerializable(typeof(SavedResults))]
 [JsonSerializable(typeof(SavedPlace))]
+[JsonSerializable(typeof(TrackPositionEntry[]))]
 [JsonSerializable(typeof(Station[]))]
 [JsonSerializable(typeof(RadioAlarm))]
 internal sealed partial class SessionJson : JsonSerializerContext;

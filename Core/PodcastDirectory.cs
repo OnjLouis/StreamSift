@@ -12,6 +12,7 @@ internal sealed class PodcastDirectory(HttpClient client)
     internal async Task<SearchResult> FindAsync(string title, bool preferHttpsPlayback, bool listShows, CancellationToken cancel)
     {
         var key = SearchSequence.CompactStationKey(title);
+        var phrase = " " + SearchSequence.StationWords(title) + " ";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(SearchLimit);
         var token = deadline.Token;
@@ -35,8 +36,12 @@ internal sealed class PodcastDirectory(HttpClient client)
                 throw new JsonException("Podcast Index did not return a results list.");
 
             var shows = results.EnumerateArray().Take(ResultLimit)
-                .Select(entry => Show(entry, key, preferHttpsPlayback, listShows))
-                .OfType<PodcastShow>().DistinctBy(show => show.Feed).ToArray();
+                .Select(entry => MatchShow(entry, key, phrase, preferHttpsPlayback, listShows))
+                .Where(match => match.HasValue)
+                .Select(match => match.GetValueOrDefault())
+                .OrderByDescending(match => match.Rank)
+                .Select(match => match.Show)
+                .DistinctBy(show => show.Feed).ToArray();
             if (listShows && shows.Length > 1)
                 return new([], requests, 0, false) { PodcastShows = shows };
             var discovery = new Discovery(client);
@@ -75,27 +80,31 @@ internal sealed class PodcastDirectory(HttpClient client)
         return new([], requests, unavailable, limitReached, ListingNotice: notice);
     }
 
-    private static PodcastShow? Show(JsonElement entry, string key, bool preferHttpsPlayback, bool listShows)
+    private static (PodcastShow Show, int Rank)? MatchShow(JsonElement entry, string key, string phrase,
+        bool preferHttpsPlayback, bool listShows)
     {
         if (entry.ValueKind != JsonValueKind.Object || Text(entry, "kind") != "podcast" ||
             (Text(entry, "collectionName") ?? Text(entry, "trackName")) is not string title ||
-            !TitleMatches(title, key, listShows) ||
             !PublicNetwork.TryUrl(Text(entry, "feedUrl") ?? "", null, out var feed) ||
             preferHttpsPlayback && feed.Scheme != Uri.UriSchemeHttps)
             return null;
-        return new(Label(title, 512) ?? key, Label(Text(entry, "artistName"), 256), feed);
+        int rank = TitleRank(title, key, phrase, listShows);
+        return rank == 0 ? null : (new PodcastShow(Label(title, 512) ?? key, Label(Text(entry, "artistName"), 256), feed), rank);
     }
 
-    private static bool TitleMatches(string title, string key, bool allowPrefix)
+    private static int TitleRank(string title, string key, string phrase, bool allowPartial)
     {
-        if (SearchSequence.CompactStationKey(title) == key) return true;
-        if (!allowPrefix) return false;
-        // Accept a complete title prefix, such as "Cautionary Tales with Tim Harford".
+        const int ExactOrPrefix = 2, InteriorPhrase = 1;
+        if (SearchSequence.CompactStationKey(title) == key) return ExactOrPrefix;
+        if (!allowPartial) return 0;
+
+        // Keep the directory's order among the exact and prefix matches already shown.
         for (int boundary = 1; boundary < title.Length && boundary <= 192; boundary++)
             if (char.IsLetterOrDigit(title[boundary - 1]) && !char.IsLetterOrDigit(title[boundary]) &&
                 SearchSequence.CompactStationKey(title[..boundary]) == key)
-                return true;
-        return false;
+                return ExactOrPrefix;
+
+        return (" " + SearchSequence.StationWords(title) + " ").Contains(phrase, StringComparison.Ordinal) ? InteriorPhrase : 0;
     }
 
     private static string? Label(string? text, int limit)

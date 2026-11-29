@@ -101,7 +101,7 @@ void Require(bool condition, string message)
 var fallbackUri = new Uri("https://radio.example/live");
 var fallbackHit = new SearchResult([new Station("Verified", fallbackUri, "MP3", 128, fallbackUri, false)], 2, 0, false);
 var fallbackMiss = new SearchResult([], 3, 1, true);
-foreach (var first in Enum.GetValues<SearchMethod>())
+foreach (var first in new[] { SearchMethod.Passive, SearchMethod.Directory, SearchMethod.Browser })
 {
     var order = new List<SearchMethod>();
     var result = await SearchSequence.RunAsync(first, true, (_, _) => Task.FromResult(order.Count == 3 ? fallbackHit : fallbackMiss),
@@ -1322,6 +1322,18 @@ handler.Text("https://radio.example/large", "<title>Many links</title>" + string
     .Select(i => $"<audio src='/stream{i}.mp3'></audio>")));
 var bounded = await engine.FindAsync(new Uri("https://radio.example/large"), CancellationToken.None);
 Require(bounded is { Requests: 36, LimitReached: true }, "Request budget.");
+
+const string partialPodcastSearch = "https://api.podcastindex.org/search?term=world%20history&limit=12";
+handler.Text(partialPodcastSearch, """
+    {"results":[
+      {"collectionName":"Empire: World History","artistName":"Goalhanger","kind":"podcast","feedUrl":"https://podcast.example/empire.xml"},
+      {"collectionName":"Otherworld History","kind":"podcast","feedUrl":"https://podcast.example/decoy.xml"},
+      {"collectionName":"World History Archive","kind":"podcast","feedUrl":"https://podcast.example/archive.xml"}
+    ]}
+    """, "application/json");
+var phraseResult = await new PodcastDirectory(fixtureClient).FindAsync("world history", true, true, CancellationToken.None);
+Require(phraseResult.PodcastShows is [{ Title: "World History Archive" }, { Title: "Empire: World History", Publisher: "Goalhanger" }],
+    "Podcast search finds whole phrases within a title while ranking prefix matches first.");
 
 using var cancellation = new CancellationTokenSource();
 handler.OnRequest = () => cancellation.Cancel();
