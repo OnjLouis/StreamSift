@@ -1,12 +1,25 @@
 namespace StreamSift;
 
-internal enum DetailKind { StreamAddress, FoundOn, Station, Format, Bitrate, Listeners, Selection, DateModified, FileSize, ScanTitle }
+internal enum DetailKind { StreamAddress, FoundOn, Station, Format, Bitrate, Listeners, Selection, DateModified, FileSize, ScanTitle, DatePublished, Duration, Comment }
 internal enum DetailAction { Search = 1, OpenBrowser, Copy, ScanServer, SavePlaylist, Review }
 
 internal sealed record DetailRow(DetailKind Kind, string Label, string Value, Uri? Address = null,
     Station? PlaylistStation = null, bool FoundOnIsStream = false)
 {
+    private const int CommentPreviewLength = 160;
     internal string Text => Label + ": " + Value;
+
+    internal string Preview
+    {
+        get
+        {
+            if (Kind != DetailKind.Comment) return Text;
+            var line = Value.Replace('\n', ' ').Replace('\r', ' ');
+            if (line.Length <= CommentPreviewLength) return Label + ": " + line;
+            int end = char.IsHighSurrogate(line[CommentPreviewLength - 1]) ? CommentPreviewLength - 1 : CommentPreviewLength;
+            return Label + ": " + line[..end].TrimEnd() + "…";
+        }
+    }
     internal Uri? Server => (Kind == DetailKind.StreamAddress || FoundOnIsStream) && Address is Uri address
         ? new Uri(address.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped) + "/") : null;
     internal DetailAction? EnterAction => Address == null ? null :
@@ -29,6 +42,9 @@ internal sealed record DetailRow(DetailKind Kind, string Label, string Value, Ur
         };
         if (station.Listeners is int count) rows.Add(new(DetailKind.Listeners, "Listeners at scan", count.ToString()));
         if (station.ScanTitle is string title) rows.Add(new(DetailKind.ScanTitle, "Playing", title));
+        if (station.DatePublishedLabel is string published) rows.Add(new(DetailKind.DatePublished, "Date published", published));
+        if (station.EpisodeDurationLabel is string duration) rows.Add(new(DetailKind.Duration, "Duration", duration));
+        if (station.PodcastComment is string comment) rows.Add(new(DetailKind.Comment, "Comment", comment));
         if (station.DateModifiedLabel is string modified) rows.Add(new(DetailKind.DateModified, "Date modified", modified));
         if (station.FileSizeLabel is string size) rows.Add(new(DetailKind.FileSize, "File size", size));
         if (selectedCount > 1) rows.Add(new(DetailKind.Selection, "Selection",
@@ -65,7 +81,7 @@ internal sealed class DetailList : AppearanceList
         {
             Items.Clear();
             foreach (var row in next)
-                Items.Add(new ListViewItem(row.Text) { Tag = row });
+                Items.Add(new ListViewItem(row.Preview) { Tag = row });
             if (next.Length == 0) return;
             var index = Array.FindIndex(next, row => row.Kind == previous);
             SelectRow(Items[Math.Max(0, index)]);

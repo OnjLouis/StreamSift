@@ -10,6 +10,20 @@ public sealed record Station(string Name, Uri Url, string Format, int? Bitrate, 
     public DateTime? DateModified { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? DateModifiedLabel => DateModified?.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    public bool IsPodcastEpisode { get; init; }
+    public DateTimeOffset? DatePublished { get; init; }
+    public int? EpisodeDurationSeconds { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? EpisodeDurationLabel => EpisodeDurationSeconds switch
+    {
+        int seconds when seconds >= 3600 => FormattableString.Invariant($"{seconds / 3600}:{seconds / 60 % 60:D2}:{seconds % 60:D2}"),
+        int seconds => FormattableString.Invariant($"{seconds / 60}:{seconds % 60:D2}"),
+        _ => null
+    };
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DatePublishedLabel => DatePublished?.ToLocalTime().ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? PodcastComment { get; init; }
     public long? FileSizeBytes { get; init; }
     public string? FileSizeLabel { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -17,7 +31,10 @@ public sealed record Station(string Name, Uri Url, string Format, int? Bitrate, 
 }
 public sealed record SearchResult(IReadOnlyList<Station> Stations, int Requests, int Unreachable, bool LimitReached,
     bool EntryWasWebsite = false, bool EntryWasFileIndex = false, bool PreferListedOrder = false,
-    string? ListingNotice = null);
+    string? ListingNotice = null)
+{
+    public IReadOnlyList<PodcastShow> PodcastShows { get; init; } = [];
+}
 
 internal enum LinkKind
 {

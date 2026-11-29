@@ -13,14 +13,17 @@ enum ContextGuide {
     Space or Escape: Close the review.
     """
 
-    static func streams(selected: Int, tracks: Bool = false, fileColumns: Bool = false) -> String {
+    static func streams(selected: Int, tracks: Bool = false, fileColumns: Bool = false, podcasts: Bool = false) -> String {
         var lines = [
             tracks ? "Use Up and Down to move through the tracks. Command+A selects all visible tracks."
                 : (selected > 1 ? "Multiple streams are selected. Select just one to play it or open its address in a browser."
                     : "Move through the results with Up and Down. Each row shows the name, format and other available information."),
             ""
         ]
-        if fileColumns { lines.append("The columns show name, format, size and date modified. F4 reads the full current row.") }
+        if fileColumns {
+            lines.append(podcasts ? "The columns show name, format, size, duration and date published."
+                : "The columns show name, format, size and date modified.")
+        }
         if tracks { lines.append("Return: Play the selected tracks.") }
         else if selected == 1 { lines.append("Return: Play the selected result.") }
         if selected == 1 { lines.append("Option+Return: Open its address in the browser.") }
@@ -46,6 +49,9 @@ enum ContextGuide {
             description = "This is the listener count reported when the stream was checked. Command+R refreshes it if the server reports a new count."
         case .scanTitle:
             description = "This is the title reported by the station during the scan. Command+R checks for the current title."
+        case .datePublished: description = "This is the publication date given by the podcast feed."
+        case .duration: description = "This is the running time given by the podcast feed."
+        case .comment: description = "This is the episode description or notes. F4 opens the full comment."
         case .dateModified: description = "This is the date and time given by the directory."
         case .fileSize: description = "This is the file size given by the directory. The site may round the value."
         case .selection:

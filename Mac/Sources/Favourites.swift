@@ -41,6 +41,7 @@ enum Favourites {
             guard canSave(row), let url = StreamPreview.address(row), seen.insert(url).inserted else { continue }
             if !LastResults.stableAddress(row.foundOn) { row.foundOn = row.url }
             row.scanTitle = nil
+            row.podcastComment = nil
             merged.append(row)
             if merged.count == maxEntries { break }
         }

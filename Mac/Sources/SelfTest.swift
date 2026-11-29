@@ -151,10 +151,28 @@ func selfTest() throws {
     recorded.fileSizeLabel = "631 KiB"
     recorded.dateModifiedLabel = "5 December 2019, 13:38"
     try require(fileTable.tableColumns.map(\.title) == ["Name", "Format", "Size", "Date modified"] && fileTable.headerView != nil &&
-                FileResultColumn.allCases.map { $0.value(for: recorded, named: "Theme") } == ["Theme", "MP3", "631 KiB", "5 December 2019, 13:38"] &&
+                [FileResultColumn.name, .format, .size, .dateModified].map { $0.value(for: recorded, named: "Theme") } == ["Theme", "MP3", "631 KiB", "5 December 2019, 13:38"] &&
                 FileResultColumn.size.value(for: track, named: "Theme") == "Not listed" &&
                 FileResultColumn.reviewLine(for: recorded, named: "Theme") == "Theme, MP3, Size 631 KiB, Date modified 5 December 2019, 13:38",
                 "Native directory columns and the full review line present the listed metadata")
+    var episode = recorded
+    episode.isPodcastEpisode = true
+    episode.datePublished = "2026-11-25T15:30:00.0000000Z"
+    episode.datePublishedLabel = "25 November 2026, 15:30"
+    episode.episodeDurationSeconds = 3784
+    episode.episodeDurationLabel = "1:03:04"
+    episode.podcastComment = String(repeating: "x", count: 170) + "\nComplete notes."
+    var laterEpisode = episode
+    laterEpisode.datePublished = "2026-11-26T15:30:00.0000000Z"
+    laterEpisode.episodeDurationSeconds = 60
+    fileTable.setFileColumns(true, podcasts: true)
+    let comment = DetailRow.rows(for: episode, selectedCount: 1).first { $0.kind == .comment }
+    try require(fileTable.tableColumns.map(\.title) == ["Name", "Format", "Size", "Duration", "Date published"] &&
+                ResultView(order: .datePublishedDescending).apply([track, episode, laterEpisode]) == [laterEpisode, episode, track] &&
+                ResultView(order: .durationAscending).apply([track, episode, laterEpisode]) == [laterEpisode, episode, track] &&
+                comment?.preview.hasSuffix("…") == true && comment?.text.hasSuffix("Complete notes.") == true &&
+                FileResultColumn.reviewLine(for: episode, named: "Theme").contains("Duration 1:03:04, Date published "),
+                "Podcast results expose and sort episode metadata while preserving full comments for F4")
     fileTable.setFileColumns(false)
     try require(fileTable.tableColumns.map(\.title) == ["Stream"], "Return to the original radio result column")
     let trackName = DetailRow.rows(for: recorded, selectedCount: 1).first { $0.kind == .station }!

@@ -7,6 +7,9 @@ internal sealed class ResultDialog : AppearanceForm
     private readonly Button primary;
 
     private ResultDialog(string title, string action, Action openManual,
+        params (string Label, Control Input, string Help)[] rows) : this(title, action, openManual, 255, rows) { }
+
+    private ResultDialog(string title, string action, Action openManual, int inputWidth,
         params (string Label, Control Input, string Help)[] rows)
     {
         this.openManual = openManual;
@@ -20,7 +23,7 @@ internal sealed class ResultDialog : AppearanceForm
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true, Padding = new(10) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 255));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, inputWidth));
         for (int row = 0; row < rows.Length; row++)
         {
             var (caption, input, _) = rows[row];
@@ -42,6 +45,22 @@ internal sealed class ResultDialog : AppearanceForm
         Shown += (_, _) => fields[0].Input.Focus();
     }
 
+    internal static ResultDialog PodcastPicker(IReadOnlyList<PodcastShow> shows, PodcastShow? selected, Action openManual,
+        out Func<PodcastShow> read)
+    {
+        var list = new ListBox { AccessibleName = "Podcast shows", Height = 160, HorizontalScrollbar = true };
+        list.Items.AddRange(shows.Select(show => show.Publisher == null ? show.Title : $"{show.Title}, {show.Publisher}").ToArray());
+        list.SelectedIndex = Math.Max(0, Array.FindIndex(shows.ToArray(), show => show == selected));
+        read = () => shows[list.SelectedIndex];
+        var dialog = new ResultDialog("Choose a podcast", "&Open episodes", openManual, 475,
+            ("Podcast &shows:", list, "Use the arrow keys to choose a show. Enter opens its episodes. Escape closes the picker."));
+        list.MouseDoubleClick += (_, e) =>
+        {
+            if (list.IndexFromPoint(e.Location) >= 0) dialog.primary.PerformClick();
+        };
+        return dialog;
+    }
+
     internal static ResultDialog Filter(IReadOnlyList<Station> stations, ResultView current, Action openManual, out Func<ResultView> read)
     {
         var formats = ResultView.Formats(stations);
@@ -57,7 +76,7 @@ internal sealed class ResultDialog : AppearanceForm
         read = () => new(format.SelectedIndex > 0 ? formats[format.SelectedIndex - 1] : null, orders[sort.SelectedIndex]);
         return new ResultDialog("Filter and sort", "&Apply", openManual,
             ("&Format:", format, "Show all formats or a format found in the current search."),
-            ("&Sort by:", sort, tracks ? "Choose listed order, track name, date modified or file size where listed. Missing values appear last."
+            ("&Sort by:", sort, tracks ? "Choose listed order, track name or available file and episode metadata. Missing values appear last."
                 : "Choose search order, station name, bitrate or listeners where reported. Unknown counts and bitrates appear last."));
     }
 

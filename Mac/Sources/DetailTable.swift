@@ -2,13 +2,20 @@ import AppKit
 import Carbon.HIToolbox
 
 struct DetailRow: Equatable {
-    enum Kind { case streamAddress, foundOn, station, format, bitrate, listeners, selection, dateModified, fileSize, scanTitle }
+    enum Kind { case streamAddress, foundOn, station, format, bitrate, listeners, selection, dateModified, fileSize, scanTitle, datePublished, duration, comment }
     let kind: Kind
     let label: String
     let value: String
     var playlistStation: Station? = nil
     var foundOnIsStream = false
     var text: String { label + ": " + value }
+
+    var preview: String {
+        guard kind == .comment else { return text }
+        let line = value.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let limit = 160
+        return label + ": " + String(line.prefix(limit)) + (line.count > limit ? "…" : "")
+    }
 
     var address: URL? {
         switch kind {
@@ -51,6 +58,9 @@ struct DetailRow: Equatable {
             rows.append(DetailRow(kind: .listeners, label: "Listeners at scan", value: String(count)))
         }
         if let title = station.scanTitle { rows.append(DetailRow(kind: .scanTitle, label: "Playing", value: title)) }
+        if let date = station.datePublishedLabel { rows.append(DetailRow(kind: .datePublished, label: "Date published", value: date)) }
+        if let duration = station.episodeDurationLabel { rows.append(DetailRow(kind: .duration, label: "Duration", value: duration)) }
+        if let comment = station.podcastComment { rows.append(DetailRow(kind: .comment, label: "Comment", value: comment)) }
         if let date = station.dateModifiedLabel { rows.append(DetailRow(kind: .dateModified, label: "Date modified", value: date)) }
         if let size = station.fileSizeLabel { rows.append(DetailRow(kind: .fileSize, label: "File size", value: size)) }
         if selectedCount > 1 {
@@ -103,7 +113,7 @@ final class DetailTable: NSTableView, NSTableViewDataSource, NSTableViewDelegate
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard rows.indices.contains(row) else { return nil }
-        let text = rows[row].text
+        let text = rows[row].preview
         let cell = NSTextField(labelWithString: text)
         cell.lineBreakMode = .byTruncatingMiddle
         cell.toolTip = text

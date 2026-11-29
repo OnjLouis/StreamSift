@@ -13,7 +13,9 @@ static string Argument(SearchMethod method) => method switch
 
 static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, row.Format, row.Bitrate,
     row.FoundOn.AbsoluteUri, row.Listeners, row.IsVideo, row.IsHls, row.IsTrack, row.DateModified, row.DateModifiedLabel,
-    row.FileSizeBytes, row.FileSizeLabel, row.ScanTitle);
+    row.FileSizeBytes, row.FileSizeLabel, row.ScanTitle,
+    row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
+    row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment);
 
 if (args is ["--import-favourites"] or ["--export-favourites"])
 {
@@ -48,12 +50,13 @@ SearchMethod? selected = args.FirstOrDefault() switch
     "--json" => SearchMethod.Passive,
     "--browser-json" => SearchMethod.Browser,
     "--directory-json" => SearchMethod.Directory,
+    "--podcast-json" => SearchMethod.Podcast,
     _ => null
 };
 bool fallback = args is [_, "--fallback"];
 if (selected is not SearchMethod method || (args.Length != 1 && !fallback))
 {
-    Console.Error.WriteLine("Usage: Scanner (--json | --browser-json | --directory-json) [--fallback] (one website address on standard input)");
+    Console.Error.WriteLine("Usage: Scanner (--json | --browser-json | --directory-json | --podcast-json) [--fallback] (one website address on standard input)");
     return 2;
 }
 
@@ -69,8 +72,8 @@ if (searchText.Length > SearchLength || lines.Length > HistoryEntries + 1 ||
 bool includePodcasts = method == SearchMethod.Passive;
 var recentSites = includePodcasts ? lines.Skip(1).Select(line => line.TrimEnd('\r')) : null;
 bool nameInput = SearchSequence.CanSearchStation(searchText);
-bool hasAddress = PublicNetwork.TryInput(searchText, out _) && !nameInput;
-bool stationSearch = nameInput && method != SearchMethod.Browser;
+bool hasAddress = PublicNetwork.TryInput(searchText, out var address) && !nameInput;
+bool stationSearch = nameInput && method is SearchMethod.Passive or SearchMethod.Directory;
 if (!hasAddress && !stationSearch) return 3;
 if (stationSearch) method = SearchMethod.Directory;
 
@@ -84,7 +87,10 @@ SearchRun run;
 try
 {
     var sequence = new SearchSequence(client);
-    run = stationSearch ? await sequence.FindStationAsync(searchText, cancellation.Token, recentSites, includePodcasts: includePodcasts) :
+    run = method == SearchMethod.Podcast
+        ? new SearchRun(await sequence.FindPodcastEpisodesAsync(address, cancellation.Token), method, 1, 0)
+        : stationSearch ? await sequence.FindStationAsync(searchText, cancellation.Token, recentSites,
+            includePodcasts: includePodcasts, listPodcastShows: true) :
         await sequence.FindAsync(searchText, method, fallback, cancellation.Token, (next, number) =>
     {
         if (number > 1)
@@ -105,7 +111,7 @@ catch (Exception error) when (method == SearchMethod.Browser && (error is IOExce
     Console.Error.WriteLine("Browser-assisted search could not finish.");
     return 6;
 }
-catch (Exception error) when (method == SearchMethod.Directory && (error is IOException or HttpRequestException or JsonException or UnauthorizedAccessException))
+catch (Exception error) when (method is SearchMethod.Directory or SearchMethod.Podcast && (error is IOException or HttpRequestException or JsonException or UnauthorizedAccessException))
 {
     Console.Error.WriteLine("Public directory lookup could not finish.");
     return 7;
@@ -113,16 +119,17 @@ catch (Exception error) when (method == SearchMethod.Directory && (error is IOEx
 var found = run.Result;
 var output = new Reply(found.Stations.Select(ScannerRow).ToArray(), found.Requests, found.Unreachable, found.LimitReached,
     Argument(run.Method), run.Attempts, run.FailedMethods, found.EntryWasWebsite, found.EntryWasFileIndex,
-    found.PreferListedOrder, found.ListingNotice);
+    found.PreferListedOrder, found.ListingNotice, found.PodcastShows.ToArray());
 await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), output, ScannerJson.Default.Reply);
 return 0;
 
 internal sealed record ResultRow(string Name, string Url, string Format, int? Bitrate, string FoundOn, int? Listeners,
     bool IsVideo, bool IsHls, bool IsTrack, DateTime? DateModified, string? DateModifiedLabel, long? FileSizeBytes,
-    string? FileSizeLabel, string? ScanTitle);
+    string? FileSizeLabel, string? ScanTitle, bool IsPodcastEpisode, string? DatePublished, string? DatePublishedLabel,
+    int? EpisodeDurationSeconds, string? EpisodeDurationLabel, string? PodcastComment);
 internal sealed record FavouriteReply(ResultRow[] Stations, int Skipped);
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
-    bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice);
+    bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Reply))]

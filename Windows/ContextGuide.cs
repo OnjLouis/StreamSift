@@ -8,7 +8,7 @@ internal static class ContextGuide
     internal const string ReviewClose = "Close returns you to the same list row without changing or copying it.\r\n\r\n" +
         "Space or Escape: Close the review.";
 
-    internal static string Streams(int selected, bool tracks = false, bool fileColumns = false)
+    internal static string Streams(int selected, bool tracks = false, bool fileColumns = false, bool podcasts = false)
     {
         var lines = new List<string>
         {
@@ -17,7 +17,9 @@ internal static class ContextGuide
                 : "Move through the results with Up and Down. Each row shows the name, format and other available information.",
             ""
         };
-        if (fileColumns) lines.Add("The columns show name, format, size and date modified. F4 reads the full current row.");
+        if (fileColumns) lines.Add(podcasts
+            ? "The columns show name, format, size, duration and date published."
+            : "The columns show name, format, size and date modified.");
         if (tracks) lines.Add("Enter: Play the selected tracks.");
         else if (selected == 1) lines.Add("Enter: Play the selected result.");
         if (selected == 1) lines.Add("Alt+Enter: Open its address in the browser.");
@@ -42,6 +44,9 @@ internal static class ContextGuide
             DetailKind.Listeners => "This is the listener count reported when the stream was checked. F5 refreshes it if the server reports a new count.",
             DetailKind.ScanTitle => "This is the title reported by the station during the scan. F5 checks for the current title.",
             DetailKind.DateModified => "This is the date and time given by the directory.",
+            DetailKind.DatePublished => "This is the publication date given by the podcast feed.",
+            DetailKind.Duration => "This is the running time given by the podcast feed.",
+            DetailKind.Comment => "This is the episode description or notes. F4 opens the full comment.",
             DetailKind.FileSize => "This is the file size given by the directory. The site may round the value.",
             _ => "Details shows the first selected result. Playlist and copy commands in Results use the full selection."
         };

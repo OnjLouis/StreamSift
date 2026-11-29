@@ -12,28 +12,28 @@ internal sealed class StreamList : AppearanceList
     private bool selectingAll;
     internal event Action<StreamAction>? Command;
     internal bool ShowsFileColumns { get; private set; }
+    internal bool ShowsPodcastColumns { get; private set; }
     internal string? CurrentLine => (FocusedItem ?? (SelectedItems.Count > 0 ? SelectedItems[0] : null))?.Text;
     internal bool TracksSelected => SelectedItems.Count > 0 &&
         SelectedItems.Cast<ListViewItem>().All(row => row.Tag is Station { IsTrack: true });
 
     internal StreamList() => Columns.Add("Stream", 560);
 
-    internal void SetFileColumns(bool show)
+    internal void SetFileColumns(bool show, bool podcasts = false)
     {
-        if (ShowsFileColumns == show) return;
+        if (ShowsFileColumns == show && ShowsPodcastColumns == podcasts) return;
         ShowsFileColumns = show;
+        ShowsPodcastColumns = podcasts;
         OwnerDraw = NeedsOwnerDraw;
         Columns[0].Text = show ? "Name" : "Stream";
         HeaderStyle = show ? ColumnHeaderStyle.Nonclickable : ColumnHeaderStyle.Clickable;
+        while (Columns.Count > 1) Columns.RemoveAt(Columns.Count - 1);
         if (show)
         {
             Columns.Add("Format", WidthFor("Ogg Vorbis"));
             Columns.Add("Size", WidthFor("999.9 GiB"), HorizontalAlignment.Right);
-            Columns.Add("Date modified", WidthFor("30 September 2030, 23:59"));
-        }
-        else
-        {
-            while (Columns.Count > 1) Columns.RemoveAt(Columns.Count - 1);
+            if (podcasts) Columns.Add("Duration", WidthFor("00:00:00"));
+            Columns.Add(podcasts ? "Date published" : "Date modified", WidthFor("30 September 2030, 23:59"));
         }
         ResizeNameColumn();
 
@@ -178,7 +178,7 @@ internal sealed class FileResultItem : ListViewItem
 {
     internal string DisplayName { get; }
 
-    internal FileResultItem(Station station, string displayName)
+    internal FileResultItem(Station station, string displayName, bool podcasts)
     {
         DisplayName = displayName;
         Tag = station;
@@ -191,6 +191,14 @@ internal sealed class FileResultItem : ListViewItem
             return;
         }
         var size = station.FileSizeLabel ?? "Not listed";
+        if (podcasts)
+        {
+            var duration = station.EpisodeDurationLabel ?? "Not listed";
+            var published = station.DatePublishedLabel ?? "Not listed";
+            Text = $"{displayName}, {station.Format}, Size {size}, Duration {duration}, Date published {published}";
+            SubItems.AddRange([station.Format, size, duration, published]);
+            return;
+        }
         var modified = station.DateModifiedLabel ?? "Not listed";
         Text = $"{displayName}, {station.Format}, Size {size}, Date modified {modified}";
         SubItems.AddRange([station.Format, size, modified]);

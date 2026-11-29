@@ -25,7 +25,7 @@ internal sealed partial class MainForm : AppearanceForm
     private readonly Label statusLabel = new() { Text = "Stat&us:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 5 };
     private readonly Dictionary<Control, string> help = new();
     private readonly ToolStripMenuItem copyCommand, saveCommand, openFolderCommand, foobarCommand, openPlayerCommand, previewCommand, preferencesCommand, updateCommand;
-    private readonly ToolStripMenuItem browserCommand, directoryCommand, streamsCommand, detailsCommand, statusCommand, refreshCommand;
+    private readonly ToolStripMenuItem browserCommand, directoryCommand, streamsCommand, detailsCommand, statusCommand, refreshCommand, choosePodcastCommand;
     private readonly ToolStripMenuItem filterCommand, findResultCommand, nextResultCommand, previousResultCommand, openBrowserCommand;
     private readonly ToolStripMenuItem clearHistoryCommand;
     private readonly SearchSounds sounds = new();
@@ -38,6 +38,7 @@ internal sealed partial class MainForm : AppearanceForm
     private ResultView resultView;
     private string resultQuery = "";
     private (string Input, SearchMethod Method)? lastSearch;
+    private (string Query, IReadOnlyList<PodcastShow> Shows, PodcastShow Selected)? podcastBrowse;
     private CancellationTokenSource? scan;
     private CancellationTokenSource? updateCheck;
     private CancellationTokenSource? startupUpdate;
@@ -77,6 +78,7 @@ internal sealed partial class MainForm : AppearanceForm
         directoryCommand = MenuCommand.Create("Look up in radio directory", () => _ = FindAsync(SearchMethod.Directory),
             Keys.Control | Keys.Shift | Keys.D);
         refreshCommand = MenuCommand.Create("Refresh results", RefreshResults, Keys.F5);
+        choosePodcastCommand = MenuCommand.Create("Choose another podcast...", ChooseAnotherPodcast);
         copyCommand = MenuCommand.Create("Copy address", Copy, display: "Ctrl+C");
         foobarCommand = MenuCommand.Create("Add to Foobar2000", AddToFoobar, Keys.Control | Keys.Shift | Keys.F);
         previewCommand = MenuCommand.Create(StreamList.PlayLabel, Preview, display: "Enter");
@@ -90,7 +92,7 @@ internal sealed partial class MainForm : AppearanceForm
         nextResultCommand = MenuCommand.Create("Find next", () => FindResult(false), Keys.F3);
         previousResultCommand = MenuCommand.Create("Find previous", () => FindResult(true), Keys.Shift | Keys.F3);
         randomCommand = MenuCommand.Create("Play Random", PlayRandom, Keys.Control | Keys.Shift | Keys.R);
-        actions.DropDownItems.AddRange([directoryCommand, browserCommand, refreshCommand, new ToolStripSeparator(),
+        actions.DropDownItems.AddRange([directoryCommand, browserCommand, refreshCommand, choosePodcastCommand, new ToolStripSeparator(),
             previewCommand, randomCommand, openBrowserCommand, copyCommand, foobarCommand, openPlayerCommand, new ToolStripSeparator(),
             streamsCommand, detailsCommand, statusCommand, filterCommand, findResultCommand, nextResultCommand, previousResultCommand]);
         var options = new ToolStripMenuItem("&Options");
@@ -287,8 +289,14 @@ internal sealed partial class MainForm : AppearanceForm
     private bool EscapeMainWindow()
     {
         if (scan != null) { scan.Cancel(); return true; }
-        if (!showingFavourites || url.DroppedDown || updateCheck != null) return false;
-        SwitchFavourites();
+        if (url.DroppedDown || updateCheck != null) return false;
+        if (showingFavourites)
+        {
+            SwitchFavourites();
+            return true;
+        }
+        if (podcastBrowse == null || !(results.ContainsFocus || details.ContainsFocus)) return false;
+        ChooseAnotherPodcast();
         return true;
     }
 
@@ -304,13 +312,30 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void RefreshResults()
     {
-        if (lastSearch is { } request) _ = FindAsync(request.Method, request.Input);
+        if (lastSearch is { } request)
+            _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
-    private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null)
+    private PodcastShow? PickPodcast(IReadOnlyList<PodcastShow> shows, PodcastShow? current)
+    {
+        using var picker = ResultDialog.PodcastPicker(shows, current, OpenManual, out var read);
+        return picker.ShowDialog(this) == DialogResult.OK ? read() : null;
+    }
+
+    private void ChooseAnotherPodcast()
+    {
+        if (showingFavourites || scan != null || updateCheck != null || podcastBrowse is not { } browse) return;
+        if (PickPodcast(browse.Shows, browse.Selected) is { } choice && choice != browse.Selected)
+            _ = FindAsync(newInput: browse.Query, selectedPodcast: choice);
+    }
+
+    private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null,
+        PodcastShow? selectedPodcast = null)
     {
         if (scan != null || updateCheck != null) return;
         bool refreshing = refreshInput != null;
+        bool openingPodcast = selectedPodcast != null;
+        bool keepResults = refreshing || openingPodcast;
         var searchText = refreshInput ?? newInput ?? url.Text;
         var requestedMethod = mode;
         bool nameInput = SearchSequence.CanSearchStation(searchText);
@@ -340,11 +365,12 @@ internal sealed partial class MainForm : AppearanceForm
         cancel.Enabled = true;
         if (focusCancel) cancel.Focus();
         if (refreshing || newInput != null) url.Text = searchText;
-        if (!refreshing) ClearResults();
+        if (!keepResults) ClearResults();
         lastSearch = (searchText, requestedMethod);
         UpdateSelection();
-        SetStatus(refreshing ? "Refreshing results..." : stationSearch && requestedMethod == SearchMethod.Passive
-            ? "Finding radio or podcasts..." : StartingSearch(mode));
+        SetStatus(refreshing ? "Refreshing results..." : selectedPodcast != null
+            ? $"Reading episodes for {selectedPodcast.Title}..." : stationSearch && requestedMethod == SearchMethod.Passive
+                ? "Finding radio or podcasts..." : StartingSearch(mode));
         sounds.SearchStarted(operation.Token);
         url.Enabled = false;
         clearHistoryCommand.Enabled = false;
@@ -356,19 +382,55 @@ internal sealed partial class MainForm : AppearanceForm
             if (scan == operation && !operation.IsCancellationRequested)
                 SetStatus("Trying another method. " + StartingSearch(method));
         });
-        var focusResults = refreshing && visibleResults.Length != 0;
+        var focusResults = keepResults && visibleResults.Length != 0;
+        bool focusSearch = false;
         var historyNotSaved = false;
         try
         {
             var sequence = new SearchSequence(client, Path.Combine(Preferences.UserDirectory, "Cache"));
             var recentSearches = requestedMethod == SearchMethod.Passive ? history : null;
-            var run = await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
-                    includePodcasts: requestedMethod == SearchMethod.Passive) :
-                sequence.FindAsync(searchText, mode, fallback, operation.Token,
-                (method, number) => { if (number > 1) progress.Report(method); }));
+            var run = selectedPodcast != null
+                ? new SearchRun(await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token)),
+                    SearchMethod.Podcast, 1, 0)
+                : await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
+                        includePodcasts: requestedMethod == SearchMethod.Passive, listPodcastShows: true) :
+                    sequence.FindAsync(searchText, mode, fallback, operation.Token,
+                    (method, number) => { if (number > 1) progress.Report(method); }));
             if (closing) return;
             operation.Token.ThrowIfCancellationRequested();
             var found = run.Result;
+            if (found.PodcastShows.Count != 0)
+            {
+                sounds.SearchStopped();
+                SetStatus($"{found.PodcastShows.Count} podcasts found.");
+                selectedPodcast = PickPodcast(found.PodcastShows, null);
+                if (selectedPodcast == null)
+                {
+                    focusSearch = true;
+                    SetStatus("Podcast selection cancelled.");
+                    return;
+                }
+                podcastBrowse = (searchText, found.PodcastShows, selectedPodcast);
+                operation.Token.ThrowIfCancellationRequested();
+                SetStatus($"Reading episodes for {selectedPodcast.Title}...");
+                sounds.SearchStarted(operation.Token);
+                var episodes = await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token));
+                operation.Token.ThrowIfCancellationRequested();
+                found = episodes with
+                {
+                    Requests = found.Requests + episodes.Requests,
+                    Unreachable = found.Unreachable + episodes.Unreachable,
+                    LimitReached = found.LimitReached || episodes.LimitReached
+                };
+            }
+            if (selectedPodcast != null && found.Stations.Count == 0 && focusResults)
+            {
+                SetStatus((found.ListingNotice ?? "No playable episodes found.") + " Previous results kept.");
+                sounds.SearchCompleted(0);
+                return;
+            }
+            if (selectedPodcast != null && podcastBrowse is { } browse)
+                podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
             var recent = SearchHistory.Remember(history, searchText,
                 found.EntryWasWebsite ? found.Stations.Count : found.Stations.Count(s => !s.IsVideo && !s.IsTrack));
             if (!ReferenceEquals(recent, history))
@@ -391,7 +453,7 @@ internal sealed partial class MainForm : AppearanceForm
             {
                 SearchMethod.Browser => "Browser-assisted search: ",
                 SearchMethod.Directory => "Radio directory: ",
-                SearchMethod.Podcast => "Podcast Index: ",
+                SearchMethod.Podcast => selectedPodcast == null ? "Podcast Index: " : selectedPodcast.Title + ". ",
                 _ => ""
             };
             var refreshed = refreshing ? "Refresh finished. " : "";
@@ -399,9 +461,11 @@ internal sealed partial class MainForm : AppearanceForm
             {
                 [] when found.EntryWasFileIndex => found.ListingNotice ?? "No supported audio files listed.",
                 [] => found.ListingNotice ?? "No playable streams or files found.",
+                [{ IsPodcastEpisode: true }] => "1 episode listed.",
                 [{ IsTrack: true }] => found.EntryWasFileIndex ? "1 track listed." : "1 track found.",
                 [{ IsVideo: true }] => "1 video found.",
                 [_] => "1 stream found.",
+                _ when found.Stations.All(s => s.IsPodcastEpisode) => $"{found.Stations.Count} episodes listed.",
                 _ when found.EntryWasFileIndex => $"{found.Stations.Count} tracks listed.",
                 _ when found.Stations.All(s => s.IsTrack) => $"{found.Stations.Count} tracks found.",
                 _ when found.Stations.Any(s => s.IsVideo || s.IsTrack) => $"{found.Stations.Count} results found.",
@@ -422,14 +486,15 @@ internal sealed partial class MainForm : AppearanceForm
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         {
-            if (!closing) SetStatus(refreshing && focusResults ? "Refresh cancelled. Previous results kept." : "Search cancelled.");
+            if (!closing) SetStatus(focusResults ? (refreshing ? "Refresh cancelled. Previous results kept." : "Search cancelled. Previous results kept.") : "Search cancelled.");
         }
         catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException or InvalidOperationException or
             System.ComponentModel.Win32Exception or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
             if (!closing)
             {
-                SetStatus(refreshing && focusResults ? "Refresh could not finish. Previous results kept." : mode switch
+                SetStatus(focusResults ? (refreshing ? "Refresh could not finish. Previous results kept." : "Search could not finish. Previous results kept.") :
+                    selectedPodcast != null ? "Could not read episodes for " + selectedPodcast.Title + "." : mode switch
                 {
                     SearchMethod.Browser => "Browser-assisted search could not finish.",
                     SearchMethod.Directory => "Radio directory lookup could not finish.",
@@ -454,9 +519,9 @@ internal sealed partial class MainForm : AppearanceForm
                 browserCommand.Enabled = true;
                 directoryCommand.Enabled = true;
                 UpdateSelection();
-                if (focus)
+                if (focus || focusSearch)
                 {
-                    var destination = focusResults ? (Control)results : status;
+                    var destination = focusSearch ? url : focusResults ? (Control)results : status;
                     ActiveControl = destination;
                     if (ContainsFocus) destination.Focus();
                 }
@@ -629,10 +694,10 @@ internal sealed partial class MainForm : AppearanceForm
             ? $"{s.Name} ({s.Url.IdnHost}{s.Url.AbsolutePath})" : s.Name).ToArray();
     }
 
-    private static ListViewItem ResultRow(Station station, string name, bool fileColumns = false)
+    private static ListViewItem ResultRow(Station station, string name, bool fileColumns = false, bool podcasts = false)
     {
         if (fileColumns)
-            return new FileResultItem(station, name);
+            return new FileResultItem(station, name, podcasts);
         return new ListViewItem(name + (station.IsTrack ? ", Track, " : ", ") + station.Format +
             (station.Bitrate is int bitrate ? $", {bitrate} kbps" : "") +
             (station.Listeners is int count ? ", " + ResultView.ListenerLabel(count) : "") +
@@ -643,7 +708,9 @@ internal sealed partial class MainForm : AppearanceForm
     {
         bool fileColumns = FileColumns;
         var next = ActiveView.Apply(ActiveResults);
-        if (!preserveSelection || results.ShowsFileColumns != fileColumns || !visibleResults.SequenceEqual(next))
+        bool podcasts = fileColumns && ActiveResults.Length != 0 && ActiveResults.All(row => row.IsPodcastEpisode);
+        if (!preserveSelection || results.ShowsFileColumns != fileColumns ||
+            results.ShowsPodcastColumns != podcasts || !visibleResults.SequenceEqual(next))
         {
             HashSet<Uri> selected = preserveSelection ? SelectedStreams().Select(s => s.Url).ToHashSet() :
                 restoredSelection != null ? [restoredSelection] : [];
@@ -654,10 +721,10 @@ internal sealed partial class MainForm : AppearanceForm
             try
             {
                 results.Items.Clear();
-                results.SetFileColumns(fileColumns);
+                results.SetFileColumns(fileColumns, podcasts);
                 for (int i = 0; i < next.Length; i++)
                 {
-                    var row = results.Items.Add(ResultRow(next[i], names[i], fileColumns));
+                    var row = results.Items.Add(ResultRow(next[i], names[i], fileColumns, podcasts));
                     row.Selected = selected.Contains(next[i].Url);
                     if (row.Selected && next[i].Url == focused) row.Focused = true;
                 }
@@ -719,6 +786,7 @@ internal sealed partial class MainForm : AppearanceForm
         streamsLabel.Enabled = streamsCommand.Enabled = results.TabStop = results.Items.Count != 0;
         detailsLabel.Enabled = detailsCommand.Enabled = details.TabStop = selected != null;
         refreshCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && lastSearch.HasValue;
+        choosePodcastCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && podcastBrowse != null;
         filterCommand.Enabled = scan == null && ActiveResults.Length != 0;
         findResultCommand.Enabled = nextResultCommand.Enabled = previousResultCommand.Enabled = scan == null && visibleResults.Length != 0;
         copyCommand.Enabled = foobarCommand.Enabled = saveCommand.Enabled = openPlayerCommand.Enabled = selected != null;
@@ -756,7 +824,7 @@ internal sealed partial class MainForm : AppearanceForm
                 });
                 break;
             case DetailAction.Review:
-                ReviewLine(details, row.Text);
+                ReviewLine(details, row.Text.ReplaceLineEndings("\r\n"), wordWrap: row.Kind == DetailKind.Comment);
                 break;
         }
     }
@@ -764,6 +832,7 @@ internal sealed partial class MainForm : AppearanceForm
     private void ClearResults()
     {
         searchResults = visibleResults = [];
+        podcastBrowse = null;
         fileIndexResults = false;
         resultView = default;
         resultQuery = "";
@@ -968,9 +1037,10 @@ internal sealed partial class MainForm : AppearanceForm
         var focused = help.Keys.FirstOrDefault(c => c.ContainsFocus);
         var (title, text) = focused == details && details.SelectedDetail is DetailRow row
             ? (row.Label + " help", ContextGuide.Detail(row, details.CanSearch))
-            : focused == results ? ("Results help", ContextGuide.Streams(results.SelectedItems.Count, results.TracksSelected, FileColumns) +
+            : focused == results ? ("Results help", ContextGuide.Streams(results.SelectedItems.Count, results.TracksSelected, FileColumns, results.ShowsPodcastColumns) +
                 "\r\nControl+D adds or removes a favourite. Control+Shift+B switches views. Control+Shift+R plays a random visible result." +
-                (showingFavourites ? "\r\nEscape returns to search results." : ""))
+                (showingFavourites ? "\r\nEscape returns to search results." : podcastBrowse != null
+                    ? "\r\nEscape returns to the podcast picker." : ""))
             : ("Context help", focused == null ? help[url] : help[focused]);
         using var dialog = new TextDialog(title, text, OpenManual);
         dialog.ShowDialog(this);
@@ -983,9 +1053,9 @@ internal sealed partial class MainForm : AppearanceForm
         dialog.ShowDialog(this);
     }
 
-    private void ReviewLine(Control source, string line)
+    private void ReviewLine(Control source, string line, bool wordWrap = false)
     {
-        using var dialog = new TextDialog("Review text", line, wordWrap: false, reviewHelpManual: OpenManual);
+        using var dialog = new TextDialog("Review text", line, wordWrap: wordWrap, reviewHelpManual: OpenManual);
         dialog.ShowDialog(this);
         if (source.CanFocus) source.Focus();
     }
@@ -1240,6 +1310,41 @@ internal sealed partial class MainForm : AppearanceForm
             url.Items.Cast<string>().SequenceEqual(["second.example", "first.example"]);
         ResetSearch();
         ok &= url.Text == "" && url.Items.Count == 2;
+        var episode = track with
+        {
+            IsPodcastEpisode = true, EpisodeDurationSeconds = 3784,
+            DatePublished = new DateTimeOffset(2026, 11, 25, 15, 30, 0, TimeSpan.Zero),
+            PodcastComment = new string('x', 175) + "\nFull episode notes."
+        };
+        fileIndexResults = true;
+        var later = episode with
+        {
+            Url = b.Url, DatePublished = episode.DatePublished!.Value.AddDays(1), EpisodeDurationSeconds = 60
+        };
+        var unknown = episode with { Url = a.Url, DatePublished = null, EpisodeDurationSeconds = null };
+        searchResults = [episode, unknown, later];
+        resultView = new ResultView(Order: ResultOrder.DurationAscending);
+        RenderResults(preserveSelection: false);
+        ok &= results.Columns.Cast<ColumnHeader>().Select(col => col.Text)
+            .SequenceEqual(["Name", "Format", "Size", "Duration", "Date published"]) &&
+            visibleResults.SequenceEqual([later, episode, unknown]) &&
+            new ResultView(Order: ResultOrder.DatePublishedAscending).Apply(searchResults).SequenceEqual([episode, later, unknown]) &&
+            results.Items[1].Text.Contains("Duration 1:03:04, Date published ", StringComparison.Ordinal);
+        var comment = DetailRow.Rows(episode, 1).Single(row => row.Kind == DetailKind.Comment);
+        ok &= comment.Preview.EndsWith("…", StringComparison.Ordinal) && !comment.Preview.Contains("Full episode notes.") &&
+            comment.Text.EndsWith("Full episode notes.", StringComparison.Ordinal) &&
+            DetailList.ActionFor(Keys.F4, comment, true) == DetailAction.Review;
+        var show = new PodcastShow("Cautionary Tales with Tim Harford", "Pushkin Industries", a.Url);
+        var otherShow = new PodcastShow("Cautionary Tales", null, b.Url);
+        using (var picker = ResultDialog.PodcastPicker([show, otherShow], show, OpenManual, out var selectedShow))
+        {
+            var list = picker.Controls[0].Controls.OfType<ListBox>().Single();
+            ok &= picker.Text == "Choose a podcast" && picker.AcceptButton is Button && picker.CancelButton is Button &&
+                list.AccessibleName == "Podcast shows" && list.Items[0].ToString() == "Cautionary Tales with Tim Harford, Pushkin Industries" &&
+                selectedShow() == show;
+            list.SelectedIndex = 1;
+            ok &= selectedShow() == otherShow;
+        }
         var directoryTrack = track with { FileSizeLabel = "631 KiB", DateModified = new DateTime(2019, 12, 5, 13, 38, 0) };
         var unreportedTrack = track with { Name = "Another track", Url = b.Url };
         fileIndexResults = true;

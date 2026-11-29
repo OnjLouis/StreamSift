@@ -87,6 +87,12 @@ struct Station: Codable, Equatable {
     var fileSizeBytes: Int64?
     var fileSizeLabel: String?
     var scanTitle: String?
+    var isPodcastEpisode: Bool?
+    var datePublished: String?
+    var datePublishedLabel: String?
+    var episodeDurationSeconds: Int?
+    var episodeDurationLabel: String?
+    var podcastComment: String?
 
     func listLabel(named displayName: String) -> String {
         [displayName, isTrack == true ? "Track" : nil, format, bitrate.map { "\($0) kbps" }, listeners.map(ResultView.listenerLabel),
@@ -95,7 +101,15 @@ struct Station: Codable, Equatable {
     }
 }
 
+struct PodcastShow: Decodable, Equatable {
+    let title: String
+    let publisher: String?
+    let feed: String
+    var label: String { publisher.map { "\(title), \($0)" } ?? title }
+}
+
 struct SearchResult: Decodable {
+    let podcastShows: [PodcastShow]?
     let entryWasWebsite: Bool?
     let entryWasFileIndex: Bool?
     let preferListedOrder: Bool?
@@ -114,9 +128,11 @@ struct SearchResult: Decodable {
         switch count {
         case 0 where entryWasFileIndex == true: caption = listingNotice ?? "No supported audio files listed."
         case 0: caption = listingNotice ?? "No playable streams or files found."
+        case 1 where stations[0].isPodcastEpisode == true: caption = "1 episode listed."
         case 1 where entryWasFileIndex == true: caption = "1 track listed."
         case 1 where stations[0].isVideo == true: caption = "1 video found."
         case 1: caption = stations[0].isTrack == true ? "1 track found." : "1 stream found."
+        case _ where stations.allSatisfy({ $0.isPodcastEpisode == true }): caption = "\(count) episodes listed."
         case _ where entryWasFileIndex == true: caption = "\(count) tracks listed."
         case _ where stations.allSatisfy({ $0.isTrack == true }): caption = "\(count) tracks found."
         case _ where stations.contains(where: { $0.isVideo == true || $0.isTrack == true }): caption = "\(count) results found."

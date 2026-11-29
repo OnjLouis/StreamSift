@@ -16,6 +16,8 @@ You can search a direct audio link, a media directory, a podcast feed or a webpa
 
 Pull down from the top of the results to repeat the last search, or choose **Refresh Results** under **Filter and Sort**. Refresh keeps the format, order and current row where available. Playback continues, and cancelling a refresh keeps the previous results.
 
+If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
+
 ## Playback and timers
 
 Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. **Now Playing** provides more controls for the current item. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, set the skip interval, choose whether playback resumes on launch and choose whether the next item buffers before switching.

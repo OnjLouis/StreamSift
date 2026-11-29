@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.3.6</p>
+<p id="current-version">Version 1.3.8</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -27,6 +27,8 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.3.8</h3>
+<p>Choose among matching podcast shows and browse their episodes. Episode results can show duration, publication date and notes.</p>
 <h3>1.3.6</h3>
 <ul>
   <li>Search by podcast title when the radio directory has no match.</li>
@@ -112,7 +114,7 @@ dd { margin-bottom: .5rem; }
 <p>For a recording, paste a direct public HTTPS audio file address, such as an MP3 link offered by its publisher, and use Find Streams and Files. The link must open without a redirect, query string or sign-in. A verified recording is labelled <strong>Track</strong>. Press Enter on the result to play it in the chosen player. Track addresses are left out of recent searches and restored results.</p>
 <p>Paste a public HTTPS directory index, such as <code>https://onj.me/media/</code>, to list up to 512 supported audio files in that folder. StreamSift lists tracks by file extension and the player opens them when you play. Use Enter for one track, or press Ctrl+A and then Enter to play all visible tracks in order in the chosen player. Subfolders and archives are skipped. StreamSift remembers the directory address so you can run the search again.</p>
 <p>Paste an article or any other page with a public HTTPS audio link or embedded audio. StreamSift checks the media and lists finite recordings as tracks, alongside any live streams it verifies.</p>
-<p>To find a podcast, type its title, such as <strong>StroongeCast</strong>, and use Find Streams and Files. If no playable radio station matches, StreamSift searches <a href="https://podcastindex.org/">Podcast Index</a> for the title and lists episodes from the public feed. You can also paste the RSS or Atom address or a page that links to it, such as <a href="https://onj.me/media/stroongecast">StroongeCast</a>. Episodes start in feed order. Paste a public Internet Archive item's page to list its audio files. You can also paste an online <code>.torrent</code> address if it has an HTTP or HTTPS web seed that serves its audio. Tracker-only torrents and magnet links require a separate BitTorrent client. Press Enter on a track to play it.</p>
+<p>To find a podcast, type its title, such as <strong>StroongeCast</strong>, and use Find Streams and Files. If no playable radio station matches, StreamSift searches <a href="https://podcastindex.org/">Podcast Index</a> for the title. If several shows match, use the arrow keys to choose by title and publisher, then press Enter to open the episodes. From the episode results, press Escape or use Choose another podcast in Actions to return to the picker. The episode list shows duration and publication date where supplied, and Filter and sort can order by either. In Details, select the Comment row and press F4 to read the full episode notes. You can also paste the RSS or Atom address or a page that links to it, such as <a href="https://onj.me/media/stroongecast">StroongeCast</a>. Episodes start in feed order. Paste a public Internet Archive item's page to list its audio files. You can also paste an online <code>.torrent</code> address if it has an HTTP or HTTPS web seed that serves its audio. Tracker-only torrents and magnet links require a separate BitTorrent client. Press Enter on a track to play it.</p>
 <p>When results are ready, focus moves to the first result unless you moved away from the search controls. Use the arrow keys in Results to move through the list. Radio rows show the station and any available bitrate. Folder rows have columns for name, format, size and date modified. Tab to Details for the full address and the page or playlist it came from. If no stream is found, try the station's dedicated Listen Live or How to Listen page. Press Escape to cancel a search.</p>
 <p>StreamSift plays a short sound when a search starts. The completion sound tells you whether results were found; a different sound plays when nothing is found or the search cannot finish. If automatic fallback is on, the completion sound plays only after the search ends. Cancelling does not play a completion sound. Status announcements still work when sounds are off.</p>
 <p>To browse a streaming server, enter its main address or public status page. StreamSift checks the advertised audio in batches. Large listings may take longer, and some channels may be off air or unavailable in your region. Opening a direct stream address only checks that stream.</p>

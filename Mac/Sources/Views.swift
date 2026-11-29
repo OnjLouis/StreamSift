@@ -98,7 +98,7 @@ final class SettingsTabs: NSTabView {
 }
 
 enum FileResultColumn: String, CaseIterable {
-    case name = "Stream", format, size, dateModified
+    case name = "Stream", format, size, dateModified, duration, datePublished
 
     var title: String {
         switch self {
@@ -106,6 +106,8 @@ enum FileResultColumn: String, CaseIterable {
         case .format: return "Format"
         case .size: return "Size"
         case .dateModified: return "Date modified"
+        case .duration: return "Duration"
+        case .datePublished: return "Date published"
         }
     }
 
@@ -114,7 +116,8 @@ enum FileResultColumn: String, CaseIterable {
         case .name: return 630
         case .format: return 86
         case .size: return 94
-        case .dateModified: return 183
+        case .dateModified, .datePublished: return 183
+        case .duration: return 76
         }
     }
 
@@ -124,11 +127,18 @@ enum FileResultColumn: String, CaseIterable {
         case .format: return station.format
         case .size: return station.isTrack == true ? station.fileSizeLabel ?? "Not listed" : ""
         case .dateModified: return station.isTrack == true ? station.dateModifiedLabel ?? "Not listed" : ""
+        case .duration: return station.episodeDurationLabel ?? "Not listed"
+        case .datePublished: return station.datePublishedLabel ?? "Not listed"
         }
     }
 
     static func reviewLine(for station: Station, named name: String) -> String {
         let size = Self.size.value(for: station, named: name)
+        if station.isPodcastEpisode == true {
+            let duration = Self.duration.value(for: station, named: name)
+            let published = Self.datePublished.value(for: station, named: name)
+            return "\(name), \(station.format), Size \(size), Duration \(duration), Date published \(published)"
+        }
         let modified = Self.dateModified.value(for: station, named: name)
         return "\(name), \(station.format), Size \(size), Date modified \(modified)"
     }
@@ -145,20 +155,24 @@ final class StreamTable: NSTableView {
     var hasStreams = false
     private(set) var showsFileColumns = false
 
-    func setFileColumns(_ show: Bool) {
-        guard show != showsFileColumns, let name = tableColumns.first else { return }
+    private(set) var showsPodcastColumns = false
+
+    func setFileColumns(_ show: Bool, podcasts: Bool = false) {
+        guard show != showsFileColumns || podcasts != showsPodcastColumns,
+              let name = tableColumns.first else { return }
         showsFileColumns = show
+        showsPodcastColumns = podcasts
         name.title = show ? FileResultColumn.name.title : "Stream"
+        for column in tableColumns.dropFirst() { removeTableColumn(column) }
         if show {
-            for field in FileResultColumn.allCases where field != .name {
+            let fields: [FileResultColumn] = podcasts ? [.format, .size, .duration, .datePublished] : [.format, .size, .dateModified]
+            for field in fields {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(field.rawValue))
                 column.title = field.title
                 column.width = field.width
                 column.resizingMask = .userResizingMask
                 addTableColumn(column)
             }
-        } else {
-            for column in tableColumns.dropFirst() { removeTableColumn(column) }
         }
         if let scroll = enclosingScrollView {
             scroll.hasHorizontalScroller = show

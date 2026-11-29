@@ -1,4 +1,5 @@
 using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
 using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
@@ -8,6 +9,8 @@ namespace StreamSift;
 internal static class PodcastFeed
 {
     private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
+    private static readonly XNamespace Content = "http://purl.org/rss/1.0/modules/content/";
+    private static readonly XNamespace ITunes = "http://www.itunes.com/dtds/podcast-1.0.dtd";
     internal const string EmptyNotice = "The podcast feed lists no supported audio enclosures.";
 
     internal static bool IsFeedType(string? type) => type?.Split(';')[0].Trim().ToLowerInvariant() is
@@ -61,6 +64,7 @@ internal static class PodcastFeed
                 token.ThrowIfCancellationRequested();
                 var links = atom ? episode.Elements(Atom + "link").Where(link => (string?)link.Attribute("rel") == "enclosure") :
                     episode.Elements("enclosure");
+                (DateTimeOffset? Published, int? Duration, string? Comment)? metadata = null;
                 foreach (var link in links)
                 {
                     if (!PublicNetwork.TryUrl((string?)link.Attribute(atom ? "href" : "url") ?? "", address, out var media)) continue;
@@ -79,11 +83,61 @@ internal static class PodcastFeed
                     var title = episode.Element(atom ? Atom + "title" : "title")?.Value;
                     long? size = long.TryParse((string?)link.Attribute("length"), NumberStyles.None,
                         CultureInfo.InvariantCulture, out long bytes) && bytes > 0 ? bytes : null;
-                    tracks.Add(FileIndex.Track(media, foundOn, file, format, title, size));
+                    var details = metadata ?? (Published(episode, atom), Duration(episode), Comment(episode, atom));
+                    metadata = details;
+                    tracks.Add(FileIndex.Track(media, foundOn, file, format, title, size) with
+                    {
+                        IsPodcastEpisode = true, DatePublished = details.Item1,
+                        EpisodeDurationSeconds = details.Item2, PodcastComment = details.Item3
+                    });
                 }
             }
             return new(tracks, false, PreferListedOrder: true, Notice: tracks.Count == 0 ? EmptyNotice : null);
         }
         catch (XmlException) { return null; }
+    }
+
+    private static DateTimeOffset? Published(XElement episode, bool atom) =>
+        DateTimeOffset.TryParse(episode.Element(atom ? Atom + "published" : "pubDate")?.Value,
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var published) ? published : null;
+
+    private static int? Duration(XElement episode)
+    {
+        var pieces = episode.Element(ITunes + "duration")?.Value.Trim().Split(':');
+        if (pieces == null || pieces.Length > 3) return null;
+        long total = 0;
+        for (int i = 0; i < pieces.Length; i++)
+        {
+            if (!int.TryParse(pieces[i], NumberStyles.None, CultureInfo.InvariantCulture, out int number) ||
+                i > 0 && number >= 60) return null;
+            total = total * 60 + number;
+            if (total > int.MaxValue) return null;
+        }
+        return total > 0 ? (int)total : null;
+    }
+
+    private static string? Comment(XElement episode, bool atom)
+    {
+        XName[] sources = atom ? [Atom + "content", Atom + "summary"] : [Content + "encoded", "description", ITunes + "summary"];
+        foreach (var name in sources)
+        {
+            if (episode.Element(name) is not { } element || string.IsNullOrWhiteSpace(element.Value)) continue;
+            string text = element.Value;
+            if ((!atom || (string?)element.Attribute("type") is "html" or "xhtml") &&
+                (element.HasElements || text.IndexOfAny(['<', '&']) >= 0))
+            {
+                if (element.HasElements) text = string.Concat(element.Nodes().Select(node => node.ToString()));
+                var document = new HtmlParser().ParseDocument(text);
+                foreach (var hidden in document.QuerySelectorAll("script, style, template")) hidden.Remove();
+                foreach (var block in document.QuerySelectorAll("p, div, li, br, h1, h2, h3, h4, blockquote"))
+                    block.AppendChild(document.CreateTextNode("\n"));
+                text = document.Body?.TextContent ?? "";
+            }
+            string result = string.Join('\n', text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
+                .Select(line => string.Join(' ', line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))
+                .Where(line => line.Length != 0));
+            if (result.Length != 0) return result;
+        }
+        return null;
     }
 }

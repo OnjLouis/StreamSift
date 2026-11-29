@@ -1046,6 +1046,44 @@ try
         handler.Seen.Skip(beforePodcast).SequenceEqual([podcastSearch, namedPodcastFeed]),
         "When radio has no match, list episodes from the exact podcast title's public feed in feed order.");
 
+    const string talesSearch = "https://api.podcastindex.org/search?term=Cautionary%20Tales&limit=12";
+    const string talesMainFeed = "https://podcast.example/harford.xml";
+    handler.Text(talesSearch, """
+        {"results":[
+          {"collectionName":"Cautionary Tales with Tim Harford","artistName":"Pushkin Industries","kind":"podcast","feedUrl":"https://podcast.example/harford.xml"},
+          {"collectionName":"Cautionary Tales with Tim Harford","artistName":"Duplicate","kind":"podcast","feedUrl":"https://podcast.example/harford.xml"},
+          {"collectionName":"Cautionary Talesmanship","kind":"podcast","feedUrl":"https://podcast.example/irrelevant.xml"},
+          {"collectionName":"Cautionary Tales with Private Media","kind":"podcast","feedUrl":"https://127.0.0.1/private.xml"},
+          {"collectionName":"Cautionary Tales","artistName":"Another publisher","kind":"podcast","feedUrl":"https://podcast.example/tales.xml"}
+        ]}
+        """, "application/json");
+    handler.Text(talesMainFeed, """
+        <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+        <channel><title>Cautionary Tales with Tim Harford</title>
+          <item><title>Public episode</title><pubDate>Wed, 25 Nov 2026 15:30:00 GMT</pubDate>
+            <itunes:duration>1:03:04</itunes:duration>
+            <description><![CDATA[<p>Notes &amp; links</p><p>Second paragraph.</p><script>ignore()</script>]]></description>
+            <enclosure url="public.mp3" type="audio/mpeg" length="200"/></item>
+        </channel></rss>
+        """, "application/rss+xml");
+    int beforeTales = handler.Seen.Count;
+    var picker = await names.FindStationAsync("Cautionary Tales", CancellationToken.None,
+        includePodcasts: true, listPodcastShows: true);
+    Require(picker.Method == SearchMethod.Podcast && picker.Result.Stations.Count == 0 &&
+        picker.Result.PodcastShows is [{ Title: "Cautionary Tales with Tim Harford", Publisher: "Pushkin Industries" },
+            { Title: "Cautionary Tales", Publisher: "Another publisher" }] &&
+        handler.Seen.Skip(beforeTales).SequenceEqual([talesSearch]),
+        "The picker keeps plausible title matches and publishers without contacting any feeds before a choice.");
+    var chosenEpisodes = await names.FindPodcastEpisodesAsync(picker.Result.PodcastShows[0].Feed, CancellationToken.None);
+    Require(chosenEpisodes is { EntryWasFileIndex: true, PreferListedOrder: true } &&
+        chosenEpisodes.Stations is [{ Name: "Public episode", IsTrack: true, IsPodcastEpisode: true,
+            PodcastComment: "Notes & links\nSecond paragraph.", DateModified: null, EpisodeDurationSeconds: 3784,
+            EpisodeDurationLabel: "1:03:04" } episode] &&
+        episode.DatePublished == new DateTimeOffset(2026, 11, 25, 15, 30, 0, TimeSpan.Zero) &&
+        (episode with { EpisodeDurationSeconds = 25 * 3600 }).EpisodeDurationLabel == "25:00:00" &&
+        handler.Seen.Skip(beforeTales).SequenceEqual([talesSearch, talesMainFeed]),
+        "Choosing a show reads only its public feed and exposes its episodes as tracks.");
+
     int beforeRadioOnly = handler.Seen.Count;
     var radioOnly = await names.FindStationAsync("Stroonge Cast", CancellationToken.None);
     Require(radioOnly.Method == SearchMethod.Directory && radioOnly.Result.Stations.Count == 0 &&

@@ -44,6 +44,7 @@ import UniformTypeIdentifiers
     private var lastPlayed: String?
     private var transferringFavourites = false
     private var lastSearch: (input: String, mode: SearchMode)?
+    private var podcastBrowse: (shows: [PodcastShow], selected: PodcastShow?, query: String)?
     private var names: [String] = []
     private var job: ScanJob?
     private var isCancelling = false
@@ -238,7 +239,8 @@ import UniformTypeIdentifiers
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
             item("Find with Browser", #selector(findWithBrowser), "\r", modifiers: [.command, .shift]),
-            item("Refresh Results", #selector(refreshResults), "r"), .separator(),
+            item("Refresh Results", #selector(refreshResults), "r"),
+            item("Choose Another Podcast...", #selector(chooseAnotherPodcast)), .separator(),
             item("Copy Addresses", #selector(copyAddress)),
             item("Play Result", #selector(previewStream)),
             item("Play Random", #selector(playRandom), "r", modifiers: [.command, .shift]),
@@ -327,6 +329,9 @@ import UniformTypeIdentifiers
             return !stations.isEmpty && window.isKeyWindow && window.attachedSheet == nil
         case #selector(showResultFind), #selector(findNextResult), #selector(findPreviousResult):
             return job == nil && !stations.isEmpty && window.isKeyWindow && window.attachedSheet == nil
+        case #selector(chooseAnotherPodcast):
+            return !showingFavourites && job == nil && podcastBrowse != nil &&
+                window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(refreshResults):
             return !showingFavourites && job == nil && lastSearch != nil && !historyOpen && window.isKeyWindow && window.attachedSheet == nil
         case #selector(importFavourites):
@@ -431,7 +436,9 @@ import UniformTypeIdentifiers
     }
 
     private func render(_ found: [Station], preserving selection: Set<String>, switching: Bool = false) {
-        guard switching || stations != found || table.showsFileColumns != visibleFileColumns else { refreshNavigation(); return }
+        let podcasts = visibleFileColumns && !activeResults.isEmpty && activeResults.allSatisfy { $0.isPodcastEpisode == true }
+        guard switching || stations != found || table.showsFileColumns != visibleFileColumns ||
+            table.showsPodcastColumns != podcasts else { refreshNavigation(); return }
         stations = found
         func group(_ row: Station) -> [String] { [row.name, row.format, String(row.bitrate ?? -1)] }
         let counts = Dictionary(grouping: found, by: group)
@@ -439,7 +446,7 @@ import UniformTypeIdentifiers
             guard counts[group(row), default: []].count > 1, let url = URL(string: row.url) else { return row.name }
             return "\(row.name) (\(url.host ?? "")\(url.path))"
         }
-        table.setFileColumns(visibleFileColumns)
+        table.setFileColumns(visibleFileColumns, podcasts: podcasts)
         table.reloadData()
         if !found.isEmpty {
             let kept = IndexSet(found.indices.filter { selection.contains(found[$0].url) })
@@ -464,7 +471,7 @@ import UniformTypeIdentifiers
         sort.selectItem(at: orders.firstIndex(of: view.order) ?? 0)
         let sheet = ResultCommandSheet(title: "Filter and Sort", action: "Apply", fields: [
             ("Format", format, "Show all formats or a format found in the current search."),
-            ("Sort by", sort, tracks ? "Choose listed order, track name, date modified or file size where listed. Missing values appear last."
+            ("Sort by", sort, tracks ? "Choose listed order, track name or available file and episode metadata. Missing values appear last."
                 : "Choose search order, station name, bitrate or listeners where reported. Unknown counts and bitrates appear last.")
         ], manual: { [weak self] in self?.openManual() })
         sheet.present(on: window) { [weak self] in
@@ -532,30 +539,54 @@ import UniformTypeIdentifiers
 
     @objc private func refreshResults() {
         guard let lastSearch, !historyOpen, !showingFavourites else { return }
-        startSearch(mode: lastSearch.mode, refreshInput: lastSearch.input)
+        startSearch(mode: lastSearch.mode, refreshInput: lastSearch.input, podcast: podcastBrowse?.selected)
     }
 
-    private func startSearch(mode: SearchMode, refreshInput: String? = nil, newInput: String? = nil) {
+    @objc private func chooseAnotherPodcast() {
+        guard !showingFavourites, job == nil, !historyOpen, window.attachedSheet == nil,
+              let browse = podcastBrowse else { return }
+        let shows = NSPopUpButton()
+        let counts = Dictionary(grouping: browse.shows, by: \.label)
+        shows.addItems(withTitles: browse.shows.enumerated().map { index, show in
+            counts[show.label, default: []].count == 1 ? show.label : "\(show.label) (\(index + 1))"
+        })
+        shows.selectItem(at: browse.selected.flatMap { browse.shows.firstIndex(of: $0) } ?? 0)
+        let sheet = ResultCommandSheet(title: "Choose a Podcast", action: "Open Episodes", fields: [
+            ("Podcast shows", shows, "Choose a title and publisher. Open Episodes loads the public feed. Escape closes the picker.")
+        ], manual: { [weak self] in self?.openManual() })
+        sheet.present(on: window) { [weak self] in
+            guard let self, browse.shows.indices.contains(shows.indexOfSelectedItem) else { return }
+            let choice = browse.shows[shows.indexOfSelectedItem]
+            if choice == browse.selected && !stations.isEmpty { return }
+            startSearch(mode: .passive, newInput: browse.query, podcast: choice)
+        }
+    }
+
+    private func startSearch(mode: SearchMode, refreshInput: String? = nil, newInput: String? = nil, podcast: PodcastShow? = nil) {
         guard job == nil else { return }
         let refreshing = refreshInput != nil
         let input = refreshInput ?? newInput ?? address.currentEditor()?.string ?? address.stringValue
         let running = ScanJob()
         rememberLastResults()
         do {
-            try running.start(input, mode: mode, fallback: preferences.automaticFallback, recentSearches: history.entries,
+            try running.start(podcast?.feed ?? input, mode: podcast == nil ? mode : .podcast,
+                              fallback: podcast == nil && preferences.automaticFallback, recentSearches: history.entries,
                               onFallback: { [weak self, weak running] next in
                 guard let self, job === running, !isCancelling else { return }
                 setStatus("Trying another method. " + next.starting)
-            }) { [weak self] result in self?.finished(result, mode: mode, input: input, refreshing: refreshing) }
+            }) { [weak self] result in self?.finished(result, mode: mode, input: input, refreshing: refreshing, podcast: podcast) }
             if showingFavourites { toggleFavourites() }
             isCancelling = false
             job = running
             lastSearch = (input, mode)
-            if !refreshing { load([]) }
+            if !refreshing && podcast == nil {
+                podcastBrowse = nil
+                load([])
+            }
             refreshNavigation()
             window.makeFirstResponder(cancel)
             if refreshing || newInput != nil { address.stringValue = input }
-            setStatus(refreshing ? "Refreshing results..." : mode.starting)
+            setStatus(refreshing ? "Refreshing results..." : podcast.map { "Reading episodes for \($0.title)..." } ?? mode.starting)
             if preferences.sounds, startSound != nil {
                 playSearchPulse()
                 searchPulseTimer = Timer.scheduledTimer(timeInterval: 2, target: self,
@@ -577,8 +608,12 @@ import UniformTypeIdentifiers
     private func escapeMainWindow() -> Bool {
         guard !historyOpen, window.attachedSheet == nil else { return false }
         if job != nil { cancelSearch(); return true }
-        guard showingFavourites else { return false }
-        toggleFavourites()
+        if showingFavourites {
+            toggleFavourites()
+            return true
+        }
+        guard podcastBrowse != nil, window.focusedView === table || window.focusedView === details else { return false }
+        chooseAnotherPodcast()
         return true
     }
 
@@ -594,17 +629,32 @@ import UniformTypeIdentifiers
         startSound?.stop()
     }
 
-    private func finished(_ result: Result<SearchResult, Error>, mode: SearchMode, input: String, refreshing: Bool) {
+    private func finished(_ result: Result<SearchResult, Error>, mode: SearchMode, input: String,
+                          refreshing: Bool, podcast: PodcastShow?) {
         stopSearchPulse()
         let focused = window.focusedView
         let moveFocus = focused === cancel || focused === address || focused === find || focused === findDirectory
         job = nil
+        let keepResults = (refreshing || podcast != nil) && !stations.isEmpty
+        if !isCancelling, case .success(let found) = result, let shows = found.podcastShows, !shows.isEmpty {
+            podcastBrowse = (shows, nil, input)
+            refreshNavigation()
+            setStatus("\(shows.count) podcasts found.")
+            window.makeFirstResponder(address)
+            chooseAnotherPodcast()
+            return
+        }
         var message: String
         if isCancelling {
-            message = refreshing && !stations.isEmpty ? "Refresh cancelled. Previous results kept." : "Search cancelled."
+            message = keepResults ? "Refresh cancelled. Previous results kept." : "Search cancelled."
         } else {
             switch result {
             case .success(let found):
+                if podcast != nil && keepResults && found.stations.isEmpty {
+                    message = (found.listingNotice ?? "No playable episodes found.") + " Previous results kept."
+                    break
+                }
+                if let podcast, let browse = podcastBrowse { podcastBrowse = (browse.shows, podcast, browse.query) }
                 let rememberable = found.entryWasWebsite == true ? found.stations.count :
                     found.stations.filter { $0.isVideo != true && $0.isTrack != true }.count
                 if history.remember(input, verifiedStreams: rememberable, in: defaults) { refreshHistory() }
@@ -620,7 +670,8 @@ import UniformTypeIdentifiers
                     load(found.stations, fileIndex: found.entryWasFileIndex == true, preferListedOrder: found.preferListedOrder == true)
                 }
                 rememberLastResults()
-                let prefix = found.stations.isEmpty && (found.attempts ?? 0) > 1 ? "Automatic search: " : (found.method ?? mode).resultPrefix
+                let prefix = podcast.map { $0.title + ". " } ??
+                    (found.stations.isEmpty && (found.attempts ?? 0) > 1 ? "Automatic search: " : (found.method ?? mode).resultPrefix)
                 message = (refreshing ? "Refresh finished. " : "") + prefix + found.summary
                 if refreshing, let format = resultView.format {
                     let kind = found.entryWasFileIndex == true ? "tracks" : "streams"
@@ -629,7 +680,7 @@ import UniformTypeIdentifiers
                     message += " \(previousFormat) is no longer available. Showing all formats."
                 }
             case .failure(let error):
-                message = refreshing && !stations.isEmpty ? "Refresh could not finish. Previous results kept." :
+                message = keepResults ? "Search could not finish. Previous results kept." :
                     ((error as? StreamError)?.errorDescription ?? StreamError.search.errorDescription ?? "Search failed.")
             }
         }
@@ -665,6 +716,7 @@ import UniformTypeIdentifiers
         if showingFavourites { toggleFavourites() }
         LastResults.clear(in: defaults)
         lastSearch = nil
+        podcastBrowse = nil
         if address.indexOfSelectedItem >= 0 { address.deselectItem(at: address.indexOfSelectedItem) }
         address.stringValue = ""
         load([])
@@ -937,7 +989,7 @@ import UniformTypeIdentifiers
             help = (row.label + " Help", ContextGuide.detail(row, canSearch: details.canSearch))
         } else if focus === table {
             help = ("Results Help", ContextGuide.streams(selected: table.selectedRowIndexes.count, tracks: tracksSelected,
-                                                        fileColumns: visibleFileColumns) +
+                                                        fileColumns: visibleFileColumns, podcasts: table.showsPodcastColumns) +
                 "\nCommand+D adds or removes a favourite. Command+Shift+B switches views. Command+Shift+R plays a random visible result." +
                 (showingFavourites ? "\nEscape returns to search results." : ""))
         } else {

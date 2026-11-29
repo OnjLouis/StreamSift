@@ -4,6 +4,7 @@ enum ResultOrder: Int, CaseIterable {
     case search, nameAscending, nameDescending, bitrateDescending, bitrateAscending
     case listenersDescending, listenersAscending
     case dateModifiedDescending, dateModifiedAscending, fileSizeDescending, fileSizeAscending
+    case datePublishedDescending, datePublishedAscending, durationDescending, durationAscending
 
     func label(tracks: Bool) -> String {
         switch self {
@@ -14,6 +15,10 @@ enum ResultOrder: Int, CaseIterable {
         case .bitrateAscending: return "Bitrate, lowest first"
         case .listenersDescending: return "Listeners, most first"
         case .listenersAscending: return "Listeners, fewest first"
+        case .datePublishedDescending: return "Date published, newest first"
+        case .datePublishedAscending: return "Date published, oldest first"
+        case .durationDescending: return "Duration, longest first"
+        case .durationAscending: return "Duration, shortest first"
         case .dateModifiedDescending: return "Date modified, newest first"
         case .dateModifiedAscending: return "Date modified, oldest first"
         case .fileSizeDescending: return "File size, largest first"
@@ -39,6 +44,8 @@ struct ResultView {
     static func availableOrders(_ stations: [Station]) -> [ResultOrder] {
         var orders: [ResultOrder] = [.search, .nameAscending, .nameDescending]
         if stations.contains(where: { $0.isTrack == true }) {
+            if stations.contains(where: { $0.datePublished != nil }) { orders += [.datePublishedDescending, .datePublishedAscending] }
+            if stations.contains(where: { $0.episodeDurationSeconds != nil }) { orders += [.durationDescending, .durationAscending] }
             if stations.contains(where: { $0.dateModified != nil }) { orders += [.dateModifiedDescending, .dateModifiedAscending] }
             if stations.contains(where: { $0.fileSizeBytes != nil }) { orders += [.fileSizeDescending, .fileSizeAscending] }
         } else {
@@ -76,6 +83,10 @@ struct ResultView {
             return sorted(by: \.bitrate, descending: order == .bitrateDescending)
         case .listenersDescending, .listenersAscending:
             return sorted(by: \.listeners, descending: order == .listenersDescending)
+        case .datePublishedDescending, .datePublishedAscending:
+            return sorted(by: \.datePublished, descending: order == .datePublishedDescending)
+        case .durationDescending, .durationAscending:
+            return sorted(by: \.episodeDurationSeconds, descending: order == .durationDescending)
         case .dateModifiedDescending, .dateModifiedAscending:
             return sorted(by: \.dateModified, descending: order == .dateModifiedDescending)
         case .fileSizeDescending, .fileSizeAscending:
