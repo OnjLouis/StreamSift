@@ -22,6 +22,8 @@ If several podcasts match, **Choose a Podcast** lists titles and publishers. Ope
 
 Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. **Now Playing** provides more controls for the current item. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, set the skip interval, choose whether playback resumes on launch and choose whether the next item buffers before switching.
 
+StreamSift remembers where you stopped in up to 100 unfinished audio files and podcast episodes on this device. Select one again to resume it. Finishing an item clears its saved position. Live radio starts at the current broadcast.
+
 When a file supplies title, artist or album tags, StreamSift shows them in **Now Playing** and your phone’s media controls. If a title tag is missing, StreamSift uses the result name. Expand **Comment** in **Now Playing** to read an embedded ID3 comment when available. StreamSift remembers the speed for files and plays live radio at normal speed.
 
 Use **Sleep Timer** on iPhone or **Timers** on Android to set a duration. The player fades out before it stops. Android also offers a radio alarm from your live-radio favourites.

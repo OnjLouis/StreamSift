@@ -4,7 +4,7 @@ StreamSift does not require an account. It contains no app analytics, advertisin
 
 ## Information on your device
 
-StreamSift keeps your preferences, recent successful searches, saved results, playback position and favourites on your device. These details let you find earlier results and resume playback. StreamSift does not operate a service that synchronises this information. You manage playlists you export in Files.
+StreamSift keeps your preferences, recent successful searches, saved results, positions for up to 100 unfinished audio items and favourites on your device. These details let you find earlier results and resume playback. StreamSift does not operate a service that synchronises this information. You manage playlists you export in Files.
 
 Use Recent Searches to clear saved searches, or remove a station or track from Favourites. Deleting the app removes its local app data. Files you already exported or saved outside the app stay where you put them.
 
