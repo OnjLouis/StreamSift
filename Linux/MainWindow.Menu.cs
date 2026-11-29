@@ -1,0 +1,137 @@
+namespace StreamSift;
+
+internal sealed partial class MainWindow
+{
+    internal static readonly (string Action, string Accel)[] Accelerators =
+    [
+        ("new-search", "<Control>n"), ("save-playlist", "<Control>s"), ("open-folder", "<Control><Shift>o"), ("quit", "<Control>q"),
+        ("find", "<Control>Return"), ("find-browser", "<Control><Shift>Return"), ("find-directory", "<Control><Shift>d"),
+        ("refresh", "F5"), ("random", "<Control><Shift>r"),
+        ("go-results", "<Alt>s"), ("go-details", "<Alt>d"), ("go-status", "<Alt>u"),
+        ("filter", "<Control>l"), ("find-in-results", "<Control>f"), ("find-next", "F3"), ("find-previous", "<Shift>F3"),
+        ("show-favourites", "<Control><Shift>b"), ("toggle-favourite", "<Control>d"),
+        ("import-favourites", "<Control><Shift>i"), ("export-favourites", "<Control><Shift>e"),
+        ("preferences", "<Control>comma"), ("help", "F1"), ("github", "<Control>F1")
+    ];
+
+    private void CreateActions()
+    {
+        void Add(string name, Action run)
+        {
+            var action = Gio.SimpleAction.New(name, null);
+            action.OnActivate += (_, _) => run();
+            Window.AddAction(action);
+            actions[name] = action;
+        }
+        Add("new-search", ResetSearch);
+        Add("save-playlist", Export);
+        Add("open-folder", OpenPlaylistFolder);
+        Add("clear-history", ClearHistory);
+        Add("quit", () => Window.Close());
+        Add("find", () => _ = FindAsync());
+        Add("find-browser", () => _ = FindAsync(SearchMethod.Browser));
+        Add("find-directory", () => _ = FindAsync(SearchMethod.Directory));
+        Add("refresh", RefreshResults);
+        Add("choose-podcast", ChooseAnotherPodcast);
+        Add("play", Preview);
+        Add("random", PlayRandom);
+        Add("open-browser", OpenInBrowser);
+        Add("copy", Copy);
+        Add("review", () => { if (CurrentLine is string line) ReviewLine(results, line); });
+        Add("open-default", OpenInDefaultPlayer);
+        Add("go-results", FocusResults);
+        Add("go-details", () => (details.GetSelectedRow() ?? details.GetRowAtIndex(0))?.GrabFocus());
+        Add("go-status", () => status.GrabFocus());
+        Add("filter", ShowResultFilter);
+        Add("find-in-results", () => ShowResultFind());
+        Add("find-next", () => FindResult(false));
+        Add("find-previous", () => FindResult(true));
+        Add("show-favourites", SwitchFavourites);
+        Add("toggle-favourite", ToggleFavourite);
+        Add("import-favourites", () => _ = ImportFavourites());
+        Add("export-favourites", ExportFavourites);
+        Add("preferences", ShowPreferences);
+        Add("help", ShowHelp);
+        Add("manual", OpenManual);
+        Add("version-history", () => OpenAddress(ReleasesUrl));
+        Add("github", () => OpenAddress(ProjectUrl));
+        Add("donate", () => OpenAddress("https://onj.me/donate"));
+        Add("about", ShowAbout);
+        Add("detail-enter", () => { if (SelectedDetail is { EnterAction: { } action } row && CanSearch) RunDetailAction(action, row); });
+        Add("detail-browser", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.OpenBrowser, row); });
+        Add("detail-copy", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.Copy, row); });
+        Add("detail-review", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.Review, row); });
+        Add("detail-scan", () => { if (SelectedDetail is { } row && CanSearch) RunDetailAction(DetailAction.ScanServer, row); });
+        foreach (var (action, accel) in Accelerators) app.SetAccelsForAction("win." + action, [accel]);
+    }
+
+    private void Enable(string name, bool enabled)
+    {
+        if (actions.TryGetValue(name, out var action) && action.GetEnabled() != enabled) action.SetEnabled(enabled);
+    }
+
+    internal bool IsEnabled(string name) => actions[name].GetEnabled();
+
+    private (string Play, string Copy, string Favourite, string Switch, string Go) MenuLabels(int count, bool tracks) => (
+        tracks ? count == 1 ? "_Play track" : "_Play selected tracks" : "_" + PlayLabel,
+        count > 1 ? "_Copy addresses" : "_Copy address",
+        SelectedStreams() is [var one] && favourites.Contains(one) ? "_Remove from Favourites" : "_Add to Favourites",
+        showingFavourites ? "Return to _Search Results" : "_Show Favourites",
+        showingFavourites ? "Go to _Favourites" : "Go to _Results");
+
+    private void RefreshMenu(int count, bool tracks)
+    {
+        var signature = MenuLabels(count, tracks).ToString();
+        if (signature == menuSignature) return;
+        menuSignature = signature;
+        menubar?.SetMenuModel(BuildMenu());
+    }
+
+    private Gio.Menu BuildMenu()
+    {
+        var selection = SelectedStreams();
+        var labels = MenuLabels(selection.Length, selection.Length > 0 && selection.All(row => row.IsTrack));
+        menuSignature = labels.ToString();
+        static Gio.Menu Section(params Gio.MenuItem[] items)
+        {
+            var section = Gio.Menu.New();
+            foreach (var item in items) section.AppendItem(item);
+            return section;
+        }
+        static Gio.Menu Submenu(params Gio.Menu[] sections)
+        {
+            var menu = Gio.Menu.New();
+            foreach (var section in sections) menu.AppendSection(null, section);
+            return menu;
+        }
+        var file = Submenu(
+            Section(MenuItem("_New search", "new-search", null), MenuItem("_Save playlist...", "save-playlist", null),
+                MenuItem("_Open playlist folder", "open-folder", null), MenuItem("Clear search _history", "clear-history", null)),
+            Section(MenuItem("E_xit", "quit", null)));
+        var search = Submenu(
+            Section(MenuItem("_Find streams and files", "find", null), MenuItem("_Look up in radio directory", "find-directory", null),
+                MenuItem("Find with _browser", "find-browser", null), MenuItem("R_efresh results", "refresh", null),
+                MenuItem("C_hoose another podcast...", "choose-podcast", null)),
+            Section(MenuItem(labels.Play, "play", "Return"), MenuItem("Play Ra_ndom", "random", null),
+                MenuItem("Open address in bro_wser", "open-browser", "<Alt>Return"), MenuItem(labels.Copy, "copy", "<Control>c"),
+                MenuItem("Save and open in _default player", "open-default", "<Shift>Return")),
+            Section(MenuItem(labels.Go, "go-results", null), MenuItem("Go to De_tails", "go-details", null),
+                MenuItem("Go to Stat_us", "go-status", null), MenuItem("Filter and s_ort...", "filter", null),
+                MenuItem("Find _in results...", "find-in-results", null), MenuItem("Find ne_xt", "find-next", null),
+                MenuItem("Find pre_vious", "find-previous", null)));
+        var favouritesMenu = Submenu(
+            Section(MenuItem(labels.Switch, "show-favourites", null), MenuItem(labels.Favourite, "toggle-favourite", null)),
+            Section(MenuItem("_Import Favourites...", "import-favourites", null), MenuItem("_Export Favourites...", "export-favourites", null)));
+        var options = Submenu(Section(MenuItem("_Preferences...", "preferences", null)));
+        var support = Submenu(Section(MenuItem("Context _help", "help", null), MenuItem("Open _manual", "manual", null),
+            MenuItem("_Version history", "version-history", null), MenuItem("_GitHub project", "github", null),
+            MenuItem("_Donate", "donate", null), MenuItem("_About", "about", null)));
+        var bar = Gio.Menu.New();
+        bar.AppendSubmenu("_File", file);
+        bar.AppendSubmenu("_Actions", search);
+        bar.AppendSubmenu("Favour_ites", favouritesMenu);
+        bar.AppendSubmenu("_Options", options);
+        bar.AppendSubmenu("_Help", support);
+        return bar;
+    }
+}
