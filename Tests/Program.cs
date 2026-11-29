@@ -1084,6 +1084,26 @@ try
         handler.Seen.Skip(beforeTales).SequenceEqual([talesSearch, talesMainFeed]),
         "Choosing a show reads only its public feed and exposes its episodes as tracks.");
 
+    const string partialPodcastSearch = "https://api.podcastindex.org/search?term=world%20history&limit=12";
+    handler.Text(partialPodcastSearch, """
+        {"results":[
+          {"collectionName":"Empire: WORLD HISTORY","artistName":"Goalhanger","kind":"podcast","feedUrl":"https://podcast.example/empire.xml"},
+          {"collectionName":"Otherworld History","kind":"podcast","feedUrl":"https://podcast.example/otherworld.xml"},
+          {"collectionName":"World History Archive","kind":"podcast","feedUrl":"https://podcast.example/archive.xml"},
+          {"collectionName":"The History of the World","kind":"podcast","feedUrl":"https://podcast.example/reordered.xml"},
+          {"collectionName":"The World Historyish Show","kind":"podcast","feedUrl":"https://podcast.example/historyish.xml"},
+          {"collectionName":"Tales of World—History Today","kind":"podcast","feedUrl":"https://podcast.example/today.xml"}
+        ]}
+        """, "application/json");
+    int beforePartialPodcast = handler.Seen.Count;
+    var partialPodcast = await names.FindStationAsync("world history", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true, listPodcastShows: true);
+    Require(partialPodcast.Method == SearchMethod.Podcast &&
+        partialPodcast.Result.PodcastShows is [{ Title: "World History Archive" },
+            { Title: "Empire: WORLD HISTORY", Publisher: "Goalhanger" }, { Title: "Tales of World—History Today" }] &&
+        handler.Seen.Skip(beforePartialPodcast).SequenceEqual([partialPodcastSearch]),
+        "Match whole podcast title phrases anywhere, ordering title prefixes ahead of interior matches.");
+
     int beforeRadioOnly = handler.Seen.Count;
     var radioOnly = await names.FindStationAsync("Stroonge Cast", CancellationToken.None);
     Require(radioOnly.Method == SearchMethod.Directory && radioOnly.Result.Stations.Count == 0 &&

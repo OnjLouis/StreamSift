@@ -40,12 +40,12 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 
     internal async Task<SearchResult> FindByNameAsync(string name, CancellationToken cancel, bool preferHttpsPlayback = false)
     {
-        string query = StationKey(SearchSequence.StationText(name));
+        string query = SearchSequence.StationWords(SearchSequence.StationText(name));
         if (query.Length == 0) return new SearchResult([], 0, 0, false);
         var compactQuery = SearchSequence.CompactStationKey(query);
         int Score(DirectoryEntry entry, Uri _)
         {
-            var key = StationKey(entry.Name ?? "");
+            var key = SearchSequence.StationWords(entry.Name ?? "");
             if (key == query) return 2;
             if (compactQuery.Length >= 4 && SearchSequence.CompactStationKey(key) == compactQuery) return 2;
             return (" " + key + " ").Contains(" " + query + " ", StringComparison.Ordinal) ? 1 : 0;
@@ -95,10 +95,6 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
     private static bool IsDirectoryFailure(Exception error) => error is
         HttpRequestException or IOException or InvalidDataException or JsonException or XmlException or
         OperationCanceledException or UnauthorizedAccessException;
-
-    private static string StationKey(string name) =>
-        string.Join(' ', new string(name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray())
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     private sealed record Ranked(Link Link, int Score);
 
