@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=StreamSift
+GenericName=Stream Finder
+Comment=Find public radio streams, podcasts, video and audio files
+Exec=StreamSift
+Icon=me.onj.StreamSift
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=radio;stream;podcast;m3u;playlist;
+StartupNotify=true
