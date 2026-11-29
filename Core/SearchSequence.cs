@@ -51,7 +51,8 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
     }
 
     public async Task<SearchRun> FindStationAsync(string name, CancellationToken cancel,
-        IEnumerable<string>? recentSearches = null, bool preferHttpsPlayback = false, bool includePodcasts = false)
+        IEnumerable<string>? recentSearches = null, bool preferHttpsPlayback = false, bool includePodcasts = false,
+        bool listPodcastShows = false)
     {
         if (!CanSearchStation(name)) throw new ArgumentException("Invalid station name.");
         SearchResult? fromWebsite = null;
@@ -85,8 +86,8 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
             return new SearchRun(radio, SearchMethod.Directory, attempts, failedMethods);
 
         cancel.ThrowIfCancellationRequested();
-        var podcast = await new PodcastDirectory(client).FindAsync(StationText(name), preferHttpsPlayback, cancel).ConfigureAwait(false);
-        bool foundPodcast = podcast.Stations.Count != 0;
+        var podcast = await new PodcastDirectory(client).FindAsync(StationText(name), preferHttpsPlayback, listPodcastShows, cancel).ConfigureAwait(false);
+        bool foundPodcast = podcast.Stations.Count != 0 || podcast.PodcastShows.Count != 0;
         var result = foundPodcast ? podcast : radio with { ListingNotice = podcast.ListingNotice };
         return new SearchRun(result with
         {
@@ -94,6 +95,19 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
             Unreachable = podcast.Unreachable + radio.Unreachable,
             LimitReached = podcast.LimitReached || radio.LimitReached
         }, foundPodcast ? SearchMethod.Podcast : SearchMethod.Directory, attempts + 1, failedMethods);
+    }
+
+    public async Task<SearchResult> FindPodcastEpisodesAsync(Uri feed, CancellationToken cancel, bool preferHttpsPlayback = false)
+    {
+        if (!feed.IsAbsoluteUri || !PublicNetwork.TryUrl(feed.AbsoluteUri, null, out var address) ||
+            preferHttpsPlayback && address.Scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("Invalid public podcast feed.", nameof(feed));
+        int requests = 0;
+        var listing = await new Discovery(client).FindPodcastFeedAsync(address, preferHttpsPlayback,
+            () => requests++, cancel).ConfigureAwait(false);
+        return new(listing?.Tracks ?? [], requests, listing == null ? 1 : 0, listing?.Truncated == true,
+            EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: true,
+            ListingNotice: listing == null ? "The selected address did not return a podcast feed." : listing.Notice);
     }
 
     private static Uri? FindRecentSite(string name, IEnumerable<string>? searched)

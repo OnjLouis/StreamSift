@@ -67,7 +67,14 @@ public sealed partial class MainActivity
         });
         content.AddView(format);
         content.AddView(sort);
-        new AlertDialog.Builder(this).SetTitle("Filter and Sort")!.SetView(Scroll(content))!
+        AlertDialog? dialog = null;
+        if (podcastBrowse != null)
+            content.AddView(Button("Choose Another Podcast", () =>
+            {
+                dialog?.Dismiss();
+                _ = ChooseAnotherPodcastAsync();
+            }));
+        dialog = new AlertDialog.Builder(this).SetTitle("Filter and Sort")!.SetView(Scroll(content))!
             .SetNeutralButton("Refresh Results", (_, _) => _ = RefreshResultsAsync())!
             .SetNegativeButton("Cancel", (_, _) => { })!
             .SetPositiveButton("Apply", (_, _) =>

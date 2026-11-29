@@ -26,6 +26,7 @@ public sealed partial class MainActivity
     private (int Id, string Label)[] Actions(Station row)
     {
         var actions = row.IsTrack ? FileActions : FileActions[..^1];
+        if (row.IsPodcastEpisode) actions = [.. actions, (Resource.Id.episode_details, "Episode Details")];
         return SessionStore.CanSave(row) ? [.. actions, (Resource.Id.favourite_result,
             playback.Store.IsFavourite(row) ? "Remove from Favourites" : "Add to Favourites")] : actions;
     }
@@ -103,6 +104,11 @@ public sealed partial class MainActivity
         if (action == Resource.Id.open_result_website && ResultWebsite.Address(row) is { } address)
         {
             OpenWebPage(address.AbsoluteUri);
+            return true;
+        }
+        if (action == Resource.Id.episode_details && row.IsPodcastEpisode)
+        {
+            ShowEpisodeDetails(row);
             return true;
         }
         if (action == Resource.Id.share_result_url)
@@ -304,6 +310,8 @@ public sealed partial class MainActivity
                 station.Listeners is int listeners ? ResultView.ListenerLabel(listeners) : null,
                 station.FileSizeLabel is string size ? $"Size {size}" : null,
                 station.DateModifiedLabel is string date ? $"Date modified {date}" : null,
+                station.EpisodeDurationLabel is string duration ? $"Duration {duration}" : null,
+                station.DatePublishedLabel is string published ? $"Date published {published}" : null,
                 station.ScanTitle is string title ? $"Scan title: {title}" : null
             }.OfType<string>());
             info.Text = details;

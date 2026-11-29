@@ -5,7 +5,8 @@ namespace StreamSift;
 internal enum ResultOrder
 {
     Search, NameAscending, NameDescending, BitrateDescending, BitrateAscending, ListenersDescending, ListenersAscending,
-    DateModifiedDescending, DateModifiedAscending, FileSizeDescending, FileSizeAscending
+    DateModifiedDescending, DateModifiedAscending, FileSizeDescending, FileSizeAscending,
+    DatePublishedDescending, DatePublishedAscending, DurationDescending, DurationAscending
 }
 
 internal readonly record struct ResultView(string? Format = null, ResultOrder Order = ResultOrder.Search)
@@ -32,6 +33,8 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         var orders = new List<ResultOrder> { ResultOrder.Search, ResultOrder.NameAscending, ResultOrder.NameDescending };
         if (stations.Any(s => s.IsTrack))
         {
+            if (stations.Any(s => s.DatePublished.HasValue)) orders.AddRange([ResultOrder.DatePublishedDescending, ResultOrder.DatePublishedAscending]);
+            if (stations.Any(s => s.EpisodeDurationSeconds.HasValue)) orders.AddRange([ResultOrder.DurationDescending, ResultOrder.DurationAscending]);
             if (stations.Any(s => s.DateModified.HasValue)) orders.AddRange([ResultOrder.DateModifiedDescending, ResultOrder.DateModifiedAscending]);
             if (stations.Any(s => s.FileSizeBytes.HasValue)) orders.AddRange([ResultOrder.FileSizeDescending, ResultOrder.FileSizeAscending]);
         }
@@ -61,6 +64,10 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         ResultOrder.BitrateAscending => "Bitrate, lowest first",
         ResultOrder.ListenersDescending => "Listeners, most first",
         ResultOrder.ListenersAscending => "Listeners, fewest first",
+        ResultOrder.DatePublishedDescending => "Date published, newest first",
+        ResultOrder.DatePublishedAscending => "Date published, oldest first",
+        ResultOrder.DurationDescending => "Duration, longest first",
+        ResultOrder.DurationAscending => "Duration, shortest first",
         ResultOrder.DateModifiedDescending => "Date modified, newest first",
         ResultOrder.DateModifiedAscending => "Date modified, oldest first",
         ResultOrder.FileSizeDescending => "File size, largest first",
@@ -81,6 +88,10 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
             ResultOrder.BitrateAscending => visible.OrderBy(s => !s.Bitrate.HasValue).ThenBy(s => s.Bitrate),
             ResultOrder.ListenersDescending => visible.OrderBy(s => !s.Listeners.HasValue).ThenByDescending(s => s.Listeners),
             ResultOrder.ListenersAscending => visible.OrderBy(s => !s.Listeners.HasValue).ThenBy(s => s.Listeners),
+            ResultOrder.DatePublishedDescending => visible.OrderBy(s => !s.DatePublished.HasValue).ThenByDescending(s => s.DatePublished),
+            ResultOrder.DatePublishedAscending => visible.OrderBy(s => !s.DatePublished.HasValue).ThenBy(s => s.DatePublished),
+            ResultOrder.DurationDescending => visible.OrderBy(s => !s.EpisodeDurationSeconds.HasValue).ThenByDescending(s => s.EpisodeDurationSeconds),
+            ResultOrder.DurationAscending => visible.OrderBy(s => !s.EpisodeDurationSeconds.HasValue).ThenBy(s => s.EpisodeDurationSeconds),
             ResultOrder.DateModifiedDescending => visible.OrderBy(s => !s.DateModified.HasValue).ThenByDescending(s => s.DateModified),
             ResultOrder.DateModifiedAscending => visible.OrderBy(s => !s.DateModified.HasValue).ThenBy(s => s.DateModified),
             ResultOrder.FileSizeDescending => visible.OrderBy(s => !s.FileSizeBytes.HasValue).ThenByDescending(s => s.FileSizeBytes),

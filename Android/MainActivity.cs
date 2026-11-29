@@ -34,6 +34,7 @@ public sealed partial class MainActivity : Activity
     private ListView list = null!;
     private SwipeRefreshLayout refreshLayout = null!;
     private string? lastSearchInput;
+    private (string Query, IReadOnlyList<PodcastShow> Shows, PodcastShow? Selected)? podcastBrowse;
     private ListView? favouritesList;
     private (Uri Url, bool IsTrack)? playingResult;
     private ResultAdapter adapter = null!;
@@ -286,14 +287,15 @@ public sealed partial class MainActivity : Activity
             return;
         }
         refreshLayout.Refreshing = true;
-        try { await Find(input); }
+        try { await Find(input, podcastBrowse?.Selected); }
         finally { refreshLayout.Refreshing = false; }
     }
 
-    private async Task Find(string? refreshInput = null)
+    private async Task Find(string? refreshInput = null, PodcastShow? selectedPodcast = null)
     {
         if (search != null) return;
-        bool refreshing = refreshInput != null;
+        bool refreshing = refreshInput != null && selectedPodcast == podcastBrowse?.Selected;
+        bool keepResults = refreshing || selectedPodcast != null;
         string input = refreshInput ?? address.Text?.Trim() ?? "";
         bool byName = SearchSequence.CanSearchStation(input);
         bool byUrl = PublicNetwork.TryInput(input, out var url) && url.Scheme == Uri.UriSchemeHttps;
@@ -303,6 +305,7 @@ public sealed partial class MainActivity : Activity
             return;
         }
 
+        if (!keepResults) podcastBrowse = null;
         lastSearchInput = input;
         refreshLayout.Enabled = true;
         if (!refreshing)
@@ -326,14 +329,34 @@ public sealed partial class MainActivity : Activity
         try
         {
             using var client = PublicNetwork.CreateClient(readStreamTitles: true);
-            var result = byName
-                ? (await new SearchSequence(client, Path.Combine(CacheDir!.AbsolutePath, "stations"))
-                    .FindStationAsync(input, operation.Token, preferHttpsPlayback: true, includePodcasts: true)).Result
-                : await new Discovery(client).FindAsync(url, operation.Token);
+            var sequence = new SearchSequence(client, Path.Combine(CacheDir!.AbsolutePath, "stations"));
+            var result = selectedPodcast != null
+                ? await sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token, preferHttpsPlayback: true)
+                : byName
+                    ? (await sequence.FindStationAsync(input, operation.Token, preferHttpsPlayback: true,
+                        includePodcasts: true, listPodcastShows: true)).Result
+                    : await new Discovery(client).FindAsync(url, operation.Token);
             operation.Token.ThrowIfCancellationRequested();
+            if (result.PodcastShows.Count != 0)
+            {
+                heartbeat.Cancel();
+                podcastBrowse = (input, result.PodcastShows, null);
+                selectedPodcast = await PickPodcastAsync(result.PodcastShows, null, operation.Token);
+                operation.Token.ThrowIfCancellationRequested();
+                if (selectedPodcast == null)
+                {
+                    status.Text = "Podcast selection cancelled. Previous results kept.";
+                    return;
+                }
+                status.Text = $"Reading episodes for {selectedPodcast.Title}…";
+                result = await sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token, preferHttpsPlayback: true);
+                operation.Token.ThrowIfCancellationRequested();
+            }
             var audio = result.Stations.Where(row => !row.IsVideo && row.Url.Scheme == Uri.UriSchemeHttps).ToArray();
-            if (refreshing && audio.Length == 0 && (result.Unreachable > 0 || result.LimitReached))
+            if (keepResults && audio.Length == 0 && (selectedPodcast != null || result.Unreachable > 0 || result.LimitReached))
                 throw new HttpRequestException("Refresh returned no results from an incomplete search.");
+            if (selectedPodcast != null && podcastBrowse is { } browse)
+                podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
             found = audio;
             fileIndex = result.EntryWasFileIndex;
             view = refreshing ? view.RetainAvailable(found, fileIndex) : ResultView.ForSearch(fileIndex, result.PreferListedOrder);
@@ -342,6 +365,7 @@ public sealed partial class MainActivity : Activity
                 ? result.Stations.Any(row => !row.IsVideo) ? "The audio results only use HTTP. StreamSift needs HTTPS on Android."
                     : result.ListingNotice ?? "No playable HTTPS streams or files found."
                 : ResultSummary();
+            if (selectedPodcast != null) summary = selectedPodcast.Title + ". " + summary;
             summary += $" Checked {result.Requests} {(result.Requests == 1 ? "address" : "addresses")}.";
             if (result.LimitReached) summary += " Search limit reached.";
             if (found.Length > 0) preferences.Remember(input);
@@ -360,11 +384,13 @@ public sealed partial class MainActivity : Activity
         {
             status.Text = refreshing ? (operation.IsCancellationRequested
                 ? "Refresh cancelled. Previous results kept." : "Refresh timed out. Previous results kept.")
+                : keepResults ? "Could not switch podcasts. Previous results kept."
                 : operation.IsCancellationRequested ? "Search cancelled." : "The search timed out.";
         }
         catch (Exception error) when (error is IOException or HttpRequestException or ArgumentException)
         {
             status.Text = refreshing ? "Refresh could not finish. Previous results kept."
+                : keepResults ? "Could not switch podcasts. Previous results kept."
                 : "The search could not finish. Check the address and try again.";
         }
         finally
@@ -374,6 +400,7 @@ public sealed partial class MainActivity : Activity
             search = null;
             recent.Enabled = filter.Enabled = true;
             random.Enabled = rows.Length > 0;
+            resultActions.Visibility = found.Length == 0 && podcastBrowse == null ? ViewStates.Gone : ViewStates.Visible;
             UpdateSearchButtons();
         }
     }
@@ -381,6 +408,8 @@ public sealed partial class MainActivity : Activity
     private string ResultSummary()
     {
         int count = found.Length;
+        if (count != 0 && found.All(row => row.IsPodcastEpisode))
+            return $"{count} {(count == 1 ? "episode" : "episodes")} listed.";
         if (fileIndex || found.All(row => row.IsTrack))
             return $"{count} {(count == 1 ? "track" : "tracks")} {(fileIndex ? "listed" : "found")}.";
         return $"{count} {(count == 1 ? "result" : "results")} found.";
