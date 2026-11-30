@@ -2,6 +2,8 @@ using System.Text.Json;
 
 namespace StreamSift.Mobile;
 
+internal sealed record AndroidRelease(Version Version, bool HasSignedDownload);
+
 internal static class AndroidReleaseCheck
 {
     private const string Repository = "OnjLouis/StreamSift";
@@ -13,11 +15,16 @@ internal static class AndroidReleaseCheck
     internal static string ReleasePage(Version version) =>
         $"https://github.com/{Repository}/releases/tag/{TagPrefix}{version.ToString(3)}";
 
-    internal static async Task<Version?> CheckAsync(HttpClient client, Version current, CancellationToken token)
+    internal static string ApkName(Version version) => $"StreamSift-Android-{version.ToString(3)}.apk";
+
+    internal static string AssetUrl(Version version, string suffix) =>
+        $"https://github.com/{Repository}/releases/download/{TagPrefix}{version.ToString(3)}/{ApkName(version)}{suffix}";
+
+    internal static async Task<AndroidRelease?> CheckAsync(HttpClient client, Version current, CancellationToken token)
     {
         client.MaxResponseContentBufferSize = MaximumCatalogBytes;
         client.DefaultRequestHeaders.UserAgent.ParseAdd("StreamSift-Android");
-        Version? latest = null;
+        AndroidRelease? latest = null;
         for (int page = 1; page <= MaximumPages; page++)
         {
             using var response = await client.GetAsync(
@@ -31,9 +38,9 @@ internal static class AndroidReleaseCheck
 
             foreach (var release in catalog.RootElement.EnumerateArray())
             {
-                if (ReleaseVersion(release) is { } version && version > current &&
-                    (latest == null || version > latest))
-                    latest = version;
+                if (ReadRelease(release) is { } offer && offer.Version > current &&
+                    (latest == null || offer.Version > latest.Version))
+                    latest = offer;
             }
 
             if (catalog.RootElement.GetArrayLength() < PageSize) return latest;
@@ -41,7 +48,7 @@ internal static class AndroidReleaseCheck
         throw new InvalidDataException("The Android release list exceeded the search limit.");
     }
 
-    private static Version? ReleaseVersion(JsonElement release)
+    private static AndroidRelease? ReadRelease(JsonElement release)
     {
         if (release.ValueKind != JsonValueKind.Object ||
             !release.TryGetProperty("draft", out var draft) || draft.ValueKind != JsonValueKind.False ||
@@ -53,18 +60,21 @@ internal static class AndroidReleaseCheck
             !release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
             return null;
 
-        string apkName = $"StreamSift-Android-{version.ToString(3)}.apk";
+        string apkName = ApkName(version);
+        var uploaded = new HashSet<string>(StringComparer.Ordinal);
         foreach (var asset in assets.EnumerateArray())
         {
             if (asset.ValueKind == JsonValueKind.Object &&
                 asset.TryGetProperty("name", out var assetName) && assetName.ValueKind == JsonValueKind.String &&
-                assetName.GetString() == apkName &&
+                assetName.GetString() is { } filename &&
                 asset.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.String &&
                 state.GetString() == "uploaded" &&
                 asset.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number &&
                 size.TryGetInt64(out long bytes) && bytes > 0)
-                return version;
+                uploaded.Add(filename);
         }
-        return null;
+        return uploaded.Contains(apkName)
+            ? new AndroidRelease(version, uploaded.Contains(apkName + ".json") && uploaded.Contains(apkName + ".json.sig"))
+            : null;
     }
 }

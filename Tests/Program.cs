@@ -91,7 +91,8 @@ if (args.Length > 0)
 }
 
 int checks = MobilePlaybackChecks.Run() + await MobilePlaybackChecks.CheckSearchHeartbeatAsync() +
-    await AndroidReleaseCheckChecks.RunAsync() + await TrackDownloadChecks.RunAsync() + await AndroidMediaInputChecks.RunAsync();
+    await AndroidReleaseCheckChecks.RunAsync() + await AndroidUpdateChecks.RunAsync() +
+    await TrackDownloadChecks.RunAsync() + await AndroidMediaInputChecks.RunAsync();
 void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);

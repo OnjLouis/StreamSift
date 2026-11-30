@@ -7,8 +7,8 @@
     <AssemblyName>StreamSift</AssemblyName>
     <ApplicationTitle>StreamSift</ApplicationTitle>
     <ApplicationId>me.onj.streamsift</ApplicationId>
-    <ApplicationDisplayVersion>1.3.8</ApplicationDisplayVersion>
-    <ApplicationVersion>23</ApplicationVersion>
+    <ApplicationDisplayVersion>1.3.9</ApplicationDisplayVersion>
+    <ApplicationVersion>24</ApplicationVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
@@ -17,6 +17,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../Windows/Assets/UpdatePublicKey.xml" LogicalName="StreamSift.UpdatePublicKey.xml" />
     <ProjectReference Include="../Core/Core.csproj" />
     <PackageReference Include="NLayer" Version="3.0.1" />
     <PackageReference Include="Xamarin.AndroidX.Core" Version="1.19.1" />

@@ -20,7 +20,7 @@ public sealed partial class MainActivity
         dialog.Show();
 
         Version? current = null;
-        Version? latest = null;
+        AndroidRelease? latest = null;
         string? failure = null;
         try
         {
@@ -49,11 +49,26 @@ public sealed partial class MainActivity
         if (failure != null) UpdateMessage("Update Check Failed", failure);
         else if (latest == null)
             UpdateMessage("No New Android Release", $"Installed version {current}.");
+        else ShowUpdateOffer(latest);
+    }
+
+    private void ShowUpdateOffer(AndroidRelease release)
+    {
+        var version = release.Version;
+        using var offer = new AlertDialog.Builder(this).SetTitle($"StreamSift {version.ToString(3)} Available")!
+            .SetNegativeButton("Cancel", (_, _) => { })!;
+        if (release.HasSignedDownload && SupportsUpdateDownloads)
+            offer.SetMessage("Download the verified update here, then open it from Downloads to install it.")!
+                .SetPositiveButton("Download Update", async (_, _) =>
+                {
+                    if (SupportsUpdateDownloads)
+                        await DownloadUpdateAsync(version);
+                })!
+                .SetNeutralButton("Open Release Page", (_, _) => OpenUpdateRelease(version));
         else
-            new AlertDialog.Builder(this).SetTitle($"StreamSift {latest.ToString(3)} Available")!
-                .SetMessage("Open the release page to download the update and confirm installation in Android.")!
-                .SetNegativeButton("Cancel", (_, _) => { })!
-                .SetPositiveButton("Open Release Page", (_, _) => OpenUpdateRelease(latest))!.Show();
+            offer.SetMessage("Open the release page to download the update and confirm installation in Android.")!
+                .SetPositiveButton("Open Release Page", (_, _) => OpenUpdateRelease(version));
+        offer.Show();
     }
 
     private void OpenUpdateRelease(Version version)
