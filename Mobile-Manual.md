@@ -46,9 +46,15 @@ On iPhone, expand **Tip Jar** under **Support StreamSift** to see the optional t
 
 Touch and hold the StreamSift icon for **Search**, **Resume Last Played**, or **Sleep Timer**. To use Siri, say **“Search in StreamSift”** and give the station name, podcast title or web address when asked.
 
+## Android media controls
+
+Expand the system media controls to add the selected station to Favourites or remove it, even while paused. If your assistant sends Android’s media search command to StreamSift, you can request a station by name or ask for a favourite station. Voice command routing depends on your assistant.
+
+You can also share an M3U, M3U8 or PLS file to StreamSift and confirm the import. If your file app does not show StreamSift in the share list, use Import Favourites in StreamSift.
+
 ## Android updates
 
-Go to **Settings → App Updates → Check for Updates**. If a newer Android release is available, open its GitHub release page in your browser. Download the signed APK, open it, and confirm the update in Android.
+Go to **Settings → App Updates → Check for Updates**. When **Download Update** is offered on Android 10 or later, choose it to save a verified update to Downloads. Choose **Open Downloads**, select the StreamSift APK and confirm the update in Android. **Open Release Page** lets you download it in your browser and also works on Android 8 and 9.
 
 ## Credits
 
