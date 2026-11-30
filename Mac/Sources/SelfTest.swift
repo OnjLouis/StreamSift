@@ -28,7 +28,8 @@ func selfTest() throws {
     defaults.set("unknown", forKey: "Appearance")
     try require(Preferences(reading: defaults).appearance == .system, "An unknown appearance follows the system")
     defaults.set(false, forKey: "CheckUpdatesAtStartup")
-    try require(!Preferences(reading: defaults).startupUpdates, "An explicit startup update opt-out stays off")
+    try require(!Preferences(reading: defaults).startupUpdates && !Preferences(reading: defaults).installUpdatesSilently,
+                "A startup update opt-out stays off and older settings do not opt in to silent updates")
     defaults.set(true, forKey: "CheckUpdatesAtStartup")
     try require(!Preferences(reading: defaults).automaticFallback, "Older settings leave fallback off")
     let savedPlayerPath = root.appendingPathComponent("Portable Player.app").path
@@ -43,6 +44,7 @@ func selfTest() throws {
                 "The player list includes Custom only after a path is chosen")
     prefs.sounds = false
     prefs.startupUpdates = true
+    prefs.installUpdatesSilently = true
     prefs.automaticFallback = true
     prefs.mediaPlayer = .vlc
     prefs.appearance = .dark

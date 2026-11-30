@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Forms.Automation;
+using Onj.SignedUpdater;
 
 namespace StreamSift;
 
@@ -42,7 +43,7 @@ internal sealed partial class MainForm : AppearanceForm
     private CancellationTokenSource? scan;
     private CancellationTokenSource? updateCheck;
     private CancellationTokenSource? startupUpdate;
-    private bool pendingUpdateNotice;
+    private UpdateOffer? pendingStartupOffer;
     private bool closing;
     private bool waitForScanOnClose;
     private bool closeAfterScan;
@@ -203,6 +204,7 @@ internal sealed partial class MainForm : AppearanceForm
             CleanHandoffs();
             await CheckAtStartupAsync();
         };
+        Activated += (_, _) => PresentStartupOffer();
         FormClosing += (_, e) =>
         {
             if (updateCheck != null) { updateCheck.Cancel(); e.Cancel = true; return; }
@@ -527,8 +529,8 @@ internal sealed partial class MainForm : AppearanceForm
                     if (ContainsFocus) destination.Focus();
                 }
                 cancel.Enabled = false;
-                if (pendingUpdateNotice) SetStatus(status.Text);
                 if (closeAfterScan) BeginInvoke(new Action(Close));
+                else PresentStartupOffer();
             }
         }
     }
@@ -589,14 +591,17 @@ internal sealed partial class MainForm : AppearanceForm
         string.IsNullOrWhiteSpace(notes) ? fallback :
             new string(notes.Take(12000).Where(c => !char.IsControl(c) || c is '\r' or '\n' or '\t').ToArray()).ReplaceLineEndings("\r\n");
 
-    private async Task CheckForUpdatesAsync()
+    private async Task CheckForUpdatesAsync(bool automatic = false)
     {
-        if (updateCheck != null) return;
+        if (updateCheck != null || closing || IsDisposed) return;
+        if (automatic && (pendingStartupOffer == null || !preferences.CheckUpdatesAtStartup ||
+            !Enabled || ActiveForm != this || scan != null)) return;
         if (scan != null) { ShowText("Check for updates", "Finish or cancel the search before checking for updates."); return; }
         var key = AppUpdate.VerificationKey();
         if (key == null) { ShowText("Check for updates", "There is no public update channel for this build of StreamSift."); return; }
-        startupUpdate?.Cancel();
-        pendingUpdateNotice = false;
+        if (!automatic) startupUpdate?.Cancel();
+        var offer = pendingStartupOffer;
+        pendingStartupOffer = null;
         using var operation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         updateCheck = operation;
         updateCommand.Enabled = false;
@@ -609,7 +614,7 @@ internal sealed partial class MainForm : AppearanceForm
             var policy = AppUpdate.Policy(key);
             using var client = AppUpdate.Client();
             SetStatus("Checking for updates...");
-            var offer = await AppUpdate.CheckAsync(client, operation.Token);
+            offer ??= await AppUpdate.CheckAsync(client, operation.Token);
             if (offer == null)
             {
                 SetStatus("No newer update found.");
@@ -617,18 +622,22 @@ internal sealed partial class MainForm : AppearanceForm
                 return;
             }
             AppUpdate.CheckOfferAddresses(offer);
-            var notes = string.IsNullOrWhiteSpace(offer.Notes) ? "" : "\r\n\r\n" + FormatReleaseNotes(offer.Notes, "");
-            using var dialog = new TextDialog("Update available",
-                $"StreamSift {offer.Version.ToString(3)} is available. Install to close and reopen StreamSift." + notes,
-                primaryAction: "Install &update");
-            if (dialog.ShowDialog(this) != DialogResult.OK) { SetStatus("Update declined."); return; }
+            if (!automatic || !preferences.InstallUpdatesSilently)
+            {
+                var notes = string.IsNullOrWhiteSpace(offer.Notes) ? "" : "\r\n\r\n" + FormatReleaseNotes(offer.Notes, "");
+                using var dialog = new TextDialog("Update available",
+                    $"StreamSift {offer.Version.ToString(3)} is available. Install to close and reopen StreamSift." + notes,
+                    primaryAction: "Install &update", closeCaption: "&Later");
+                if (dialog.ShowDialog(this) != DialogResult.OK) { SetStatus("Update postponed."); return; }
+            }
             SetStatus("Downloading and verifying the update...");
             await AppUpdate.StageAndStartAsync(client, offer, policy, operation.Token);
             installing = true;
         }
         catch (OperationCanceledException) { SetStatus("Update check ended without changes."); }
         catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or System.Security.Cryptography.CryptographicException or
-            System.ComponentModel.Win32Exception or InvalidOperationException or System.Xml.XmlException or System.Runtime.Serialization.SerializationException)
+            System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException or
+            System.Xml.XmlException or System.Runtime.Serialization.SerializationException)
         {
             SetStatus("Update could not finish.");
             ShowText("Check for updates", error.Message);
@@ -659,13 +668,19 @@ internal sealed partial class MainForm : AppearanceForm
             if (offer != null && !operation.IsCancellationRequested && !closing && preferences.CheckUpdatesAtStartup)
             {
                 AppUpdate.CheckOfferAddresses(offer);
-                pendingUpdateNotice = true;
-                if (scan == null) SetStatus(status.Text);
+                pendingStartupOffer = offer;
+                PresentStartupOffer();
             }
         }
         catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException or
             InvalidDataException or System.Runtime.Serialization.SerializationException or UriFormatException) { }
         finally { startupUpdate = null; }
+    }
+
+    private void PresentStartupOffer()
+    {
+        if (pendingStartupOffer != null && !closing)
+            BeginInvoke(new Action(() => _ = CheckForUpdatesAsync(automatic: true)));
     }
 
     private void ShowPreferences()
@@ -681,7 +696,7 @@ internal sealed partial class MainForm : AppearanceForm
             if (!preferences.CheckUpdatesAtStartup)
             {
                 startupUpdate?.Cancel();
-                pendingUpdateNotice = false;
+                pendingStartupOffer = null;
             }
             SetStatus(appearanceChanged ? "Preferences saved. Reopen StreamSift to apply its appearance." : "Preferences saved.");
         });
@@ -866,12 +881,6 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void SetStatus(string message)
     {
-        if (pendingUpdateNotice && scan == null && updateCheck == null)
-        {
-            const string notice = "An update is available. Press Shift+F1 to review it.";
-            message = message == "Ready." ? notice : message + " " + notice;
-            pendingUpdateNotice = false;
-        }
         if (status.Text == message) return;
         status.Text = message;
         status.Select(0, 0);

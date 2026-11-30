@@ -294,6 +294,7 @@ final class StreamTable: NSTableView {
     private let choosePlayer = NSButton(title: "Choose Player...", target: nil, action: nil)
     private var customPlayerPath: String?
     private let updates = NSButton(checkboxWithTitle: "Check for updates at startup", target: nil, action: nil)
+    private let silentUpdates = NSButton(checkboxWithTitle: "Install updates silently", target: nil, action: nil)
     private let folder = NSTextField()
     private let apply: (Preferences) -> Void
     private let manual: () -> Void
@@ -301,7 +302,8 @@ final class StreamTable: NSTableView {
     private let fallbackHint = "If the chosen method finds no playable stream or cannot finish, try the other methods. This can start a temporary browser and check the public directory. Escape cancels the whole search."
     private let folderHint = "Choose where Shift+Return saves playlists. Command+S starts its Save dialog in the same folder."
     private let playerHint = "Choose what plays a result when you press Return. Automatic uses your default playlist app when available. Use Choose Player to find an application manually."
-    private let updateHint = "Check for a newer signed release when StreamSift opens. Updates are installed only after you choose Install Update."
+    private let updateHint = "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless silent installation is enabled. Press Shift+F1 to check whenever you want."
+    private let silentUpdateHint = "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks."
 
     init(current: Preferences, manual: @escaping () -> Void, apply: @escaping (Preferences) -> Void) {
         self.manual = manual
@@ -326,6 +328,10 @@ final class StreamTable: NSTableView {
         mediaPlayer.addItems(withTitles: choices.map(playerLabel))
         mediaPlayer.selectItem(at: choices.firstIndex(of: current.mediaPlayer) ?? 0)
         updates.state = current.startupUpdates ? .on : .off
+        updates.target = self
+        updates.action = #selector(updateStartupOptions)
+        silentUpdates.state = current.installUpdatesSilently ? .on : .off
+        updateStartupOptions()
         folder.stringValue = current.folder.path
         folder.isBezeled = true
         folder.isEditable = true
@@ -333,6 +339,7 @@ final class StreamTable: NSTableView {
         label("Search sounds", for: sounds, hint: soundsHint)
         label("Automatically try other search methods", for: fallback, hint: fallbackHint)
         label("Check for updates at startup", for: updates, hint: updateHint)
+        label("Install updates silently", for: silentUpdates, hint: silentUpdateHint)
         label("Playlist folder", for: folder, hint: folderHint)
         label("Media player", for: mediaPlayer, hint: playerHint)
         choosePlayer.target = self
@@ -358,7 +365,8 @@ final class StreamTable: NSTableView {
         general.alignment = .leading
         general.edgeInsets = NSEdgeInsets(top: 15, left: 15, bottom: 15, right: 15)
         row.widthAnchor.constraint(equalTo: general.widthAnchor, constant: -30).isActive = true
-        let updateStack = NSStackView(views: [updates])
+        let updateNote = NSTextField(wrappingLabelWithString: "Available updates open a dialog. Silent installs reopen StreamSift automatically.")
+        let updateStack = NSStackView(views: [updates, silentUpdates, updateNote])
         updateStack.orientation = .vertical
         updateStack.alignment = .leading
         updateStack.edgeInsets = general.edgeInsets
@@ -381,7 +389,7 @@ final class StreamTable: NSTableView {
         window.keyOrder = { [weak self, weak browse, weak reset, weak ok, weak cancel] in
             guard let self, let ok, let cancel else { return [] }
             switch tabs.selectedTabViewItem?.identifier as? String {
-            case "Updates": return [tabs, updates, cancel, ok]
+            case "Updates": return [tabs, updates] + (silentUpdates.isEnabled ? [silentUpdates] : []) + [cancel, ok]
             default:
                 let controls: [NSView?] = [tabs, sounds, fallback, mediaPlayer, choosePlayer, folder, browse, reset, appearance, cancel, ok]
                 return controls.compactMap { $0 }
@@ -436,6 +444,8 @@ final class StreamTable: NSTableView {
 
     @objc private func defaultFolder() { folder.stringValue = Preferences.defaultFolder.path }
 
+    @objc private func updateStartupOptions() { silentUpdates.isEnabled = updates.state == .on }
+
     @objc private func accept() {
         let choices = MediaPlayerChoice.choices(customPath: customPlayerPath)
         let selected = choices.indices.contains(mediaPlayer.indexOfSelectedItem)
@@ -451,6 +461,7 @@ final class StreamTable: NSTableView {
         chosen.sounds = sounds.state == .on
         chosen.automaticFallback = fallback.state == .on
         chosen.startupUpdates = updates.state == .on
+        chosen.installUpdatesSilently = silentUpdates.state == .on
         chosen.customFolder = normalized
         chosen.mediaPlayer = selected
         chosen.customPlayerPath = customPlayerPath

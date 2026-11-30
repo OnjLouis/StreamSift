@@ -378,6 +378,7 @@ internal static class Extraction
                         attribute.Name.Contains("audio", StringComparison.OrdinalIgnoreCase);
                     if (audio || attribute.Name is "data-src" or "data-url")
                     {
+                        var name = audio ? StationName(element.GetAttribute("data-label")) ?? title : title;
                         bool playerSource = audio || element.LocalName is "audio" or "source" ||
                             PlayerContainer(element.GetAttribute("class")) || PlayerContainer(element.Id);
                         if (playerSource)
@@ -385,11 +386,11 @@ internal static class Extraction
                             var sources = AudioSourceSeparator.Split(attribute.Value, 9);
                             if (sources.Length > 1)
                             {
-                                foreach (var address in sources.Take(8)) Candidate(address, title, true, baseUrl);
+                                foreach (var address in sources.Take(8)) Candidate(address, name, true, baseUrl);
                                 continue;
                             }
                         }
-                        Candidate(attribute.Value, title, audio, baseUrl);
+                        Candidate(attribute.Value, name, audio, baseUrl);
                     }
                 }
             }

@@ -57,7 +57,8 @@ Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStart
     "Older preferences retain Automatic playback, system appearance and opt-out of automatic search fallback.");
 string prefsFile = Path.Combine(prefsFolder, "Preferences.json");
 File.WriteAllText(prefsFile, """{"SearchSounds":false,"CheckUpdatesAtStartup":false,"MediaPlayer":2}""");
-Check(!Preferences.Load(prefsFolder).CheckUpdatesAtStartup, "An explicit startup update opt-out stays off.");
+Check(Preferences.Load(prefsFolder) is { CheckUpdatesAtStartup: false, InstallUpdatesSilently: false },
+    "An explicit startup update opt-out stays off and existing settings do not opt in to silent updates.");
 Preferences.Load(prefsFolder).Save(prefsFolder);
 using (var saved = JsonDocument.Parse(File.ReadAllBytes(prefsFile)))
     Check(saved.RootElement.TryGetProperty("MediaPlayer", out var selectedPlayer) && selectedPlayer.GetInt32() == 2,
@@ -73,7 +74,8 @@ using (var saved = JsonDocument.Parse(File.ReadAllBytes(prefsFile)))
     Check(saved.RootElement.GetProperty("MediaPlayer").GetInt32() == 4 &&
         saved.RootElement.TryGetProperty("CustomPlayerPath", out var path) && path.GetString() == savedPlayerPath,
         "A selected custom player survives saving even if the executable is currently unavailable.");
-var settings = new Preferences(true, true, exportFolder, AutomaticFallback: true, MediaPlayer: PlayerChoice.Vlc);
+var settings = new Preferences(true, true, exportFolder, AutomaticFallback: true, MediaPlayer: PlayerChoice.Vlc,
+    InstallUpdatesSilently: true);
 settings.Save(prefsFolder);
 Check(Preferences.Load(prefsFolder).ShowToolbar, "The toolbar is visible by default.");
 Check(Preferences.Load(prefsFolder) == settings && !Directory.Exists(exportFolder), "Saved preferences override the old marker without creating the export folder.");

@@ -49,7 +49,8 @@ import UniformTypeIdentifiers
     private var job: ScanJob?
     private var isCancelling = false
     private var checkingUpdate = false
-    private var deferredOffer = false
+    private var installingUpdate = false
+    private var pendingUpdate: (release: Updater.Release, automatic: Bool)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         preferences = Preferences(reading: defaults)
@@ -76,6 +77,14 @@ import UniformTypeIdentifiers
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
         return true
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        Task { presentPendingUpdate() }
+    }
+
+    func windowDidEndSheet(_ notification: Notification) {
+        Task { presentPendingUpdate() }
     }
 
     private func sound(named name: String) -> NSSound? {
@@ -392,10 +401,11 @@ import UniformTypeIdentifiers
         table.hasStreams = !stations.isEmpty
         table.setAccessibilityElement(table.hasStreams)
         details.setAccessibilityElement(selected != nil)
-        details.canSearch = job == nil
-        address.isEnabled = job == nil
-        find.isEnabled = job == nil
-        findDirectory.isEnabled = job == nil
+        let canSearch = job == nil && !installingUpdate
+        details.canSearch = canSearch
+        address.isEnabled = canSearch
+        find.isEnabled = canSearch
+        findDirectory.isEnabled = canSearch
         cancel.isEnabled = job != nil
         actionsToolbar.validateVisibleItems()
         let controls = mainKeyOrder
@@ -403,8 +413,8 @@ import UniformTypeIdentifiers
     }
 
     private var mainKeyOrder: [NSView] {
-        (job == nil ? [address, find, findDirectory] as [NSView] : [cancel]) + (stations.isEmpty ? [] : [table]) +
-            (selected == nil ? [] : [details]) + [status]
+        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, findDirectory] : [cancel]
+        return searchControls + (stations.isEmpty ? [] : [table]) + (selected == nil ? [] : [details]) + [status]
     }
 
     private func restoreLastResults() -> Bool {
@@ -563,7 +573,7 @@ import UniformTypeIdentifiers
     }
 
     private func startSearch(mode: SearchMode, refreshInput: String? = nil, newInput: String? = nil, podcast: PodcastShow? = nil) {
-        guard job == nil else { return }
+        guard job == nil, !installingUpdate else { return }
         let refreshing = refreshInput != nil
         let input = refreshInput ?? newInput ?? address.currentEditor()?.string ?? address.stringValue
         let running = ScanJob()
@@ -685,9 +695,8 @@ import UniformTypeIdentifiers
             }
         }
         refreshNavigation()
-        let notice = deferredOffer ? " An update is available. Press Shift+F1 to review it." : ""
-        deferredOffer = false
-        setStatus(message + notice)
+        setStatus(message)
+        presentPendingUpdate()
         if let cue = SearchCompletionCue.select(verifiedStreams: (try? result.get().stations.count) ?? 0,
                                                 enabled: preferences.sounds, cancelled: isCancelling) {
             let sound = cue == .success ? doneSound : failureSound
@@ -950,7 +959,7 @@ import UniformTypeIdentifiers
             choice.save(to: defaults)
             preferences = choice
             NSApp.appearance = choice.appearance.appKitAppearance
-            if !choice.startupUpdates { deferredOffer = false }
+            if !choice.startupUpdates, pendingUpdate?.automatic == true { pendingUpdate = nil }
             setStatus("Settings saved.")
         }
         settings = dialog
@@ -1006,35 +1015,76 @@ import UniformTypeIdentifiers
         HelpPanel(title: title, text: message, manual: { [weak self] in self?.openManual() }).present(on: window)
     }
 
-    @objc private func checkUpdates() { checkForUpdates(automatic: false) }
+    @objc private func checkUpdates() {
+        guard !checkingUpdate else { return }
+        guard job == nil else {
+            showMessage("Check for Updates", "Finish or cancel the search before checking for updates.")
+            return
+        }
+        if let pendingUpdate {
+            self.pendingUpdate = (pendingUpdate.release, false)
+            presentPendingUpdate()
+        } else {
+            checkForUpdates(automatic: false)
+        }
+    }
+
     private func checkForUpdates(automatic: Bool) {
         guard !checkingUpdate else { return }
         checkingUpdate = true
         Task {
-            defer { checkingUpdate = false }
+            defer {
+                checkingUpdate = false
+                presentPendingUpdate()
+            }
             do {
                 guard let release = try await Updater.latest() else {
                     if !automatic { showMessage("Check for Updates", "StreamSift is up to date.") }
                     return
                 }
-                if automatic {
-                    if preferences.startupUpdates {
-                        if job != nil { deferredOffer = true }
-                        else { setStatus("An update is available. Press Shift+F1 to review it.") }
-                    }
-                    return
-                }
-                guard window.attachedSheet == nil else { return }
-                let alert = NSAlert()
-                alert.messageText = "StreamSift \(release.version) is available"
-                alert.informativeText = String(release.notes.prefix(2000))
-                alert.addButton(withTitle: "Install Update")
-                alert.addButton(withTitle: "Later")
-                if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn {
-                    try await Updater.install(release)
-                }
+                if !automatic || preferences.startupUpdates { pendingUpdate = (release, automatic) }
             } catch {
                 if !automatic { showMessage("Check for Updates", error.localizedDescription) }
+            }
+        }
+    }
+
+    private func presentPendingUpdate() {
+        guard let offer = pendingUpdate, !checkingUpdate, job == nil, window.isKeyWindow,
+              window.attachedSheet == nil, settings?.window.isVisible != true else { return }
+        pendingUpdate = nil
+        guard !offer.automatic || preferences.startupUpdates else { return }
+        checkingUpdate = true
+        Task {
+            defer {
+                checkingUpdate = false
+                if installingUpdate {
+                    installingUpdate = false
+                    refreshNavigation()
+                }
+            }
+            if !offer.automatic || !preferences.installUpdatesSilently {
+                let alert = NSAlert()
+                alert.messageText = "StreamSift \(offer.release.version) is available"
+                let notes = String(offer.release.notes.prefix(2000))
+                alert.informativeText = "Install to close and reopen StreamSift." + (notes.isEmpty ? "" : "\n\n" + notes)
+                alert.addButton(withTitle: "Install Update").keyEquivalent = ""
+                let later = alert.addButton(withTitle: "Later")
+                later.keyEquivalent = "\u{1b}"
+                alert.window.defaultButtonCell = later.cell as? NSButtonCell
+                guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else {
+                    setStatus("Update postponed.")
+                    return
+                }
+            }
+            installingUpdate = true
+            refreshNavigation()
+            setStatus("Downloading and verifying the update...")
+            do {
+                try await Updater.install(offer.release)
+            } catch {
+                setStatus("Update could not finish.")
+                showMessage("Update could not finish", error.localizedDescription)
             }
         }
     }

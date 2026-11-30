@@ -15,7 +15,8 @@ internal sealed class PreferencesDialog : AppearanceForm
     private readonly ComboBox appearance = new() { AccessibleName = "Appearance", DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Fill };
     private static readonly AppearanceMode[] AppearanceChoices = Enum.GetValues<AppearanceMode>();
-    private readonly CheckBox updates = new() { Text = "Check for &updates at startup", AutoSize = true };
+    private readonly CheckBox updates = new() { Text = "Check for &updates at startup", AutoSize = true, TabIndex = 0 };
+    private readonly CheckBox silentUpdates = new() { Text = "Install updates &silently", AutoSize = true, TabIndex = 1 };
     private readonly Action openManual;
     private string? customPlayerPath;
     internal Preferences Value { get; private set; }
@@ -35,6 +36,9 @@ internal sealed class PreferencesDialog : AppearanceForm
         sounds.Checked = current.SearchSounds;
         fallback.Checked = current.AutomaticFallback;
         updates.Checked = current.CheckUpdatesAtStartup;
+        silentUpdates.Checked = current.InstallUpdatesSilently;
+        silentUpdates.Enabled = updates.Checked;
+        updates.CheckedChanged += (_, _) => silentUpdates.Enabled = updates.Checked;
         folder.Text = current.ExportFolder;
         customPlayerPath = current.CustomPlayerPath;
         player.Items.AddRange(PlayerChoices.Where(choice => choice != PlayerChoice.Custom || customPlayerPath != null)
@@ -79,8 +83,17 @@ internal sealed class PreferencesDialog : AppearanceForm
         var generalTab = new TabPage("General");
         generalTab.Controls.Add(general);
         var updateTab = new TabPage("Updates") { Padding = new(8) };
-        updates.Dock = DockStyle.Top;
-        updateTab.Controls.Add(updates);
+        var updateOptions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(8)
+        };
+        var updateNote = new Label
+        {
+            Text = "Available updates open a dialog. Silent installs reopen StreamSift automatically.",
+            AutoSize = true, MaximumSize = new Size(390, 0), TabStop = false
+        };
+        updateOptions.Controls.AddRange([updates, silentUpdates, updateNote]);
+        updateTab.Controls.Add(updateOptions);
         tabs.TabPages.AddRange([generalTab, updateTab]);
 
         var ok = new Button { Text = "&OK", AutoSize = true, TabIndex = 0 };
@@ -151,6 +164,7 @@ internal sealed class PreferencesDialog : AppearanceForm
             Value = Value with
             {
                 SearchSounds = sounds.Checked, CheckUpdatesAtStartup = updates.Checked, PlaylistFolder = path,
+                InstallUpdatesSilently = silentUpdates.Checked,
                 AutomaticFallback = fallback.Checked, MediaPlayer = selected, CustomPlayerPath = customPlayerPath,
                 Appearance = AppearanceChoices[Math.Max(0, appearance.SelectedIndex)]
             };
@@ -176,8 +190,10 @@ internal sealed class PreferencesDialog : AppearanceForm
             folder.Focused || browse.Focused || defaults.Focused ?
                 "Choose where Shift+Enter saves playlists. Ctrl+S starts its Save dialog in the same folder." :
             appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
+            silentUpdates.Focused ?
+                "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks." :
             updates.Focused || tabs.SelectedIndex == 1 ?
-                "Check for a newer signed release when StreamSift opens. Updates are installed only after you choose Install update." :
+                "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless you enable silent installation. Press Shift+F1 to check whenever you want." :
                 "Set up search options, playback, playlist files, appearance and update checks.";
         using var help = new TextDialog("Preferences help", text, openManual);
         help.ShowDialog(this);
@@ -186,6 +202,8 @@ internal sealed class PreferencesDialog : AppearanceForm
 
     internal bool CheckControls() => tabs.TabCount == 2 && tabs.TabPages[0].Text == "General" &&
         tabs.TabPages[1].Text == "Updates" && folder.AccessibleName == "Playlist folder" &&
+        updates.TabIndex < silentUpdates.TabIndex && silentUpdates.AccessibilityObject.Name == "Install updates silently" &&
+        silentUpdates.Checked == Value.InstallUpdatesSilently && silentUpdates.Enabled == updates.Checked &&
         fallback.Text == "&Automatically try other search methods" && fallback.Checked == Value.AutomaticFallback &&
         player.AccessibilityObject.Name == "Media player" && player.DropDownStyle == ComboBoxStyle.DropDownList &&
         player.Items.Cast<string>().SequenceEqual(Value.CustomPlayerPath == null

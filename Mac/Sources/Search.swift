@@ -342,6 +342,7 @@ struct Preferences: Equatable {
     var appearance = AppearanceChoice.system
     var sounds = true
     var startupUpdates = true
+    var installUpdatesSilently = false
     var automaticFallback = false
     var mediaPlayer = MediaPlayerChoice.automatic
     var customPlayerPath: String?
@@ -363,6 +364,7 @@ struct Preferences: Equatable {
         appearance = AppearanceChoice(rawValue: defaults.string(forKey: "Appearance") ?? "") ?? .system
         sounds = (defaults.object(forKey: "SearchSounds") as? Bool) ?? true
         startupUpdates = (defaults.object(forKey: "CheckUpdatesAtStartup") as? Bool) ?? true
+        installUpdatesSilently = defaults.bool(forKey: "InstallUpdatesSilently")
         automaticFallback = defaults.bool(forKey: "AutomaticFallback")
         mediaPlayer = MediaPlayerChoice(rawValue: defaults.string(forKey: "MediaPlayer") ?? "") ?? .automatic
         customPlayerPath = StreamPreview.customPlayerPath(defaults.string(forKey: "CustomPlayerPath"))
@@ -373,6 +375,7 @@ struct Preferences: Equatable {
         defaults.set(appearance.rawValue, forKey: "Appearance")
         defaults.set(sounds, forKey: "SearchSounds")
         defaults.set(startupUpdates, forKey: "CheckUpdatesAtStartup")
+        defaults.set(installUpdatesSilently, forKey: "InstallUpdatesSilently")
         defaults.set(automaticFallback, forKey: "AutomaticFallback")
         defaults.set(mediaPlayer.rawValue, forKey: "MediaPlayer")
         defaults.set(customPlayerPath, forKey: "CustomPlayerPath")

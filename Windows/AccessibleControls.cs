@@ -38,7 +38,7 @@ internal sealed class TextDialog : AppearanceForm
     private readonly Action? reviewHelpManual;
 
     internal TextDialog(string title, string message, Action? openLink = null, string? primaryAction = null,
-        bool wordWrap = true, Action? reviewHelpManual = null, string linkCaption = "Open &Manual")
+        bool wordWrap = true, Action? reviewHelpManual = null, string linkCaption = "Open &Manual", string closeCaption = "&Close")
     {
         this.reviewHelpManual = reviewHelpManual;
         Text = title;
@@ -54,7 +54,7 @@ internal sealed class TextDialog : AppearanceForm
             Multiline = true, WordWrap = wordWrap, ScrollBars = wordWrap ? ScrollBars.Vertical : ScrollBars.Both,
             Dock = DockStyle.Fill, TabIndex = 0
         };
-        close = new Button { Text = "&Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        close = new Button { Text = closeCaption, AutoSize = true, DialogResult = DialogResult.Cancel };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, TabIndex = 1 };
         if (primaryAction != null)
             buttons.Controls.Add(new Button { Text = primaryAction, AutoSize = true, DialogResult = DialogResult.OK, TabIndex = 0 });

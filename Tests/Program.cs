@@ -1317,6 +1317,19 @@ var namedListing = await engine.FindAsync(new Uri(namesRoot), CancellationToken.
 Require(namedListing.Stations.Select(s => s.Name).SequenceEqual(["Capital London", "Capital North East", "Capital North Wales"]),
     "Server listing results sort by displayed station name, not mount order.");
 
+var buttonListingPage = new Uri("https://radio-buttons.example/stations");
+var buttonListing = Extraction.Read("""
+    <title>Area stations</title>
+    <button data-stream="https://audio.example/north.m3u" data-label="North Radio">Play</button>
+    <button data-stream-url="https://audio.example/south" data-label="South &amp; Coast">Play</button>
+    """, "text/html", buttonListingPage, new Link(buttonListingPage, buttonListingPage, LinkKind.Player),
+    buttonListingPage, CancellationToken.None);
+Require(buttonListing.Links.Single(link => link.Url.AbsolutePath == "/north.m3u") is
+        { Kind: LinkKind.Playlist, Name: "North Radio" } &&
+    buttonListing.Links.Single(link => link.Url.AbsolutePath == "/south") is
+        { Kind: LinkKind.Audio, Name: "South & Coast" },
+    "Keep the station names published on individual radio play buttons.");
+
 const string globalTls = "https://media-ssl.musicradio.com/";
 const string globalAdvertised = "https://media-ice.musicradio.com";
 string GlobalCard(string path, string? title = null) =>
