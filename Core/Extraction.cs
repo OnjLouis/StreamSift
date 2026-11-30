@@ -574,20 +574,8 @@ internal static class Extraction
 
         void Pls(string body)
         {
-            var entries = new Dictionary<int, (string? Url, string? Name)>();
-            foreach (var line in body.Split('\n'))
-            {
-                var pair = line.Trim().Split('=', 2);
-                if (pair.Length != 2) continue;
-                string key = pair[0].Trim();
-                bool file = key.StartsWith("File", StringComparison.OrdinalIgnoreCase);
-                bool title = key.StartsWith("Title", StringComparison.OrdinalIgnoreCase);
-                if (!(file || title) || !int.TryParse(key[(file ? 4 : 5)..], out var n) || n is < 1 or > 1000) continue;
-                entries.TryGetValue(n, out var row);
-                entries[n] = file ? (pair[1], row.Name) : (row.Url, pair[1]);
-            }
-            foreach (var pair in entries.OrderBy(p => p.Key))
-                Add(pair.Value.Url, LinkKind.Audio, StationName(pair.Value.Name), true, nameOrigin: NameOrigin.Playlist);
+            foreach (var entry in PlsEntries(body))
+                Add(entry.Url, LinkKind.Audio, StationName(entry.Name), true, nameOrigin: NameOrigin.Playlist);
             directory = links.Count > 24;
         }
 
@@ -699,6 +687,32 @@ internal static class Extraction
     private static string? Attr(string line, string name) =>
         HlsAttributes.Matches(line[(line.IndexOf(':') + 1)..]).Cast<Match>()
             .FirstOrDefault(m => m.Groups[1].Value == name)?.Groups[2].Value.Trim('"');
+
+    internal static IEnumerable<(string Url, string? Name, bool IsTrack)> PlsEntries(string body)
+    {
+        var entries = new Dictionary<int, (string? Url, string? Name, bool IsTrack)>();
+        using var reader = new StringReader(body);
+        while (reader.ReadLine() is { } line)
+        {
+            var pair = line.Trim().Split('=', 2);
+            if (pair.Length != 2) continue;
+            string key = pair[0].Trim();
+            int numberStart = key.StartsWith("File", StringComparison.OrdinalIgnoreCase) ? 4 :
+                key.StartsWith("Title", StringComparison.OrdinalIgnoreCase) ? 5 :
+                key.StartsWith("Length", StringComparison.OrdinalIgnoreCase) ? 6 : 0;
+            if (numberStart == 0 || !int.TryParse(key.AsSpan(numberStart), out int index) || index is < 1 or > 1000) continue;
+            entries.TryGetValue(index, out var row);
+            switch (numberStart)
+            {
+                case 4: row.Url = pair[1]; break;
+                case 5: row.Name = pair[1]; break;
+                case 6: row.IsTrack = int.TryParse(pair[1], out int seconds) && seconds >= 0; break;
+            }
+            entries[index] = row;
+        }
+        foreach (var row in entries.OrderBy(pair => pair.Key).Select(pair => pair.Value))
+            if (row.Url != null) yield return (row.Url, row.Name, row.IsTrack);
+    }
 
     internal static bool LooksLikeText(byte[] bytes) =>
         bytes.Length > 0 && !bytes.Take(256).Any(x => x < 32 && x is not (9 or 10 or 13));

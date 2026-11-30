@@ -32,7 +32,7 @@ Use **Sleep Timer** on iPhone or **Timers** on Android to set a duration. The pl
 
 Use a result’s accessibility actions in VoiceOver or TalkBack to add it to **Favourites** or copy its address. **Open in Browser** opens the source page or the audio address. Touch and hold a result to open its menu. Android also offers **Download** for finite audio files.
 
-Open **Favourites** from the toolbar to play saved items or pick one at random. Use the menu there to import or export an M3U8 playlist. You can move a favourites list between StreamSift on your phone and desktop.
+Open **Favourites** from the toolbar to play saved items or pick one at random. Use the menu there to import M3U, M3U8 or PLS playlists and export an M3U8 playlist. Import keeps your saved items and skips duplicates. You can move a favourites list between StreamSift on your phone and desktop.
 
 ## Settings and appearance
 
@@ -45,6 +45,12 @@ On iPhone, expand **Tip Jar** under **Support StreamSift** to see the optional t
 ## iPhone shortcuts
 
 Touch and hold the StreamSift icon for **Search**, **Resume Last Played**, or **Sleep Timer**. To use Siri, say **“Search in StreamSift”** and give the station name, podcast title or web address when asked.
+
+## Android media controls
+
+Expand the system media controls to add the selected station to Favourites or remove it, even while paused. If your assistant sends Android’s media search command to StreamSift, you can request a station by name or ask for a favourite station. Voice command routing depends on your assistant.
+
+You can also share an M3U, M3U8 or PLS file to StreamSift and confirm the import. If your file app does not show StreamSift in the share list, use Import Favourites in StreamSift.
 
 ## Android updates
 

@@ -45,7 +45,7 @@ public sealed partial class MainActivity
         content.AddView(playRandom);
         var import = Button("Import Favourites", () => ChooseFavouriteDocument(export: false));
         var export = Button("Export Favourites", () => ChooseFavouriteDocument(export: true));
-        import.TooltipText = "Adds entries from an M3U8 playlist.";
+        import.TooltipText = "Adds entries from an M3U, M3U8 or PLS playlist.";
         export.TooltipText = "Saves your favourites as an M3U8 playlist.";
         export.Enabled = entries.Length > 0;
         content.AddView(import);
@@ -87,8 +87,7 @@ public sealed partial class MainActivity
         if (action == Resource.Id.favourite_result && SessionStore.CanSave(row))
         {
             bool add = !playback.Store.IsFavourite(row);
-            bool saved = playback.Store.SetFavourite(row, add);
-            if (saved) refreshFavourites?.Invoke();
+            bool saved = playback.SetFavourite(row, add);
             Toast.MakeText(this, saved ? add ? "Added to Favourites." : "Removed from Favourites."
                 : "Could not update Favourites.", ToastLength.Short)?.Show();
             return true;
@@ -206,6 +205,22 @@ public sealed partial class MainActivity
         catch (ActivityNotFoundException) { ReportFavouriteTransfer("The file picker is unavailable."); }
     }
 
+    private void RefreshOpenedFavourites() => refreshFavourites?.Invoke();
+
+    private void OfferSharedFavouritePlaylist(Intent intent)
+    {
+        if (intent.Type is not ("audio/x-mpegurl" or "audio/mpegurl" or "application/x-mpegurl"
+            or "application/vnd.apple.mpegurl" or "audio/x-scpls")) return;
+        var shared = OperatingSystem.IsAndroidVersionAtLeast(33)
+            ? intent.GetParcelableExtra(Intent.ExtraStream, Java.Lang.Class.FromType(typeof(Android.Net.Uri))) as Android.Net.Uri
+            : intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+        if (shared?.Scheme != "content") return;
+        new AlertDialog.Builder(this).SetTitle("Import Favourites")!
+            .SetMessage("Add the entries in this playlist to Favourites?")!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .SetPositiveButton("Import", (_, _) => _ = TransferFavourites(shared, export: false))!.Show();
+    }
+
     private async Task TransferFavourites(Android.Net.Uri document, bool export)
     {
         try
@@ -221,8 +236,7 @@ public sealed partial class MainActivity
 
             await using var input = ContentResolver!.OpenInputStream(document) ?? throw new IOException();
             var list = await FavouritePlaylist.ReadAsync(input, httpsOnly: true);
-            int added = playback.Store.ImportFavourites(list.Stations);
-            refreshFavourites?.Invoke();
+            int added = playback.ImportFavourites(list.Stations);
             ReportFavouriteTransfer(FavouritePlaylist.ImportSummary(list, added));
         }
         catch (InvalidDataException error) { ReportFavouriteTransfer(error.Message); }

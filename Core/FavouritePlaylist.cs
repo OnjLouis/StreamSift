@@ -64,14 +64,21 @@ public static class FavouritePlaylist
         if (bytes.Length > MaxBytes) throw new InvalidDataException("The favourites playlist exceeds the file size limit.");
         string content;
         try { content = Utf8.GetString(bytes).TrimStart('\uFEFF'); }
-        catch (DecoderFallbackException error) { throw new InvalidDataException("Choose a UTF-8 M3U8 playlist.", error); }
+        catch (DecoderFallbackException error) { throw new InvalidDataException("Choose a UTF-8 M3U, M3U8 or PLS playlist.", error); }
 
-        using var reader = new StringReader(content);
         var entries = new List<Station>();
         var seen = new HashSet<Uri>();
+        int skipped = 0;
+        if (content.AsSpan().TrimStart().StartsWith("[playlist]", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var entry in Extraction.PlsEntries(content))
+                Add(entry.Url.Trim(), entry.Name?.Trim(), null, entry.IsTrack);
+            return new(entries.ToArray(), skipped);
+        }
+
+        using var reader = new StringReader(content);
         string? name = null, format = null;
         bool track = false;
-        int skipped = 0;
         while (reader.ReadLine() is { } raw)
         {
             string line = raw.Trim();
@@ -94,18 +101,24 @@ public static class FavouritePlaylist
                 continue;
             }
             if (line[0] == '#') continue;
-            if (line.Length <= 2048 && PublicNetwork.TryUrl(line, null, out var url))
-            {
-                var title = SafeText(name, 512) ? name! : Extraction.Label(url.Segments.LastOrDefault()?.Trim('/')) ?? url.IdnHost;
-                var station = new Station(title, url, SafeText(format, 32) ? format! : FormatFromAddress(url), null, url, false, IsTrack: track);
-                if (entries.Count < MaxEntries && CanSave(station, httpsOnly) && seen.Add(url)) entries.Add(station);
-                else skipped++;
-            }
-            else skipped++;
+            Add(line, name, format, track);
             name = format = null;
             track = false;
         }
         return new(entries.ToArray(), skipped);
+
+        void Add(string line, string? entryName, string? entryFormat, bool isTrack)
+        {
+            if (line.Length <= 2048 && PublicNetwork.TryUrl(line, null, out var url))
+            {
+                var title = SafeText(entryName, 512) ? entryName! : Extraction.Label(url.Segments.LastOrDefault()?.Trim('/')) ?? url.IdnHost;
+                var station = new Station(title, url, SafeText(entryFormat, 32) ? entryFormat! : FormatFromAddress(url),
+                    null, url, false, IsTrack: isTrack);
+                if (entries.Count < MaxEntries && CanSave(station, httpsOnly) && seen.Add(url)) entries.Add(station);
+                else skipped++;
+            }
+            else skipped++;
+        }
     }
 
     private static string FormatFromAddress(Uri url) => Path.GetExtension(url.AbsolutePath).ToLowerInvariant() switch

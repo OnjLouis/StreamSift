@@ -17,8 +17,13 @@ namespace StreamSift.Mobile;
 
 [Activity(Name = "me.onj.streamsift.MainActivity", Label = "StreamSift", MainLauncher = true,
     Exported = true, LaunchMode = LaunchMode.SingleTop, ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize)]
+[IntentFilter(new[] { MainActivity.MediaPlayFromSearch }, Categories = new[] { Intent.CategoryDefault })]
+[IntentFilter(new[] { Intent.ActionSend }, Categories = new[] { Intent.CategoryDefault },
+    DataMimeTypes = new[] { "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl",
+        "application/vnd.apple.mpegurl", "audio/x-scpls" })]
 public sealed partial class MainActivity : Activity
 {
+    internal const string MediaPlayFromSearch = "android.media.action.MEDIA_PLAY_FROM_SEARCH";
     private const int SaveDocument = 601;
     private const int AccessibilityFocus = 64;
     private const int SearchHeartbeatPulseMilliseconds = 22;
@@ -87,9 +92,28 @@ public sealed partial class MainActivity : Activity
         }
         else RestoreResults();
         playback.Changed += UpdatePlayback;
+        playback.FavouritesChanged += RefreshOpenedFavourites;
         playback.RevealRelativeItem += ScrollToPlayingRow;
         playback.Failed += Announce;
         UpdatePlayback();
+        if (savedInstanceState == null && LastNonConfigurationInstance == null) HandleIncomingMedia(Intent);
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        HandleIncomingMedia(intent);
+    }
+
+    private void HandleIncomingMedia(Intent? intent)
+    {
+        if (intent?.Action == MediaPlayFromSearch)
+        {
+            string? query = intent.GetStringExtra(SearchManager.Query);
+            main.Post(() => playback.PlayFromVoice(query));
+        }
+        else if (intent?.Action == Intent.ActionSend)
+            OfferSharedFavouritePlaylist(intent);
     }
 
     // Theme changes recreate the activity. Keep transient queries and results in memory.
@@ -134,6 +158,7 @@ public sealed partial class MainActivity : Activity
         if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
         refreshPanel = null;
         playback.Changed -= UpdatePlayback;
+        playback.FavouritesChanged -= RefreshOpenedFavourites;
         playback.RevealRelativeItem -= ScrollToPlayingRow;
         playback.Failed -= Announce;
         cue?.Release();

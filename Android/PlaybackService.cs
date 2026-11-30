@@ -15,6 +15,8 @@ public sealed class PlaybackService : Service
     private const string PreviousAction = "me.onj.streamsift.PREVIOUS";
     private const string ToggleAction = "me.onj.streamsift.TOGGLE";
     private const string NextAction = "me.onj.streamsift.NEXT";
+    private const string AddFavouriteAction = "me.onj.streamsift.FAVOURITE_ADD";
+    private const string RemoveFavouriteAction = "me.onj.streamsift.FAVOURITE_REMOVE";
     private static AndroidPlayback? current;
     private AndroidPlayback playback = null!;
     private MediaSession session = null!;
@@ -28,10 +30,12 @@ public sealed class PlaybackService : Service
         playback = For(this);
         session = new MediaSession(this, "StreamSift");
         session.SetCallback(new MediaCommands(playback));
+        session.SetRatingType(RatingStyle.Heart);
         session.Active = true;
         var manager = (NotificationManager)GetSystemService(NotificationService)!;
         manager.CreateNotificationChannel(new NotificationChannel(Channel, "Playback", NotificationImportance.Low));
         playback.Changed += Publish;
+        playback.FavouritesChanged += Publish;
     }
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
@@ -52,6 +56,8 @@ public sealed class PlaybackService : Service
             case PreviousAction: playback.Previous(); break;
             case ToggleAction: playback.Toggle(); break;
             case NextAction: playback.Next(); break;
+            case AddFavouriteAction: playback.SetCurrentFavourite(saved: true); break;
+            case RemoveFavouriteAction: playback.SetCurrentFavourite(saved: false); break;
         }
         Publish();
         return StartCommandResult.NotSticky;
@@ -70,6 +76,7 @@ public sealed class PlaybackService : Service
     public override void OnDestroy()
     {
         playback.Changed -= Publish;
+        playback.FavouritesChanged -= Publish;
         session.Release();
         session.Dispose();
         base.OnDestroy();
@@ -89,12 +96,22 @@ public sealed class PlaybackService : Service
             TransportState.Finished => PlaybackStateCode.Stopped,
             _ => PlaybackStateCode.Paused
         };
-        var actions = PlaybackState.ActionPlay | PlaybackState.ActionPause | PlaybackState.ActionPlayPause;
+        var actions = PlaybackState.ActionPlay | PlaybackState.ActionPause | PlaybackState.ActionPlayPause |
+            PlaybackState.ActionPlayFromSearch;
         if (playback.CanPrevious) actions |= PlaybackState.ActionSkipToPrevious;
         if (playback.CanNext) actions |= PlaybackState.ActionSkipToNext;
         if (playback.Duration > 0) actions |= PlaybackState.ActionSeekTo;
-        session.SetPlaybackState(new PlaybackState.Builder().SetActions(actions)!
-            .SetState(state, playback.Position, playback.State == TransportState.Playing ? playback.EffectiveSpeed : 0)!.Build());
+        var favourite = playback.FavouriteStation;
+        if (favourite != null) actions |= PlaybackState.ActionSetRating;
+        var stateBuilder = new PlaybackState.Builder().SetActions(actions)!
+            .SetState(state, playback.Position, playback.State == TransportState.Playing ? playback.EffectiveSpeed : 0)!;
+        bool saved = favourite != null && playback.Store.IsFavourite(favourite);
+        string favouriteAction = saved ? RemoveFavouriteAction : AddFavouriteAction;
+        string favouriteTitle = saved ? "Remove from Favourites" : "Add to Favourites";
+        int favouriteIcon = saved ? Resource.Drawable.favourite_filled : Resource.Drawable.favourite_outline;
+        if (favourite != null)
+            stateBuilder.AddCustomAction(new PlaybackState.CustomAction.Builder(favouriteAction, favouriteTitle, favouriteIcon).Build());
+        session.SetPlaybackState(stateBuilder.Build());
         string station = playback.StationTitle!;
         var tags = playback.TrackInfo;
         string title = playback.StreamTitle ?? (tags?.Title is { } trackTitle ? playback.Preferences.DisplayName(trackTitle) : station);
@@ -103,6 +120,7 @@ public sealed class PlaybackService : Service
             .PutString(MediaMetadata.MetadataKeyArtist, subtitle)!;
         if (tags?.Album is { } album) metadata.PutString(MediaMetadata.MetadataKeyAlbum, album);
         if (playback.Duration > 0) metadata.PutLong(MediaMetadata.MetadataKeyDuration, playback.Duration);
+        if (favourite != null) metadata.PutRating(MediaMetadata.MetadataKeyUserRating, Rating.NewHeartRating(saved));
         session.SetMetadata(metadata.Build());
 
         var open = PendingIntent.GetActivity(this, 0, new Intent(this, typeof(MainActivity)),
@@ -125,6 +143,7 @@ public sealed class PlaybackService : Service
             notice.AddAction(Action(NextAction, "Next", Android.Resource.Drawable.IcMediaNext, 3));
             count++;
         }
+        if (favourite != null) notice.AddAction(Action(favouriteAction, favouriteTitle, favouriteIcon, saved ? 5 : 4));
         style.SetShowActionsInCompactView(Enumerable.Range(0, count).ToArray());
         StartForeground(NotificationId, notice.Build()!);
     }
@@ -145,5 +164,16 @@ public sealed class PlaybackService : Service
         public override void OnSkipToPrevious() => player.Previous();
         public override void OnSkipToNext() => player.Next();
         public override void OnSeekTo(long pos) => player.Seek(pos);
+        public override void OnPlayFromSearch(string? query, Bundle? extras) => player.PlayFromVoice(query);
+        public override void OnSetRating(Rating? rating)
+        {
+            if (rating is { RatingStyle: RatingStyle.Heart, IsRated: true })
+                player.SetCurrentFavourite(rating.HasHeart);
+        }
+        public override void OnCustomAction(string? action, Bundle? extras)
+        {
+            if (action == AddFavouriteAction) player.SetCurrentFavourite(saved: true);
+            else if (action == RemoveFavouriteAction) player.SetCurrentFavourite(saved: false);
+        }
     }
 }

@@ -117,6 +117,22 @@ internal static class MobilePlaybackChecks
             var mobileImport = FavouritePlaylist.Parse(FavouritePlaylist.Export([insecure, track]), httpsOnly: true);
             Require(mobileImport.Stations is [{ IsTrack: true, Format: "MP2" }] && mobileImport.Skipped == 1,
                 "Mobile import excludes HTTP-only entries");
+            var plsImport = FavouritePlaylist.Parse("""
+                [playlist]
+                Title2=Episode Two
+                File2=https://audio.example/episode.mp3
+                Length2=300
+                Title1=Radio One
+                File1=https://audio.example/live
+                Length1=-1
+                File3=https://audio.example/live
+                File4=http://audio.example/http-only
+                File5=https://audio.example/live?token=fixture
+                NumberOfEntries=5
+                Version=2
+                """u8, httpsOnly: true);
+            Require(plsImport.Stations is [{ Name: "Radio One", IsTrack: false }, { Name: "Episode Two", IsTrack: true }]
+                && plsImport.Skipped == 3, "PLS import preserves order, names and track types and applies the same mobile URL rules");
             Require(store.ImportFavourites([track, track]) == 1 &&
                 new SessionStore(directory).ReadFavourites().SequenceEqual([row, track]), "Mobile favourites import merges duplicates and persists once");
             bool refusedHls = false;

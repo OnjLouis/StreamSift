@@ -26,6 +26,7 @@ internal sealed partial class AndroidPlayback
     private Action? watchStall;
     private bool prepared;
     private bool holdingFocus;
+    private bool resumeAfterFocusGain;
     private bool seekOnReady;
     private int stagedPosition;
     private CancellationTokenSource? trackMetadataRead;
@@ -95,7 +96,8 @@ internal sealed partial class AndroidPlayback
 
     internal void SaveBrowse(Guid id, ResultView view, Uri? focused)
     {
-        savedPlace = new SavedPlace(id, view, focused, Current, Position / 1000d, Active || launchResume, favouritesQueue);
+        savedPlace = new SavedPlace(id, view, focused, Current, Position / 1000d,
+            Active || launchResume || resumeAfterFocusGain, favouritesQueue);
         Store.WritePlace(savedPlace);
     }
 
@@ -148,6 +150,8 @@ internal sealed partial class AndroidPlayback
     internal void CloseTask()
     {
         Checkpoint();
+        CancelVoiceLookup();
+        resumeAfterFocusGain = false;
         timers.CancelSleep();
         timers.CancelWake();
         if (fadeTick != null) main.RemoveCallbacks(fadeTick);
@@ -167,11 +171,15 @@ internal sealed partial class AndroidPlayback
         else Play();
     }
 
-    internal void Play() => Play(serviceAlreadyStarted: false);
+    internal void Play()
+    {
+        CancelVoiceLookup();
+        Play(serviceAlreadyStarted: false);
+    }
 
     private void Play(bool serviceAlreadyStarted)
     {
-        if (Current is not { } item || Active) return;
+        if (Current is not { } item || Active || resumeAfterFocusGain) return;
         launchResume = false;
         if (!holdingFocus)
         {
@@ -235,10 +243,22 @@ internal sealed partial class AndroidPlayback
 
     internal void Pause()
     {
+        CancelVoiceLookup();
+        resumeAfterFocusGain = false;
+        PausePlayback(retainAudioFocus: false);
+    }
+
+    private void PausePlayback(bool retainAudioFocus)
+    {
         CancelNext();
         timers.CancelWake();
         launchResume = false;
-        if (!Active) return;
+        if (!Active)
+        {
+            if (!retainAudioFocus) ReleaseFocus();
+            Checkpoint();
+            return;
+        }
         stagedPosition = Position;
         if (Current?.IsTrack == true && native != null && prepared)
         {
@@ -246,7 +266,7 @@ internal sealed partial class AndroidPlayback
         }
         else
             ResetEngine();
-        ReleaseFocus();
+        if (!retainAudioFocus) ReleaseFocus();
         SetState(TransportState.Paused);
     }
 
@@ -615,9 +635,24 @@ internal sealed partial class AndroidPlayback
 
     private sealed class FocusListener(AndroidPlayback owner) : Java.Lang.Object, AudioManager.IOnAudioFocusChangeListener
     {
-        public void OnAudioFocusChange(AudioFocus focusChange)
+        public void OnAudioFocusChange(AudioFocus focusChange) => owner.AudioFocusChanged(focusChange);
+    }
+
+    private void AudioFocusChanged(AudioFocus change)
+    {
+        switch (change)
         {
-            if (focusChange is AudioFocus.Loss or AudioFocus.LossTransient) owner.Pause();
+            case AudioFocus.Loss:
+                Pause();
+                break;
+            case AudioFocus.LossTransient when Active:
+                resumeAfterFocusGain = true;
+                PausePlayback(retainAudioFocus: true);
+                break;
+            case AudioFocus.Gain when resumeAfterFocusGain:
+                resumeAfterFocusGain = false;
+                Play(serviceAlreadyStarted: true);
+                break;
         }
     }
 }

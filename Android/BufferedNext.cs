@@ -20,6 +20,7 @@ internal sealed partial class AndroidPlayback
 
     private void SwitchItem(Station[] entries, int target, bool fromFavourites, Action? reveal = null)
     {
+        CancelVoiceLookup();
         CancelNext();
         if (!Preferences.BufferNext || State != TransportState.Playing)
         {
