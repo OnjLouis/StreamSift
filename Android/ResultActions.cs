@@ -38,7 +38,6 @@ public sealed partial class MainActivity
         var list = new ListView(this) { ContentDescription = "Favourites", ItemsCanFocus = true };
         var empty = Text("No favourites");
         content.AddView(empty);
-        AlertDialog? dialog = null;
         var playRandom = Button("Play Random", () => playback.PlayRandom(entries,
             row => FocusPlayingRow(list, entries, row), fromFavourites: true));
         playRandom.Enabled = entries.Length > 0;
@@ -51,14 +50,11 @@ public sealed partial class MainActivity
         content.AddView(import);
         content.AddView(export);
         content.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
-        var items = new ResultAdapter(this, () => entries, index =>
-        {
-            playback.Select(entries, index, fromFavourites: true);
-            dialog?.Dismiss();
-        });
+        var items = new ResultAdapter(this, () => entries,
+            index => playback.Select(entries, index, fromFavourites: true));
         list.Adapter = items;
         list.EmptyView = empty;
-        dialog = OpenPanel("Favourites", content, favouritesButton, scroll: false);
+        var dialog = OpenPanel("Favourites", content, favouritesButton, scroll: false);
         favouritesList = list;
         refreshFavourites = () =>
         {
