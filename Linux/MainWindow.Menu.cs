@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
         ("filter", "<Control>l"), ("find-in-results", "<Control>f"), ("find-next", "F3"), ("find-previous", "<Shift>F3"),
         ("show-favourites", "<Control><Shift>b"), ("toggle-favourite", "<Control>d"),
         ("import-favourites", "<Control><Shift>i"), ("export-favourites", "<Control><Shift>e"),
-        ("preferences", "<Control>comma"), ("help", "F1"), ("github", "<Control>F1")
+        ("preferences", "<Control>comma"), ("help", "F1"), ("check-updates", "<Shift>F1"), ("github", "<Control>F1")
     ];
 
     private void CreateActions()
@@ -51,8 +51,10 @@ internal sealed partial class MainWindow
         Add("import-favourites", () => _ = ImportFavourites());
         Add("export-favourites", ExportFavourites);
         Add("preferences", ShowPreferences);
+        Add("toggle-toolbar", ToggleToolbar);
         Add("help", ShowHelp);
         Add("manual", OpenManual);
+        Add("check-updates", () => _ = CheckForUpdatesAsync(manual: true));
         Add("version-history", () => OpenAddress(ReleasesUrl));
         Add("github", () => OpenAddress(ProjectUrl));
         Add("donate", () => OpenAddress("https://onj.me/donate"));
@@ -72,20 +74,50 @@ internal sealed partial class MainWindow
 
     internal bool IsEnabled(string name) => actions[name].GetEnabled();
 
-    private (string Play, string Copy, string Favourite, string Switch, string Go) MenuLabels(int count, bool tracks) => (
+    private (string Play, string Copy, string Favourite, string Switch, string Go, string Toolbar) MenuLabels(int count, bool tracks) => (
         tracks ? count == 1 ? "_Play track" : "_Play selected tracks" : "_" + PlayLabel,
         count > 1 ? "_Copy addresses" : "_Copy address",
         SelectedStreams() is [var one] && favourites.Contains(one) ? "_Remove from Favourites" : "_Add to Favourites",
         showingFavourites ? "Return to _Search Results" : "_Show Favourites",
-        showingFavourites ? "Go to _Favourites" : "Go to _Results");
+        showingFavourites ? "Go to _Favourites" : "Go to _Results",
+        preferences.ShowToolbar ? "_Hide Toolbar" : "_Show Toolbar");
 
     private void RefreshMenu(int count, bool tracks)
     {
-        var signature = MenuLabels(count, tracks).ToString();
+        var labels = MenuLabels(count, tracks);
+        string favouriteLabel = labels.Favourite.Replace("_", "", StringComparison.Ordinal);
+        if (favouriteTool.GetLabel() != favouriteLabel) favouriteTool.SetLabel(favouriteLabel);
+        var signature = labels.ToString();
         if (signature == menuSignature) return;
         menuSignature = signature;
         menubar?.SetMenuModel(BuildMenu());
     }
+
+    private void BuildToolbar()
+    {
+        toolbar.MarginTop = 6;
+        toolbar.MarginStart = toolbar.MarginEnd = 12;
+        void AddTool(Gtk.Button button, string action)
+        {
+            button.Focusable = false;
+            button.SetActionName("win." + action);
+            toolbar.Append(button);
+        }
+        AddTool(Gtk.Button.NewWithLabel("Play"), "play");
+        AddTool(Gtk.Button.NewWithLabel("Play Random"), "random");
+        AddTool(favouriteTool, "toggle-favourite");
+        AddTool(Gtk.Button.NewWithLabel("Save Playlist"), "save-playlist");
+        toolbar.Visible = preferences.ShowToolbar;
+    }
+
+    private void ToggleToolbar() => SafeAction(() =>
+    {
+        var chosen = preferences with { ShowToolbar = !preferences.ShowToolbar };
+        if (persist) chosen.Save(LinuxPaths.UserDirectory);
+        preferences = chosen;
+        toolbar.Visible = chosen.ShowToolbar;
+        UpdateSelection();
+    });
 
     private Gio.Menu BuildMenu()
     {
@@ -122,8 +154,9 @@ internal sealed partial class MainWindow
         var favouritesMenu = Submenu(
             Section(MenuItem(labels.Switch, "show-favourites", null), MenuItem(labels.Favourite, "toggle-favourite", null)),
             Section(MenuItem("_Import Favourites...", "import-favourites", null), MenuItem("_Export Favourites...", "export-favourites", null)));
-        var options = Submenu(Section(MenuItem("_Preferences...", "preferences", null)));
+        var options = Submenu(Section(MenuItem("_Preferences...", "preferences", null), MenuItem(labels.Toolbar, "toggle-toolbar", null)));
         var support = Submenu(Section(MenuItem("Context _help", "help", null), MenuItem("Open _manual", "manual", null),
+            MenuItem("Check for _updates", "check-updates", null),
             MenuItem("_Version history", "version-history", null), MenuItem("_GitHub project", "github", null),
             MenuItem("_Donate", "donate", null), MenuItem("_About", "about", null)));
         var bar = Gio.Menu.New();

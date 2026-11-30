@@ -14,6 +14,7 @@ internal static class LinuxPaths
     internal static string UserDirectory => Path.Combine(Xdg("XDG_CONFIG_HOME", ".config"), "StreamSift");
 
     internal static string CacheDirectory => Path.Combine(Xdg("XDG_CACHE_HOME", ".cache"), "StreamSift");
+    internal static string InstallDirectory => Path.Combine(Xdg("XDG_DATA_HOME", ".local/share"), "StreamSift");
 
     /// <summary>The StreamSift folder inside the XDG music folder, as on the Mac.</summary>
     internal static string DefaultPlaylistFolder

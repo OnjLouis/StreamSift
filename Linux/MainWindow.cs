@@ -23,6 +23,8 @@ internal sealed partial class MainWindow
     private readonly Gtk.Label detailsLabel = Gtk.Label.NewWithMnemonic("_Details:");
     private readonly Gtk.Label statusLabel = Gtk.Label.NewWithMnemonic("Stat_us:");
     private readonly Gtk.PopoverMenuBar menubar;
+    private readonly Gtk.Box toolbar = Gtk.Box.New(Gtk.Orientation.Horizontal, 6);
+    private readonly Gtk.Button favouriteTool = Gtk.Button.NewWithLabel("Add to Favourites");
     private readonly Dictionary<string, Gio.SimpleAction> actions = new();
     private readonly Dictionary<Gtk.Widget, string> help = new();
     private readonly SearchSounds sounds = new();
@@ -61,6 +63,7 @@ internal sealed partial class MainWindow
 
         CreateActions();
         menubar = Gtk.PopoverMenuBar.NewFromModel(BuildMenu());
+        BuildToolbar();
 
         urlEntry = (Gtk.Entry)url.GetChild()!;
         urlEntry.MaxLength = 4096;
@@ -119,6 +122,7 @@ internal sealed partial class MainWindow
         layout.Append(status);
         var root = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
         root.Append(menubar);
+        root.Append(toolbar);
         root.Append(layout);
         Window.SetChild(root);
 
@@ -135,6 +139,10 @@ internal sealed partial class MainWindow
         help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
 
         Window.OnCloseRequest += (_, _) => OnCloseRequest();
+        Window.OnNotify += (_, args) =>
+        {
+            if (args.Pspec.GetName() == "is-active") PresentPendingUpdate();
+        };
         RefreshHistory();
         UpdateSelection();
         SetStatus("Ready.");
@@ -186,6 +194,7 @@ internal sealed partial class MainWindow
             return true;
         }
         closing = true;
+        updateOperation?.Cancel();
         RememberLastResults();
         scan?.Cancel();
         if (handoffTimer != 0) GLib.Functions.SourceRemove(handoffTimer);
@@ -226,7 +235,7 @@ internal sealed partial class MainWindow
     private DetailRow? SelectedDetail =>
         details.GetSelectedRow() is { } row && row.GetIndex() is var i && i >= 0 && i < detailRows.Length ? detailRows[i] : null;
 
-    private bool CanSearch => scan == null;
+    private bool CanSearch => scan == null && !installingUpdate;
 
     private bool HasFocus(Gtk.Widget widget)
     {
@@ -399,7 +408,7 @@ internal sealed partial class MainWindow
         var selection = SelectedStreams();
         var count = selection.Length;
         var selected = selection.FirstOrDefault();
-        bool idle = scan == null;
+        bool idle = CanSearch;
         resultsLabel.Sensitive = results.Sensitive = resultRows.Count != 0;
         detailsLabel.Sensitive = details.Sensitive = selected != null;
         Enable("go-results", resultRows.Count != 0);
@@ -494,7 +503,7 @@ internal sealed partial class MainWindow
     private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null,
         PodcastShow? selectedPodcast = null)
     {
-        if (scan != null || closing) return;
+        if (!CanSearch || closing) return;
         bool refreshing = refreshInput != null;
         bool keepResults = refreshing || selectedPodcast != null;
         var searchText = refreshInput ?? newInput ?? urlEntry.GetText();
@@ -683,6 +692,7 @@ internal sealed partial class MainWindow
                     else if (focusResults) FocusResults();
                     else status.GrabFocus();
                 }
+                PresentPendingUpdate();
             }
         }
     }
@@ -1097,7 +1107,11 @@ internal sealed partial class MainWindow
         if (dialogOpen) return;
         dialogOpen = true;
         try { await work(); }
-        finally { dialogOpen = false; }
+        finally
+        {
+            dialogOpen = false;
+            PresentPendingUpdate();
+        }
     }
 
     private void SafeAction(Action work)

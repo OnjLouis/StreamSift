@@ -14,6 +14,8 @@ internal static class Program
     {
         if (args is ["--self-test"]) return SelfTest.Run();
         if (args is ["--version"]) { Console.WriteLine($"{Name} {Version}"); return 0; }
+        if (args.FirstOrDefault() == "--apply-update") return AppUpdate.Apply(args);
+        string? updateError = args is ["--update-finished", var job] ? AppUpdate.Finish(job) : null;
         Gtk.Module.Initialize();
         // Screen readers and desktops list the app by this name rather than "dotnet".
         GLib.Functions.SetPrgname(Name);
@@ -25,10 +27,21 @@ internal static class Program
             // A second launch brings the existing window forward.
             if (window != null) { window.Window.Present(); return; }
             AddIconSearchPath();
-            window = new MainWindow(app);
+            var preferences = Preferences.Load(LinuxPaths.UserDirectory);
+            ApplyAppearance(preferences.Theme);
+            window = new MainWindow(app, currentPreferences: preferences);
             window.Show();
+            window.StartUpdateCheck(updateError);
         };
         return app.RunWithSynchronizationContext([]);
+    }
+
+    private static void ApplyAppearance(Appearance theme)
+    {
+        if (theme == Appearance.System || Gtk.Settings.GetDefault() is not { } settings ||
+            settings.GtkThemeName?.StartsWith("HighContrast", StringComparison.OrdinalIgnoreCase) == true) return;
+        settings.GtkThemeName = "Adwaita";
+        settings.GtkApplicationPreferDarkTheme = theme == Appearance.Dark;
     }
 
     private static void AddIconSearchPath()

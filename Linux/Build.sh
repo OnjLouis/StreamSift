@@ -19,6 +19,7 @@ app="$scratch/StreamSift"
 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false \
   "${DOTNET:-dotnet}" publish "$source_dir/Linux/StreamSift.Linux.csproj" -c Release -r "linux-$arch" \
   --self-contained -p:DebugType=none --artifacts-path "$scratch/artifacts" \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
   --disable-build-servers -warnaserror -o "$app"
 
 mkdir -p "$app/icons/hicolor/256x256/apps"
@@ -36,5 +37,16 @@ chmod +x "$app/StreamSift" "$app/Install.sh"
 "$app/StreamSift" --self-test
 
 version="$("$app/StreamSift" --version | awk '{print $2}')"
-tar -C "$scratch" -czf "$scratch/StreamSift-Linux-$arch-$version.tar.gz" StreamSift
-echo "Built $scratch/StreamSift-Linux-$arch-$version.tar.gz"
+package="$scratch/StreamSift-Linux-$arch-$version.zip"
+python3 - "$app" "$package" <<'PY'
+from pathlib import Path
+from sys import argv
+from zipfile import ZIP_DEFLATED, ZipFile
+
+app = Path(argv[1])
+with ZipFile(argv[2], "x", ZIP_DEFLATED) as package:
+    for file in sorted(app.rglob("*")):
+        if file.is_file():
+            package.write(file, file.relative_to(app))
+PY
+echo "Built $package"

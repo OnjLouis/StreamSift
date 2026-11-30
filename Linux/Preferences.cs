@@ -3,9 +3,11 @@ using System.Text.Json;
 namespace StreamSift;
 
 internal enum PlayerChoice { Automatic, Vlc, Mpv, Custom }
+internal enum Appearance { System, Light, Dark }
 
 internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFolder = null, bool AutomaticFallback = false,
-    PlayerChoice MediaPlayer = PlayerChoice.Automatic, string? CustomPlayerPath = null)
+    PlayerChoice MediaPlayer = PlayerChoice.Automatic, string? CustomPlayerPath = null,
+    Appearance Theme = Appearance.System, bool ShowToolbar = true, bool CheckForUpdates = true, bool SilentUpdates = false)
 {
     private const string FileName = "Preferences.json";
     internal string ExportFolder => PlaylistFolder ?? LinuxPaths.DefaultPlaylistFolder;
@@ -23,7 +25,8 @@ internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFol
             {
                 PlaylistFolder = NormalizeFolder(saved.PlaylistFolder),
                 MediaPlayer = Enum.IsDefined(saved.MediaPlayer) ? saved.MediaPlayer : PlayerChoice.Automatic,
-                CustomPlayerPath = Players.CustomPath(saved.CustomPlayerPath)
+                CustomPlayerPath = Players.CustomPath(saved.CustomPlayerPath),
+                Theme = Enum.IsDefined(saved.Theme) ? saved.Theme : Appearance.System
             };
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

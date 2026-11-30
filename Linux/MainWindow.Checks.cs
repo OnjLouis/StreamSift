@@ -12,6 +12,11 @@ internal sealed partial class MainWindow
             !IsEnabled("copy") && !IsEnabled("toggle-favourite") && !IsEnabled("clear-history") && IsEnabled("find"),
             "An empty window offers only search commands.");
         Check(StatusText == "Ready.", "Status starts at Ready.");
+        Check(toolbar.Visible && !favouriteTool.Focusable && !favouriteTool.Sensitive, "The toolbar follows action state without entering the Tab order.");
+        ToggleToolbar();
+        Check(!toolbar.Visible && menuSignature.Contains("_Show Toolbar", StringComparison.Ordinal), "The menu can show the hidden toolbar.");
+        ToggleToolbar();
+        Check(toolbar.Visible, "The toolbar can be restored.");
 
         var page = new Uri("https://example.com/");
         var a = new Station("Theme", new Uri(page, "fallback"), "MP3", 192, page, false);
@@ -49,7 +54,8 @@ internal sealed partial class MainWindow
         results.SelectRow(resultRows[Array.IndexOf(visibleResults, a)]);
         ToggleFavourite();
         Check(favourites.Items.Select(row => row.Url).SequenceEqual([a.Url]) && StatusText == "Added to Favourites." &&
-            menuSignature.Contains("_Remove from Favourites", StringComparison.Ordinal), "A result can be added to Favourites.");
+            menuSignature.Contains("_Remove from Favourites", StringComparison.Ordinal) &&
+            favouriteTool.GetLabel() == "Remove from Favourites", "The menu and toolbar both reflect a saved favourite.");
         SwitchFavourites();
         Check(showingFavourites && visibleResults.SequenceEqual([a]) && !IsEnabled("refresh") && IsEnabled("export-favourites") &&
             StatusText.EndsWith("Press Escape to return to search results.", StringComparison.Ordinal) &&

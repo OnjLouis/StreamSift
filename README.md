@@ -116,7 +116,7 @@ bash Mac/Build.sh ../StreamSift-mac-build
 ~~~
 
 On Linux, install the .NET 10 SDK (for example `sudo dnf install dotnet-sdk-10.0`
-on Fedora) and the GTK 4 runtime, version 4.14 or later. The shared engine,
+on Fedora), Python 3 for packaging and the GTK 4 runtime, version 4.14 or later. The shared engine,
 its test runner and the scanner build and run as shown above, with `/` paths.
 The Linux app is a GTK 4 front end that shares the engine and the Windows
 app's platform-neutral result, history and favourites code. Build it into a
@@ -127,13 +127,16 @@ bash Linux/Build.sh ../StreamSift-linux-build
 ~~~
 
 This publishes a self-contained build for the current architecture, runs
-`StreamSift --self-test` and writes `StreamSift-Linux-<arch>-<version>.tar.gz`.
+`StreamSift --self-test` and writes `StreamSift-Linux-<arch>-<version>.zip`.
 The window checks in the self-test need a display; without one, only the
 logic checks run. Unpack the archive and run `./Install.sh` to add StreamSift
 to `~/.local` and the applications menu, or `./StreamSift` to run it in place.
 The Linux app stores its settings in `~/.config/StreamSift` and the
-directory cache in `~/.cache/StreamSift`. It does not include the signed
-updater.
+directory cache in `~/.cache/StreamSift`. For each desktop update, build and
+test Linux alongside Windows and macOS. The Linux updater reads stable
+`linux-v<version>` releases with a signed ZIP and its `.json` and `.json.sig`
+files. Use a separate GitHub release without changing the general latest
+release. The Windows 7 release family continues to use its own tags.
 
 ## License
 

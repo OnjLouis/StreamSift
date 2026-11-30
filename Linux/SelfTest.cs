@@ -83,8 +83,14 @@ internal static class SelfTest
 
         // Preferences.
         var settings = Path.Combine(scratch, "settings");
-        new Preferences(SearchSounds: false, PlaylistFolder: "/srv/lists", AutomaticFallback: true, MediaPlayer: PlayerChoice.Mpv).Save(settings);
-        Check(Preferences.Load(settings) == new Preferences(false, "/srv/lists", true, PlayerChoice.Mpv), "Preferences round-trip.");
+        var preferred = new Preferences(SearchSounds: false, PlaylistFolder: "/srv/lists", AutomaticFallback: true,
+            MediaPlayer: PlayerChoice.Mpv, Theme: Appearance.Dark, ShowToolbar: false, CheckForUpdates: false, SilentUpdates: true);
+        preferred.Save(settings);
+        Check(Preferences.Load(settings) == preferred, "Preferences, appearance and update choices round-trip.");
+        File.WriteAllText(Path.Combine(settings, "Preferences.json"), "{\"SearchSounds\":false}");
+        Check(Preferences.Load(settings) is
+            { SearchSounds: false, Theme: Appearance.System, ShowToolbar: true, CheckForUpdates: true, SilentUpdates: false },
+            "Older settings retain prior choices and adopt new defaults.");
         File.WriteAllText(Path.Combine(settings, "Preferences.json"), "{\"MediaPlayer\":99,\"CustomPlayerPath\":\"player\"}");
         Check(Preferences.Load(settings) is { MediaPlayer: PlayerChoice.Automatic, CustomPlayerPath: null }, "Invalid preferences are reset.");
         File.WriteAllText(Path.Combine(settings, "Preferences.json"), "not json");
@@ -110,6 +116,7 @@ internal static class SelfTest
             "Detail keys match the Windows and Mac apps.");
         var accels = MainWindow.Accelerators.Select(item => item.Accel).ToArray();
         Check(accels.Length == accels.Distinct().Count(), "Shortcuts are unique.");
+        Check(MainWindow.Accelerators.Contains(("check-updates", "<Shift>F1")), "Shift+F1 checks for Linux updates.");
         Check(!accels.Contains("<Control>c") && !accels.Contains("Return") && !accels.Contains("<Control>a"),
             "Copy, Enter and Select All are left to the focused control.");
     }

@@ -108,7 +108,8 @@ internal static class Dialogs
 
     /// <summary>Shows read-only text. Returns true when the primary action is chosen.</summary>
     internal static async Task<bool> TextAsync(Gtk.Window owner, string title, string body, bool wrap = true,
-        string? primaryAction = null, (string Caption, Action Run)? link = null, Action? manual = null, bool review = false)
+        string? primaryAction = null, (string Caption, Action Run)? link = null, Action? manual = null, bool review = false,
+        string cancelAction = "_Cancel")
     {
         var dialog = new ModalDialog<bool?>(owner, title, 560);
         var text = ReadOnlyText(body, wrap);
@@ -121,7 +122,7 @@ internal static class Dialogs
         if (primaryAction != null) dialog.AddButton(primaryAction, () => dialog.Finish(true), isDefault: true);
         if (link is { } extra) dialog.AddButton(extra.Caption, extra.Run);
         if (manual != null) dialog.AddButton("Open _manual", manual);
-        var close = dialog.AddButton(primaryAction == null ? "_Close" : "_Cancel", () => dialog.Finish(false), isDefault: primaryAction == null);
+        var close = dialog.AddButton(primaryAction == null ? "_Close" : cancelAction, () => dialog.Finish(false), isDefault: primaryAction == null);
         var help = Gtk.EventControllerKey.New();
         help.OnKeyPressed += (sender, args) =>
         {
@@ -216,6 +217,9 @@ internal static class Dialogs
         sounds.Active = current.SearchSounds;
         var fallback = Gtk.CheckButton.NewWithMnemonic("_Automatically try other search methods");
         fallback.Active = current.AutomaticFallback;
+        var theme = Gtk.DropDown.NewFromStrings(["System", "Light", "Dark"]);
+        theme.Selected = (uint)current.Theme;
+        theme.SetTooltipText("Changes apply when StreamSift reopens.");
         var choices = Enum.GetValues<PlayerChoice>();
         var player = Gtk.DropDown.NewFromStrings(choices.Select(Players.DisplayName).ToArray());
         player.Selected = (uint)Array.IndexOf(choices, current.MediaPlayer);
@@ -248,7 +252,21 @@ internal static class Dialogs
         grid.Attach(folder, 1, 4, 1, 1);
         grid.Attach(browse, 2, 4, 1, 1);
         grid.Attach(defaults, 1, 5, 2, 1);
-        dialog.Content.Append(grid);
+        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 6, 1, 1);
+        grid.Attach(theme, 1, 6, 2, 1);
+        var tabs = Gtk.Notebook.New();
+        tabs.AppendPage(grid, Gtk.Label.New("General"));
+        var updates = Gtk.Box.New(Gtk.Orientation.Vertical, 8);
+        var check = Gtk.CheckButton.NewWithMnemonic("Check for updates at _startup");
+        check.Active = current.CheckForUpdates;
+        var silent = Gtk.CheckButton.NewWithMnemonic("_Install updates silently");
+        silent.Active = current.SilentUpdates;
+        silent.Sensitive = check.Active;
+        check.OnToggled += (_, _) => silent.Sensitive = check.Active;
+        updates.Append(check);
+        updates.Append(silent);
+        tabs.AppendPage(updates, Gtk.Label.New("Updates"));
+        dialog.Content.Append(tabs);
         dialog.Content.Append(error);
         void UpdateCustom() => customPath.Sensitive = choosePlayer.Sensitive = choices[player.Selected] == PlayerChoice.Custom;
         player.OnNotify += (_, args) => { if (args.Pspec.GetName() == "selected") UpdateCustom(); };
@@ -276,7 +294,17 @@ internal static class Dialogs
                         throw new ArgumentException("Choose an executable program for the custom player.");
                 }
                 else if (custom.Length != 0) customValue = Players.CustomPath(custom);
-                dialog.Finish(new Preferences(sounds.Active, Preferences.NormalizeFolder(folder.GetText()), fallback.Active, choice, customValue));
+                dialog.Finish(current with
+                {
+                    SearchSounds = sounds.Active,
+                    PlaylistFolder = Preferences.NormalizeFolder(folder.GetText()),
+                    AutomaticFallback = fallback.Active,
+                    MediaPlayer = choice,
+                    CustomPlayerPath = customValue,
+                    Theme = (Appearance)theme.Selected,
+                    CheckForUpdates = check.Active,
+                    SilentUpdates = silent.Active
+                });
             }
             catch (ArgumentException problem)
             {

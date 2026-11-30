@@ -6,15 +6,17 @@
     <Nullable>enable</Nullable>
     <AssemblyName>StreamSift</AssemblyName>
     <RootNamespace>StreamSift</RootNamespace>
-    <Version>1.3.10</Version>
+    <Version>1.3.11</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>StreamSift</Product>
     <Company>OnjLouis</Company>
     <DefineConstants>$(DefineConstants);STREAMSIFT_LINUX</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <StreamSiftUpdatePublicKey Condition="'$(StreamSiftUpdatePublicKey)' == ''">../Windows/Assets/UpdatePublicKey.xml</StreamSiftUpdatePublicKey>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj" />
+    <ProjectReference Include="../Vendor/Onj.SignedUpdater/Onj.SignedUpdater.csproj" />
     <PackageReference Include="GirCore.Gtk-4.0" Version="0.8.1" />
   </ItemGroup>
   <ItemGroup>
@@ -31,8 +33,10 @@
     <EmbeddedResource Include="../Windows/Assets/search.wav" LogicalName="StreamSift.Sounds.search.wav" />
     <EmbeddedResource Include="../Windows/Assets/done.wav" LogicalName="StreamSift.Sounds.done.wav" />
     <EmbeddedResource Include="../Windows/Assets/error.wav" LogicalName="StreamSift.Sounds.error.wav" />
+    <EmbeddedResource Include="$(StreamSiftUpdatePublicKey)" LogicalName="StreamSift.UpdatePublicKey.xml" />
     <None Include="Manual.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../AngleSharp-LICENSE.txt" Link="AngleSharp-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../Vendor/Onj.SignedUpdater/LICENSE" Link="SignedUpdater-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../Mac/Artwork.png" Link="StreamSift.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="me.onj.StreamSift.desktop" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
