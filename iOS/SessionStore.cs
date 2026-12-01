@@ -220,11 +220,23 @@ internal sealed class SessionStore(string directory)
 
     internal bool MoveFavourite(FavouriteItem item, int direction)
     {
-        if (!CanMoveFavourite(item, direction)) return false;
+        if (direction is not (-1 or 1)) return false;
+        var (_, index) = FindFavouriteItem(item);
+        return MoveFavouriteTo(item, index + direction);
+    }
+
+    internal bool MoveFavouriteTo(FavouriteItem item, int destination)
+    {
         var (group, index) = FindFavouriteItem(item);
-        var updated = (Station[])ReadFavouriteGroups()[group].Stations.Clone();
-        (updated[index], updated[index + direction]) = (updated[index + direction], updated[index]);
-        return ReplaceFavouriteGroup(group, updated);
+        if (index < 0) return false;
+        var stations = ReadFavouriteGroups()[group].Stations;
+        if ((uint)destination >= (uint)stations.Length) return false;
+        if (destination == index) return true;
+        var updated = stations.ToList();
+        var moving = updated[index];
+        updated.RemoveAt(index);
+        updated.Insert(destination, moving);
+        return ReplaceFavouriteGroup(group, updated.ToArray());
     }
 
     internal bool RemoveFavouriteItems(IReadOnlySet<FavouriteItem> selected) => SaveFavouriteGroups(

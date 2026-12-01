@@ -30,20 +30,27 @@ public sealed partial class MainActivity
     {
         var actions = row.IsTrack ? FileActions : FileActions[..^1];
         if (row.IsPodcastEpisode) actions = [.. actions, (Resource.Id.episode_details, "Episode Details")];
+        actions = [.. actions, (Resource.Id.result_info, "Info")];
         return includeFavourite && SessionStore.CanSave(row) ? [.. actions, (Resource.Id.favourite_result,
             playback.Store.IsFavourite(row) ? "Remove from Favourites" : "Add to Favourites")] : actions;
     }
 
-    private void ShowResultActions(Station row, bool includeFavourite = true)
+    private void ShowResultActions(Station row, bool includeFavourite = true, View? returnFocus = null)
     {
         var actions = Actions(row, includeFavourite);
         new AlertDialog.Builder(this).SetTitle(preferences.DisplayName(row.Name))!
-            .SetItems(actions.Select(action => action.Label).ToArray(), (_, args) => ResultAction(row, actions[args.Which].Id))!
+            .SetItems(actions.Select(action => action.Label).ToArray(), (_, args) => ResultAction(row, actions[args.Which].Id, returnFocus))!
             .SetNegativeButton("Cancel", (_, _) => { })!.Show();
     }
 
-    private bool ResultAction(Station row, int action)
+    private bool ResultAction(Station row, int action, View? returnFocus = null)
     {
+        if (action == Resource.Id.result_info)
+        {
+            ShowResultInformation(row, returnFocus ?? list);
+            return true;
+        }
+
         if (action == Resource.Id.favourite_result && SessionStore.CanSave(row))
         {
             bool add = !playback.Store.IsFavourite(row);
@@ -80,6 +87,31 @@ public sealed partial class MainActivity
         if (action != Resource.Id.download_result || !row.IsTrack || pendingFile != null || transfer != null) return false;
         _ = Download(row);
         return true;
+    }
+
+    private void ShowResultInformation(Station row, View returnFocus)
+    {
+        var content = PanelContent();
+        var currentTitle = playback.Current?.Url == row.Url ? playback.StreamTitle : null;
+        var fields = ResultInformation.Fields(row, currentTitle);
+        AddHeading(content, "Details");
+        foreach (var field in fields.Where(field => field.Link == null))
+        {
+            var label = Text($"{field.Label}\n{field.Value}");
+            label.ImportantForAccessibility = ImportantForAccessibility.Yes;
+            if (OperatingSystem.IsAndroidVersionAtLeast(28)) label.ScreenReaderFocusable = true;
+            label.SetPadding(0, Dp(9), 0, Dp(9));
+            content.AddView(label);
+        }
+        AddHeading(content, "Links");
+        foreach (var field in fields.Where(field => field.Link != null))
+        {
+            var link = Button($"{field.Label}\n{field.Value}", () => OpenWebPage(field.Link!.AbsoluteUri));
+            link.ContentDescription = $"{field.Label}, {field.Value}";
+            content.AddView(link);
+        }
+        content.AddView(Button("Copy Address", () => ResultAction(row, Resource.Id.copy_result_url)));
+        OpenPanel(preferences.DisplayName(row.Name), content, returnFocus);
     }
 
     private async Task Download(Station row)
@@ -287,7 +319,7 @@ public sealed partial class MainActivity
             {
                 if (item == null) return;
                 args.Handled = true;
-                activity.ShowResultActions(item, includeFavourite);
+                activity.ShowResultActions(item, includeFavourite, this);
             };
         }
 
@@ -343,7 +375,7 @@ public sealed partial class MainActivity
 
         public override bool PerformAccessibilityAction(Android.Views.Accessibility.Action action, Bundle? arguments)
         {
-            if (item is { } station && activity.ResultAction(station, (int)action))
+            if (item is { } station && activity.ResultAction(station, (int)action, this))
             {
                 if ((int)action == Resource.Id.favourite_result) SendAccessibilityEvent(EventTypes.WindowContentChanged);
                 return true;

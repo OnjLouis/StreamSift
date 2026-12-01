@@ -36,7 +36,9 @@ Open **Favourites** from the toolbar. Items you add in the app appear under **Sa
 
 Choose a favourite to play it within its group, or use **Favourites Actions** to play a random item from the whole library. **Now Playing** opens the player without closing Favourites.
 
-Choose **Edit** to select favourites. All playlists expand while you edit. Activate a playlist heading to select all of its favourites, or activate it again to clear that playlist's selection. For the whole library, choose **Edit Actions**, then **Select All**. Use **Delete Selected** and confirm to delete the selection. With one favourite selected, you can also rename it or move it up or down within its group.
+Choose **Edit** to select favourites. All playlists expand while you edit. Activate a playlist heading to select all of its favourites, or activate it again to clear that playlist's selection. For the whole library, choose **Edit Actions**, then **Select All**. Use **Delete Selected** at the bottom and confirm. Use **Move to Position** or **Delete Favourite** from an item's accessibility actions or long-press menu to edit one item directly.
+
+Use **Info** on a result or favourite to read individual details and open its links. Use **Clear Results** next to the results controls to remove the displayed and saved list.
 
 Use **Favourites Actions** to import M3U, M3U8 or PLS files, or export **StreamSift Favourites.m3u8**. The exported playlist combines the groups into a single list for use on other devices and in other apps.
 

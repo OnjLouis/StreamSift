@@ -1,7 +1,10 @@
 using Android.App;
 using Android.Content;
+using Android.OS;
 using Android.Views;
+using Android.Views.Accessibility;
 using Android.Widget;
+using Action = System.Action;
 
 namespace StreamSift.Mobile;
 
@@ -16,6 +19,7 @@ public sealed partial class MainActivity
         private readonly TextView empty;
         private readonly Button edit;
         private readonly Button actions;
+        private readonly Button deleteSelected;
         private readonly LinearLayout content;
         private readonly HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<FavouriteItem> selected = [];
@@ -43,6 +47,9 @@ public sealed partial class MainActivity
             adapter = new FavouriteAdapter(this);
             list.Adapter = adapter;
             content.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+            deleteSelected = owner.Button("Delete Selected", () => DeleteSelected());
+            deleteSelected.TooltipText = "Asks you to confirm before deleting the selected favourites.";
+            content.AddView(deleteSelected);
         }
 
         internal void Show()
@@ -65,6 +72,7 @@ public sealed partial class MainActivity
             rows = FavouriteRow.Visible(groups, collapsed, expandAll: editing);
             empty.Visibility = rows.Length == 0 ? ViewStates.Visible : ViewStates.Gone;
             edit.Enabled = rows.Length != 0 || editing;
+            UpdateDeleteButton();
             adapter.NotifyDataSetChanged();
         }
 
@@ -112,10 +120,9 @@ public sealed partial class MainActivity
             {
                 var item = selected.Single();
                 edits.Add(("Rename", () => Rename(item)));
-                if (Store.CanMoveFavourite(item, -1)) edits.Add(("Move Up", () => Move(item, -1)));
-                if (Store.CanMoveFavourite(item, 1)) edits.Add(("Move Down", () => Move(item, 1)));
+                if (CanMove(item)) edits.Add(("Move to Position", () => ChoosePosition(item)));
             }
-            if (selected.Count != 0) edits.Add(($"Delete Selected ({selected.Count})", DeleteSelected));
+            if (selected.Count != 0) edits.Add(($"Delete Selected ({selected.Count})", () => DeleteSelected()));
             if (edits.Count != 0) ShowActions("Edit Actions", edits);
             else owner.ReportFavouriteTransfer("Select one or more favourites to edit.");
         }
@@ -185,16 +192,57 @@ public sealed partial class MainActivity
             input.RequestFocus();
         }
 
-        private void Move(FavouriteItem item, int offset)
+        private bool CanMove(FavouriteItem item) => Store.CanMoveFavourite(item, -1) || Store.CanMoveFavourite(item, 1);
+
+        private bool ChoosePosition(FavouriteItem item)
         {
-            if (!Store.MoveFavourite(item, offset)) return;
-            owner.playback.NotifyFavouriteEdits();
-            RestoreRow(IndexOf(item));
+            var group = Store.ReadFavouriteGroups().FirstOrDefault(group => group.Key == item.Group);
+            if (group == null || group.Stations.Length < 2) return false;
+            int position = Array.FindIndex(group.Stations, station => station.Url == item.Url);
+            if (position < 0) return false;
+            int size = group.Stations.Length;
+            var input = new EditText(owner)
+            {
+                Hint = $"New position, 1 to {size}",
+                InputType = Android.Text.InputTypes.ClassNumber
+            };
+            input.SetSingleLine(true);
+            var dialog = new AlertDialog.Builder(owner).SetTitle("Move to Position")!
+                .SetMessage($"{owner.preferences.DisplayName(group.Stations[position].Name)} is at position {position + 1} of {size}.")!
+                .SetView(input)!.SetNegativeButton("Cancel", (_, _) => { })!
+                .SetPositiveButton("Move", (_, _) => { })!.Show()!;
+            var move = dialog.GetButton((int)DialogButtonType.Positive)!;
+            move.Enabled = false;
+            input.TextChanged += (_, _) => move.Enabled =
+                int.TryParse(input.Text, out var value) && value > 0 && value <= size;
+            move.Click += (_, _) =>
+            {
+                if (!int.TryParse(input.Text, out int destination) ||
+                    !Store.MoveFavouriteTo(item, destination - 1))
+                {
+                    input.Error = "Enter a position in this playlist.";
+                    return;
+                }
+                dialog.Dismiss();
+                owner.playback.NotifyFavouriteEdits();
+                RestoreRow(IndexOf(item));
+                owner.Announce($"Moved to position {destination}.");
+            };
+            input.RequestFocus();
+            return true;
         }
 
-        private void DeleteSelected()
+        private void UpdateDeleteButton()
         {
-            var deleting = selected.ToHashSet();
+            deleteSelected.Visibility = editing ? ViewStates.Visible : ViewStates.Gone;
+            deleteSelected.Enabled = selected.Count > 0;
+            deleteSelected.Text = selected.Count == 0 ? "Delete Selected" : $"Delete Selected ({selected.Count})";
+        }
+
+        private void DeleteSelected(FavouriteItem? item = null)
+        {
+            var deleting = item is { } single ? new HashSet<FavouriteItem> { single } : selected.ToHashSet();
+            if (deleting.Count == 0) return;
             new AlertDialog.Builder(owner).SetTitle("Delete Selected Favourites")!
                 .SetMessage($"Remove {deleting.Count} selected {(deleting.Count == 1 ? "favourite" : "favourites")}?")!
                 .SetNegativeButton("Cancel", (_, _) => { })!
@@ -206,7 +254,7 @@ public sealed partial class MainActivity
                         return;
                     }
                     owner.playback.NotifyFavouriteEdits();
-                    owner.RestorePanelFocus(actions);
+                    owner.RestorePanelFocus(deleteSelected.Enabled ? deleteSelected : actions);
                 })!.Show();
         }
 
@@ -290,8 +338,16 @@ public sealed partial class MainActivity
                 {
                     if (Checked) panel.selected.Add(item);
                     else panel.selected.Remove(item);
+                    panel.UpdateDeleteButton();
                     for (int index = 0; index < panel.list.ChildCount; index++)
                         if (panel.list.GetChildAt(index) is GroupButton group) group.UpdateSelection(item.Group);
+                };
+                LongClick += (_, args) =>
+                {
+                    args.Handled = true;
+                    List<(string, Action)> edits = [("Delete Favourite", () => panel.DeleteSelected(item))];
+                    if (panel.CanMove(item)) edits.Insert(0, ("Move to Position", () => panel.ChoosePosition(item)));
+                    panel.ShowActions("Edit Favourite", edits);
                 };
             }
 
@@ -300,6 +356,28 @@ public sealed partial class MainActivity
                 item = row.Item;
                 Text = panel.owner.preferences.DisplayName(row.Group.Stations[row.Index].Name);
                 Checked = panel.selected.Contains(item);
+            }
+
+            public override void OnInitializeAccessibilityNodeInfo(AccessibilityNodeInfo? node)
+            {
+                base.OnInitializeAccessibilityNodeInfo(node);
+                if (node == null) return;
+                node.AddAction(new AccessibilityNodeInfo.AccessibilityAction(Resource.Id.delete_favourite_item,
+                    new Java.Lang.String("Delete Favourite")));
+                if (panel.CanMove(item))
+                    node.AddAction(new AccessibilityNodeInfo.AccessibilityAction(Resource.Id.move_favourite_position,
+                        new Java.Lang.String("Move to Position")));
+            }
+
+            public override bool PerformAccessibilityAction(Android.Views.Accessibility.Action action, Bundle? arguments)
+            {
+                if ((int)action == Resource.Id.move_favourite_position) return panel.ChoosePosition(item);
+                if ((int)action == Resource.Id.delete_favourite_item)
+                {
+                    panel.DeleteSelected(item);
+                    return true;
+                }
+                return base.PerformAccessibilityAction(action, arguments);
             }
         }
     }

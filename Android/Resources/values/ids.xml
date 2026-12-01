@@ -5,4 +5,7 @@
     <item type="id" name="download_result" />
     <item type="id" name="episode_details" />
     <item type="id" name="favourite_result" />
+    <item type="id" name="result_info" />
+    <item type="id" name="move_favourite_position" />
+    <item type="id" name="delete_favourite_item" />
 </resources>

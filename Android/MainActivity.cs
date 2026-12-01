@@ -210,7 +210,10 @@ public sealed partial class MainActivity : Activity
             if (search == null)
                 FocusPlayingRow(list, rows, row, remember: true);
         }));
-        resultActions = Bar(filter, random);
+        var clearResults = Button("Clear", ClearDisplayedResults);
+        clearResults.ContentDescription = "Clear Results";
+        clearResults.TooltipText = "Clears the displayed and saved results.";
+        resultActions = Bar(filter, random, clearResults);
         resultActions.Visibility = ViewStates.Gone;
         root.AddView(resultActions);
         status = Text("Ready to search");
@@ -279,6 +282,26 @@ public sealed partial class MainActivity : Activity
                 address.PerformAccessibilityAction((Android.Views.Accessibility.Action)AccessibilityFocus, null);
             (GetSystemService(InputMethodService) as InputMethodManager)?.ShowSoftInput(address, ShowFlags.Implicit);
         });
+    }
+
+    private void ClearDisplayedResults()
+    {
+        if (search != null) return;
+        found = rows = [];
+        podcastBrowse = null;
+        lastSearchInput = null;
+        view = default;
+        resultsId = Guid.Empty;
+        focused = null;
+        fileIndex = false;
+        summary = "";
+        refreshLayout.Enabled = false;
+        resultActions.Visibility = ViewStates.Gone;
+        adapter.NotifyDataSetChanged();
+        playback.Store.ClearResults();
+        SaveBrowse();
+        Announce("Results cleared.");
+        RestorePanelFocus(address);
     }
 
     private void RestoreResults()
