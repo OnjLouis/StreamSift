@@ -27,9 +27,18 @@ internal sealed record FavouriteGroup(string Key, Station[] Stations)
 {
     internal const string SavedTitle = "Saved in StreamSift";
     internal string Title => Key.Length == 0 ? SavedTitle : Key;
+    internal IEnumerable<FavouriteItem> Items => Stations.Select(station => new FavouriteItem(Key, station.Url));
+
+    internal void ToggleSelection(HashSet<FavouriteItem> selected)
+    {
+        if (Items.All(selected.Contains)) selected.ExceptWith(Items);
+        else selected.UnionWith(Items);
+    }
 }
 
 internal readonly record struct FavouriteItem(string Group, Uri Url);
+
+internal sealed record FavouriteBackup(int Version, FavouriteGroup[] Groups);
 
 internal sealed record FavouriteRow(FavouriteGroup Group, int Index)
 {
@@ -37,8 +46,8 @@ internal sealed record FavouriteRow(FavouriteGroup Group, int Index)
     internal Station? Station => IsHeader ? null : Group.Stations[Index];
     internal FavouriteItem Item => new(Group.Key, Group.Stations[Index].Url);
 
-    internal static FavouriteRow[] Visible(IEnumerable<FavouriteGroup> groups, IReadOnlySet<string> collapsed) =>
-        groups.SelectMany(group => (collapsed.Contains(group.Key) ? Enumerable.Empty<FavouriteRow>() :
+    internal static FavouriteRow[] Visible(IEnumerable<FavouriteGroup> groups, IReadOnlySet<string> collapsed, bool expandAll = false) =>
+        groups.SelectMany(group => (!expandAll && collapsed.Contains(group.Key) ? Enumerable.Empty<FavouriteRow>() :
             Enumerable.Range(0, group.Stations.Length).Select(index => new FavouriteRow(group, index)))
             .Prepend(new FavouriteRow(group, -1))).ToArray();
 }
@@ -53,6 +62,10 @@ internal sealed class SessionStore(string directory)
     private const string FavouritesFile = "Favourites.json";
     private const string FavouriteLibraryFile = "FavouriteLibrary.json";
     private const int MaxGroupName = 128;
+    private const int FavouriteBackupVersion = 1;
+    private const int FavouriteBackupLimit = 20;
+    private const string FavouriteBackupPrefix = "StreamSift Favourites Backup ";
+    private const string FavouriteBackupDate = "yyyy-MM-dd HHmmss.fffffff'Z'";
     private const string AlarmFile = "Alarm.json";
     private const int MaxFavourites = FavouritePlaylist.MaxEntries;
     private const string TrackPositionsFile = "TrackPositions.json";
@@ -62,6 +75,7 @@ internal sealed class SessionStore(string directory)
     private SavedPlace? writtenPlace;
     private FavouriteGroup[]? favouriteGroups;
     private bool favouriteLibraryUnreadable;
+    internal event Action? FavouritesChanged;
     private Station[]? favourites;
 
     internal double TrackPosition(Station row) => TrackKey(row) is string key
@@ -232,15 +246,80 @@ internal sealed class SessionStore(string directory)
         return SaveFavouriteGroups(updated);
     }
 
-    private bool SaveFavouriteGroups(IEnumerable<FavouriteGroup> groups)
+    private bool SaveFavouriteGroups(IEnumerable<FavouriteGroup> groups, bool restoring = false)
     {
         var updated = groups.Where(group => group.Stations.Length > 0).OrderBy(group => group.Key.Length != 0).ToArray();
-        if (favouriteLibraryUnreadable || !Write(FavouriteLibraryFile, updated, MaxResultsBytes, SessionJson.Default.FavouriteGroupArray))
+        if ((favouriteLibraryUnreadable && !restoring) ||
+            !Write(FavouriteLibraryFile, updated, MaxResultsBytes, SessionJson.Default.FavouriteGroupArray))
             return false;
+        favouriteLibraryUnreadable = false;
         favouriteGroups = updated;
         favourites = null;
+        FavouritesChanged?.Invoke();
         return true;
     }
+
+    internal bool BackupFavourites(string folder)
+    {
+        var groups = ReadFavouriteGroups();
+        if (favouriteLibraryUnreadable) return false;
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(new FavouriteBackup(FavouriteBackupVersion, groups),
+            SessionJson.Default.FavouriteBackup);
+        if (data.Length > MaxResultsBytes) return false;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var snapshots = Directory.EnumerateFiles(folder, $"{FavouriteBackupPrefix}*.json")
+                .Where(path => DateTime.TryParseExact(Path.GetFileNameWithoutExtension(path)[FavouriteBackupPrefix.Length..],
+                    FavouriteBackupDate, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out _))
+                .OrderByDescending(path => path, StringComparer.Ordinal).ToArray();
+            if (snapshots.FirstOrDefault() is { } latest && new FileInfo(latest).Length == data.Length &&
+                File.ReadAllBytes(latest).AsSpan().SequenceEqual(data)) return true;
+
+            var stamp = DateTime.UtcNow.ToString(FavouriteBackupDate, System.Globalization.CultureInfo.InvariantCulture);
+            if (!WriteAtomic(Path.Combine(folder, $"{FavouriteBackupPrefix}{stamp}.json"), data)) return false;
+            foreach (var old in snapshots.Skip(FavouriteBackupLimit - 1))
+            {
+                try { File.Delete(old); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static FavouriteBackup ReadFavouriteBackup(string path)
+    {
+        try
+        {
+            using var input = File.OpenRead(path);
+            if (input.Length <= MaxResultsBytes &&
+                JsonSerializer.Deserialize(input, SessionJson.Default.FavouriteBackup) is { } backup &&
+                IsValidFavouriteBackup(backup)) return backup;
+        }
+        catch (JsonException) { }
+        throw new InvalidDataException("This file is not a valid StreamSift favourites backup.");
+    }
+
+    private static bool IsValidFavouriteBackup(FavouriteBackup backup) =>
+        backup is { Version: FavouriteBackupVersion, Groups: not null } &&
+        backup.Groups.All(group => group is { Key: not null, Stations: { Length: > 0 } } &&
+            (group.Key.Length == 0 || SafeText(group.Key, MaxGroupName) &&
+                !group.Key.Equals(FavouriteGroup.SavedTitle, StringComparison.OrdinalIgnoreCase)) &&
+            group.Stations.All(CanSave) &&
+            group.Stations.DistinctBy(station => station.Url).Count() == group.Stations.Length) &&
+        backup.Groups.DistinctBy(group => group.Key, StringComparer.OrdinalIgnoreCase).Count() == backup.Groups.Length &&
+        backup.Groups.Sum(group => (long)group.Stations.Length) <= MaxFavourites;
+
+    internal bool RestoreFavouriteBackup(FavouriteBackup backup) => IsValidFavouriteBackup(backup) &&
+        SaveFavouriteGroups(backup.Groups.Select(group => group with
+        {
+            Stations = group.Stations.Select(WithoutScanTitle).ToArray()
+        }), restoring: true);
 
     internal SavedResults? ReadResults()
     {
@@ -319,17 +398,25 @@ internal sealed class SessionStore(string directory)
 
     private bool Write<T>(string name, T value, int limit, JsonTypeInfo<T> type)
     {
-        string stage = Path.Combine(directory, name + ".tmp");
         try
         {
             byte[] data = JsonSerializer.SerializeToUtf8Bytes(value, type);
-            if (data.Length > limit) return false;
-            Directory.CreateDirectory(directory);
+            return data.Length <= limit && WriteAtomic(Path.Combine(directory, name), data);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool WriteAtomic(string path, byte[] data)
+    {
+        string stage = path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(stage, data);
-            File.Move(stage, Path.Combine(directory, name), overwrite: true);
+            File.Move(stage, path, overwrite: true);
             return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return false;
         }
@@ -346,5 +433,6 @@ internal sealed class SessionStore(string directory)
 [JsonSerializable(typeof(TrackPositionEntry[]))]
 [JsonSerializable(typeof(Station[]))]
 [JsonSerializable(typeof(FavouriteGroup[]))]
+[JsonSerializable(typeof(FavouriteBackup))]
 [JsonSerializable(typeof(RadioAlarm))]
 internal sealed partial class SessionJson : JsonSerializerContext;

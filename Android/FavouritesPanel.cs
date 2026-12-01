@@ -61,9 +61,8 @@ public sealed partial class MainActivity
         private void Refresh()
         {
             var groups = Store.ReadFavouriteGroups();
-            selected.IntersectWith(groups.SelectMany(group =>
-                group.Stations.Select(station => new FavouriteItem(group.Key, station.Url))));
-            rows = FavouriteRow.Visible(groups, collapsed);
+            selected.IntersectWith(groups.SelectMany(group => group.Items));
+            rows = FavouriteRow.Visible(groups, collapsed, expandAll: editing);
             empty.Visibility = rows.Length == 0 ? ViewStates.Visible : ViewStates.Gone;
             edit.Enabled = rows.Length != 0 || editing;
             adapter.NotifyDataSetChanged();
@@ -94,6 +93,19 @@ public sealed partial class MainActivity
             }
 
             List<(string, Action)> edits = [];
+            var groups = Store.ReadFavouriteGroups();
+            if (selected.Count < groups.Sum(group => group.Stations.Length))
+                edits.Add(("Select All", () =>
+                {
+                    selected.UnionWith(groups.SelectMany(group => group.Items));
+                    Refresh();
+                }));
+            if (selected.Count != 0)
+                edits.Add(("Clear Selection", () =>
+                {
+                    selected.Clear();
+                    Refresh();
+                }));
             if (selected.Count == 1)
             {
                 var item = selected.Single();
@@ -101,7 +113,7 @@ public sealed partial class MainActivity
                 if (Store.CanMoveFavourite(item, -1)) edits.Add(("Move Up", () => Move(item, -1)));
                 if (Store.CanMoveFavourite(item, 1)) edits.Add(("Move Down", () => Move(item, 1)));
             }
-            if (selected.Count != 0) edits.Add(("Delete Selected", DeleteSelected));
+            if (selected.Count != 0) edits.Add(($"Delete Selected ({selected.Count})", DeleteSelected));
             if (edits.Count != 0) ShowActions("Edit Actions", edits);
             else owner.ReportFavouriteTransfer("Select one or more favourites to edit.");
         }
@@ -139,11 +151,12 @@ public sealed partial class MainActivity
             });
         }
 
-        private void ToggleGroup(string key)
+        private void ToggleGroup(FavouriteGroup group)
         {
-            if (!collapsed.Add(key)) collapsed.Remove(key);
+            if (editing) group.ToggleSelection(selected);
+            else if (!collapsed.Add(group.Key)) collapsed.Remove(group.Key);
             Refresh();
-            RestoreRow(Array.FindIndex(rows, row => row.IsHeader && row.Group.Key == key));
+            RestoreRow(Array.FindIndex(rows, row => row.IsHeader && row.Group.Key == group.Key));
         }
 
         private void Rename(FavouriteItem item)
@@ -231,20 +244,33 @@ public sealed partial class MainActivity
 
         private sealed class GroupButton : Button
         {
-            private string key = "";
+            private FavouriteGroup? group;
             private readonly FavouritesPanel panel;
 
             internal GroupButton(FavouritesPanel panel) : base(panel.owner)
             {
                 this.panel = panel;
                 if (OperatingSystem.IsAndroidVersionAtLeast(28)) AccessibilityHeading = true;
-                Click += (_, _) => panel.ToggleGroup(key);
+                SetAllCaps(false);
+                Click += (_, _) => { if (group != null) panel.ToggleGroup(group); };
             }
 
             internal void Bind(FavouriteGroup group)
             {
-                key = group.Key;
-                string state = panel.collapsed.Contains(key) ? "Collapsed" : "Expanded";
+                this.group = group;
+                UpdateSelection();
+            }
+
+            internal void UpdateSelection(string? key = null)
+            {
+                if (group == null || (key != null && group.Key != key)) return;
+                if (panel.editing)
+                {
+                    int count = group.Items.Count(panel.selected.Contains);
+                    Text = ContentDescription = $"{group.Title}, {count} of {group.Stations.Length} selected";
+                    return;
+                }
+                string state = panel.collapsed.Contains(group.Key) ? "Collapsed" : "Expanded";
                 Text = $"{group.Title}, {group.Stations.Length} · {state}";
                 ContentDescription = $"{group.Title}, {group.Stations.Length} {(group.Stations.Length == 1 ? "favourite" : "favourites")}, {state}";
             }
@@ -262,6 +288,8 @@ public sealed partial class MainActivity
                 {
                     if (Checked) panel.selected.Add(item);
                     else panel.selected.Remove(item);
+                    for (int index = 0; index < panel.list.ChildCount; index++)
+                        if (panel.list.GetChildAt(index) is GroupButton group) group.UpdateSelection(item.Group);
                 };
             }
 

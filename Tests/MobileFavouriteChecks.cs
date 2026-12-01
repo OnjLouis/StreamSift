@@ -33,12 +33,46 @@ internal static class MobileFavouriteChecks
                 groups[2].Stations[0].Name == "listen", "Names, separate memberships and order survive reload.");
             Check(store.ReadFavourites().Select(row => row.Url).Distinct().Count() == 2,
                 "Global lookup keeps one result per address.");
+            var selection = new HashSet<FavouriteItem> { item };
+            groups[1].ToggleSelection(selection);
+            Check(selection.SetEquals([new(onj, next.Url), item]),
+                "Activating a partly selected playlist selects all its entries.");
+            groups[1].ToggleSelection(selection);
+            Check(selection.Count == 0, "Activating a fully selected playlist clears its selection.");
+            selection.UnionWith(groups.SelectMany(group => group.Items));
+            Check(selection.Count == 4 && selection.Contains(new(music, station.Url)),
+                "Select All includes separate memberships for the same address.");
+            var hidden = new HashSet<string> { onj };
+            Check(FavouriteRow.Visible(groups, hidden, expandAll: true).Count(row => !row.IsHeader) == selection.Count,
+                "Editing makes the entries of collapsed playlists available for individual selection.");
+            string backups = Path.Combine(root, "Backups");
+            Check(store.BackupFavourites(backups) && store.BackupFavourites(backups) && Directory.GetFiles(backups).Length == 1,
+                "The same library produces one grouped snapshot.");
+            var firstBackup = Directory.GetFiles(backups).Single();
             Check(store.RemoveFavouriteItems(new HashSet<FavouriteItem> { new(onj, next.Url), new(music, station.Url) }) &&
                 store.ReadFavouriteGroups().Length == 2 && store.IsFavourite(station),
                 "Bulk delete removes only selected memberships and hides empty groups.");
             Check(store.SetFavourite(station, false) && !new SessionStore(root).IsFavourite(station) &&
                 File.ReadAllText(legacy) == original, "Global removal clears memberships and the legacy file remains available for rollback.");
-            return 8;
+            Check(store.ImportFavourites([next], onj) == 1, "The cleared library can be rebuilt.");
+            selection.Clear();
+            selection.UnionWith(store.ReadFavouriteGroups().SelectMany(group => group.Items));
+            Check(store.RemoveFavouriteItems(selection) && new SessionStore(root).ReadFavouriteGroups().Length == 0,
+                "Deleting the entire selection stays empty when the library is reopened.");
+            Check(store.BackupFavourites(backups) && File.Exists(firstBackup) && Directory.GetFiles(backups).Length == 2,
+                "An empty backup preserves the earlier full backup.");
+            File.WriteAllText(Path.Combine(root, "FavouriteLibrary.json"), "{damaged");
+            var damaged = new SessionStore(root);
+            Check(!damaged.BackupFavourites(backups) &&
+                damaged.RestoreFavouriteBackup(SessionStore.ReadFavouriteBackup(firstBackup)),
+                "A validated backup can replace an unreadable library without backing up the damage.");
+            var restored = new SessionStore(root).ReadFavouriteGroups();
+            Check(restored.Select(group => group.Key).SequenceEqual(["", onj, music]) &&
+                restored[1].Stations.Select(station => station.Name).SequenceEqual(["Next", "My Radio"]),
+                "Restoring preserves playlist membership, custom names and order.");
+            Check(!damaged.RestoreFavouriteBackup(new FavouriteBackup(999, [])) &&
+                new SessionStore(root).ReadFavouriteGroups().Length == 3, "An unsupported backup leaves the library intact.");
+            return 19;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
