@@ -61,11 +61,7 @@ public sealed partial class MainActivity
         }
         if (action == Resource.Id.copy_result_url)
         {
-            var clipboard = GetSystemService(ClipboardService) as Android.Content.ClipboardManager;
-            if (clipboard == null) return false;
-            clipboard.PrimaryClip = ClipData.NewPlainText("Media URL", row.Url.AbsoluteUri)!;
-            Toast.MakeText(this, "URL copied.", ToastLength.Short)?.Show();
-            return true;
+            return CopyInfoText("Media URL", row.Url.AbsoluteUri, "URL copied.");
         }
         if (action == Resource.Id.open_result_website && ResultWebsite.Address(row) is { } address)
         {
@@ -92,11 +88,18 @@ public sealed partial class MainActivity
     private void ShowResultInformation(Station row, View returnFocus)
     {
         var content = PanelContent();
-        var currentTitle = playback.Current?.Url == row.Url ? playback.StreamTitle : null;
+        var currentTitle = playback.Current?.Url == row.Url ? playback.StreamTitle ?? playback.TrackInfo?.Title : null;
         var fields = ResultInformation.Fields(row, currentTitle);
         AddHeading(content, "Details");
         foreach (var field in fields.Where(field => field.Link == null))
         {
+            if (field.IsTitle)
+            {
+                var titleButton = Button($"{field.Label}\n{field.Value}", () => CopyInfoText("Media title", field.Value, "Title copied."));
+                titleButton.ContentDescription = $"{field.Label}, {field.Value}. Copy title.";
+                content.AddView(titleButton);
+                continue;
+            }
             var label = Text($"{field.Label}\n{field.Value}");
             label.ImportantForAccessibility = ImportantForAccessibility.Yes;
             if (OperatingSystem.IsAndroidVersionAtLeast(28)) label.ScreenReaderFocusable = true;
@@ -112,6 +115,14 @@ public sealed partial class MainActivity
         }
         content.AddView(Button("Copy Address", () => ResultAction(row, Resource.Id.copy_result_url)));
         OpenPanel(preferences.DisplayName(row.Name), content, returnFocus);
+    }
+
+    private bool CopyInfoText(string label, string value, string confirmation)
+    {
+        if (GetSystemService(ClipboardService) is not Android.Content.ClipboardManager clipboard) return false;
+        clipboard.PrimaryClip = ClipData.NewPlainText(label, value)!;
+        Toast.MakeText(this, confirmation, ToastLength.Short)?.Show();
+        return true;
     }
 
     private async Task Download(Station row)
