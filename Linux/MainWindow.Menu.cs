@@ -11,6 +11,7 @@ internal sealed partial class MainWindow
         ("filter", "<Control>l"), ("find-in-results", "<Control>f"), ("find-next", "F3"), ("find-previous", "<Shift>F3"),
         ("show-favourites", "<Control><Shift>b"), ("toggle-favourite", "<Control>d"),
         ("import-favourites", "<Control><Shift>i"), ("export-favourites", "<Control><Shift>e"),
+        ("go-playlists", "<Alt>p"),
         ("preferences", "<Control>comma"), ("help", "F1"), ("check-updates", "<Shift>F1"), ("github", "<Control>F1")
     ];
 
@@ -50,6 +51,8 @@ internal sealed partial class MainWindow
         Add("toggle-favourite", ToggleFavourite);
         Add("import-favourites", () => _ = ImportFavourites());
         Add("export-favourites", ExportFavourites);
+        Add("go-playlists", FocusFavouritePlaylists);
+        Add("delete-favourite-playlist", DeleteFavouritePlaylist);
         Add("preferences", ShowPreferences);
         Add("toggle-toolbar", ToggleToolbar);
         Add("help", ShowHelp);
@@ -77,7 +80,8 @@ internal sealed partial class MainWindow
     private (string Play, string Copy, string Favourite, string Switch, string Go, string Toolbar) MenuLabels(int count, bool tracks) => (
         tracks ? count == 1 ? "_Play track" : "_Play selected tracks" : "_" + PlayLabel,
         count > 1 ? "_Copy addresses" : "_Copy address",
-        SelectedStreams() is [var one] && favourites.Contains(one) ? "_Remove from Favourites" : "_Add to Favourites",
+        SelectedStreams() is [var one] && favourites.Contains(one, showingFavourites ? favouritePlaylist : null)
+            ? "_Remove from Favourites" : "_Add to Favourites",
         showingFavourites ? "Return to _Search Results" : "_Show Favourites",
         showingFavourites ? "Go to _Favourites" : "Go to _Results",
         preferences.ShowToolbar ? "_Hide Toolbar" : "_Show Toolbar");
@@ -153,7 +157,9 @@ internal sealed partial class MainWindow
                 MenuItem("Find pre_vious", "find-previous", null)));
         var favouritesMenu = Submenu(
             Section(MenuItem(labels.Switch, "show-favourites", null), MenuItem(labels.Favourite, "toggle-favourite", null)),
-            Section(MenuItem("_Import Favourites...", "import-favourites", null), MenuItem("_Export Favourites...", "export-favourites", null)));
+            Section(MenuItem("_Import Favourites...", "import-favourites", null), MenuItem("_Export Favourites...", "export-favourites", null),
+                MenuItem("Go to _Playlists", "go-playlists", null),
+                MenuItem("_Delete Playlist...", "delete-favourite-playlist", null)));
         var options = Submenu(Section(MenuItem("_Preferences...", "preferences", null), MenuItem(labels.Toolbar, "toggle-toolbar", null)));
         var support = Submenu(Section(MenuItem("Context _help", "help", null), MenuItem("Open _manual", "manual", null),
             MenuItem("Check for _updates", "check-updates", null),

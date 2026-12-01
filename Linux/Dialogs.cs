@@ -109,7 +109,7 @@ internal static class Dialogs
     /// <summary>Shows read-only text. Returns true when the primary action is chosen.</summary>
     internal static async Task<bool> TextAsync(Gtk.Window owner, string title, string body, bool wrap = true,
         string? primaryAction = null, (string Caption, Action Run)? link = null, Action? manual = null, bool review = false,
-        string cancelAction = "_Cancel")
+        string cancelAction = "_Cancel", bool cancelByDefault = false)
     {
         var dialog = new ModalDialog<bool?>(owner, title, 560);
         var text = ReadOnlyText(body, wrap);
@@ -119,10 +119,11 @@ internal static class Dialogs
         scroller.SetSizeRequest(-1, 220);
         scroller.Vexpand = true;
         dialog.Content.Append(scroller);
-        if (primaryAction != null) dialog.AddButton(primaryAction, () => dialog.Finish(true), isDefault: true);
+        if (primaryAction != null) dialog.AddButton(primaryAction, () => dialog.Finish(true), isDefault: !cancelByDefault);
         if (link is { } extra) dialog.AddButton(extra.Caption, extra.Run);
         if (manual != null) dialog.AddButton("Open _manual", manual);
-        var close = dialog.AddButton(primaryAction == null ? "_Close" : cancelAction, () => dialog.Finish(false), isDefault: primaryAction == null);
+        dialog.AddButton(primaryAction == null ? "_Close" : cancelAction, () => dialog.Finish(false),
+            isDefault: primaryAction == null || cancelByDefault);
         var help = Gtk.EventControllerKey.New();
         help.OnKeyPressed += (sender, args) =>
         {
@@ -336,6 +337,16 @@ internal static class Files
     internal static Gio.ListStore PlaylistFilters(bool includeM3u) => includeM3u
         ? Filters(("M3U8 playlists (*.m3u8)", "*.m3u8"), ("M3U playlists (*.m3u)", "*.m3u"))
         : Filters(("M3U playlist (*.m3u8)", "*.m3u8"));
+
+    internal static Gio.ListStore FavouriteImportFilters()
+    {
+        var store = Gio.ListStore.New(Gtk.FileFilter.GetGType());
+        var filter = Gtk.FileFilter.New();
+        filter.SetName("Playlists (*.m3u, *.m3u8, *.pls)");
+        foreach (string pattern in new[] { "*.[mM]3[uU]", "*.[mM]3[uU]8", "*.[pP][lL][sS]" }) filter.AddPattern(pattern);
+        store.Append(filter);
+        return store;
+    }
 
     private static async Task<string?> RunAsync(Func<Task<Gio.File?>> show)
     {

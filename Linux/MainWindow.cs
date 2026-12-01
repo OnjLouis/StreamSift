@@ -114,8 +114,14 @@ internal sealed partial class MainWindow
         layout.MarginTop = layout.MarginBottom = layout.MarginStart = layout.MarginEnd = 12;
         layout.Append(entryRow);
         layout.Append(buttons);
-        layout.Append(resultsLabel);
-        layout.Append(Scrolled(results, 7));
+        var resultsPanel = Gtk.Box.New(Gtk.Orientation.Vertical, 6);
+        resultsPanel.Hexpand = true;
+        resultsPanel.Append(resultsLabel);
+        resultsPanel.Append(Scrolled(results, 7));
+        var resultPanes = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
+        resultPanes.Append(BuildFavouritePlaylists());
+        resultPanes.Append(resultsPanel);
+        layout.Append(resultPanes);
         layout.Append(detailsLabel);
         layout.Append(Scrolled(details, 3));
         layout.Append(statusLabel);

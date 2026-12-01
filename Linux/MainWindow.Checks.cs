@@ -66,6 +66,16 @@ internal sealed partial class MainWindow
         ToggleFavourite();
         Check(favourites.Items.Length == 0 && visibleResults.Length == 0 && !IsEnabled("export-favourites") && !IsEnabled("random"),
             "Removing the last favourite empties the view.");
+        favourites.Merge([a], "First Playlist");
+        favourites.Merge([a, b], "Second Playlist");
+        RefreshFavourites();
+        favouritePlaylists.SelectRow(favouritePlaylists.GetRowAtIndex(1));
+        Check(playlistPanel.Visible && visibleResults.SequenceEqual([a]) && IsEnabled("delete-favourite-playlist"),
+            "Selecting a playlist shows its entries and enables Delete Playlist.");
+        favourites.RemoveGroup("First Playlist");
+        RefreshFavourites();
+        Check(favouritePlaylists.GetSelectedRow()?.GetIndex() == 0 && !IsEnabled("delete-favourite-playlist") &&
+            favourites.InGroup("Second Playlist").Length == 2, "Removing the playlist leaves copies in other groups.");
         SwitchFavourites();
 
         history = ["second.example", "first.example"];
