@@ -42,7 +42,7 @@ Use **Info** on a result or favourite to read individual details and open its li
 
 On Android, open **Settings → Playlists and Favourites** and choose **Choose StreamSift Files Folder**. Place M3U, M3U8 or PLS files in its **Import** folder. StreamSift imports new or changed playlists when you return to the app. Turn on **Automatic favourites backups** to keep up to 20 grouped snapshots in **Backups**. To replace your favourites, choose **Restore Favourites Backup** under **Favourites Actions**, then pick a backup and confirm.
 
-To sync with another device, open **Settings → Playlists and Favourites** and choose **Choose Shared Favourites Folder**. Select the same synced folder on each device. Use **Sync Favourites Now** on the device you edited, wait for your folder provider to finish syncing, then run it on the other device. The first sync combines libraries. If there are changes on both devices, StreamSift asks before merging.
+To sync with another device, open **Settings → Playlists and Favourites** and choose **Choose Sync Folder for Favourites and Playlists**. Select the same synced folder on each device. StreamSift syncs favourites and their playlist groups there. **Import** and **Backups** stay in the Files folder you chose separately. Use **Sync Favourites Now** on the device you edited, wait for your folder provider to finish syncing, then run it on the other device. The first sync combines libraries. If there are changes on both devices, StreamSift asks before merging.
 
 Use **Favourites Actions** to import M3U, M3U8 or PLS files, or export **StreamSift Favourites.m3u8**. The exported playlist combines the groups into a single list for use on other devices and in other apps.
 
