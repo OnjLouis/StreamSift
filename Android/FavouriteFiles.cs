@@ -29,11 +29,11 @@ internal sealed class FavouriteFiles(Context context)
     internal void Remember(string key, AndroidUri tree, ActivityFlags flags)
     {
         string value = tree.ToString()!;
-        if (value == Location(key)) return;
         var permission = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
         if ((flags & permission) != permission || context.ContentResolver == null)
             throw new IOException("Choose a folder where StreamSift can read and save files.");
         context.ContentResolver.TakePersistableUriPermission(tree, permission);
+        if (value == Location(key)) return;
         using var change = settings.Edit()!;
         change.PutString(key, value);
         if (key == SharedFolder) change.Remove(SharedCheckpoint);
