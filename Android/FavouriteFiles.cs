@@ -9,16 +9,20 @@ namespace StreamSift.Mobile;
 
 internal sealed class FavouriteFiles(Context context)
 {
-    internal const string LocalFolder = "FilesFolder";
-    internal const string SharedFolder = "SharedFolder";
+    private const string LegacyFilesFolder = "FilesFolder";
+    private const string LegacySharedFolder = "SharedFolder";
+    private const string FolderKey = "PlaylistsAndFavouritesFolder";
     private const string SharedCheckpoint = "SharedCheckpoint";
     private const string BackupsKey = "AutomaticBackups";
+    private const string BackupDeviceKey = "BackupDevice";
     private readonly ISharedPreferences settings = context.GetSharedPreferences("FavouriteFiles", FileCreationMode.Private)!;
     private readonly object backupLock = new();
     private (string Folder, byte[] Contents)? pendingBackup;
     private bool backingUp;
 
-    internal string? Location(string key) => settings.GetString(key, null);
+    internal string? FilesLocation => settings.GetString(FolderKey, null) ?? settings.GetString(LegacyFilesFolder, null);
+    internal string? SyncLocation => settings.GetString(FolderKey, null) ??
+        settings.GetString(LegacySharedFolder, null) ?? FilesLocation;
     internal string? Checkpoint => settings.GetString(SharedCheckpoint, null);
     internal bool AutomaticBackups
     {
@@ -26,17 +30,16 @@ internal sealed class FavouriteFiles(Context context)
         set => settings.Edit()!.PutBoolean(BackupsKey, value)!.Apply();
     }
 
-    internal void Remember(string key, AndroidUri tree, ActivityFlags flags)
+    internal void Remember(AndroidUri tree, ActivityFlags flags)
     {
         string value = tree.ToString()!;
         var permission = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
         if ((flags & permission) != permission || context.ContentResolver == null)
             throw new IOException("Choose a folder where StreamSift can read and save files.");
         context.ContentResolver.TakePersistableUriPermission(tree, permission);
-        if (value == Location(key)) return;
         using var change = settings.Edit()!;
-        change.PutString(key, value);
-        if (key == SharedFolder) change.Remove(SharedCheckpoint);
+        change.PutString(FolderKey, value);
+        if (value != SyncLocation) change.Remove(SharedCheckpoint);
         change.Apply();
     }
 
@@ -56,7 +59,7 @@ internal sealed class FavouriteFiles(Context context)
 
     internal void QueueBackup(SessionStore store)
     {
-        if (!AutomaticBackups || Location(LocalFolder) is not { } folder ||
+        if (!AutomaticBackups || FilesLocation is not { } folder ||
             store.CaptureFavouriteBackup() is not { } data) return;
         lock (backupLock)
         {
@@ -86,6 +89,13 @@ internal sealed class FavouriteFiles(Context context)
             {
                 var folder = OpenTree(snapshot.Folder);
                 var backups = folder.Folder("Backups");
+                var device = settings.GetString(BackupDeviceKey, null);
+                if (device == null)
+                {
+                    device = Guid.NewGuid().ToString("N")[..8];
+                    settings.Edit()!.PutString(BackupDeviceKey, device)!.Apply();
+                }
+                backups = folder.Folder("Android " + device, backups);
                 folder.Write(backups, SessionStore.FavouriteBackupName(), snapshot.Contents);
                 foreach (var old in folder.Children(backups).Where(item => !item.IsFolder &&
                     SessionStore.IsFavouriteBackupName(item.Name)).OrderByDescending(item => item.Name, StringComparer.Ordinal)
@@ -112,17 +122,17 @@ internal sealed class FavouriteFiles(Context context)
 
 public sealed partial class MainActivity
 {
-    private const int LocalFavouriteFolder = 711, SharedFavouriteFolderPick = 712, FavouriteBackupDocument = 713;
+    private const int FavouriteFolderPick = 711, SyncFolderPick = 712, FavouriteBackupDocument = 713;
     private bool importingFolder, syncingFavouriteFolder;
     private FavouriteFiles FilesPreferences => playback.FavouriteFiles;
 
-    private void ChooseFavouriteFolder(bool shared)
+    private void ChooseFavouriteFolder(bool syncAfterChoosing = false)
     {
         if (syncingFavouriteFolder || importingFolder) return;
         using var picker = new Intent(Intent.ActionOpenDocumentTree);
         picker.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission |
             ActivityFlags.GrantPersistableUriPermission);
-        try { StartActivityForResult(picker, shared ? SharedFavouriteFolderPick : LocalFavouriteFolder); }
+        try { StartActivityForResult(picker, syncAfterChoosing ? SyncFolderPick : FavouriteFolderPick); }
         catch (ActivityNotFoundException) { ShowFavouriteImportReport("Favourites Folder", "No Files provider is available."); }
     }
 
@@ -142,16 +152,12 @@ public sealed partial class MainActivity
             await OfferRestoreBackup(tree);
             return;
         }
-        bool shared = request == SharedFavouriteFolderPick;
         try
         {
-            FilesPreferences.Remember(shared ? FavouriteFiles.SharedFolder : FavouriteFiles.LocalFolder, tree, response.Flags);
-            if (shared) await SyncFavouriteFolder();
-            else
-            {
-                playback.FavouriteFiles.QueueBackup(playback.Store);
-                await ImportFavouriteFolder();
-            }
+            FilesPreferences.Remember(tree, response.Flags);
+            playback.FavouriteFiles.QueueBackup(playback.Store);
+            await ImportFavouriteFolder();
+            if (request == SyncFolderPick) await SyncFavouriteFolder();
         }
         catch (Exception error) when (FavouriteFiles.IsFileError(error))
         {
@@ -161,7 +167,7 @@ public sealed partial class MainActivity
 
     private async Task ImportFavouriteFolder()
     {
-        if (importingFolder || FilesPreferences.Location(FavouriteFiles.LocalFolder) is not { } location) return;
+        if (importingFolder || FilesPreferences.FilesLocation is not { } location) return;
         importingFolder = true;
         try
         {
@@ -234,9 +240,9 @@ public sealed partial class MainActivity
     private async Task SyncFavouriteFolder(bool merge = false)
     {
         if (syncingFavouriteFolder) return;
-        if (FilesPreferences.Location(FavouriteFiles.SharedFolder) is not { } location)
+        if (FilesPreferences.SyncLocation is not { } location)
         {
-            ChooseFavouriteFolder(shared: true);
+            ChooseFavouriteFolder(syncAfterChoosing: true);
             return;
         }
         syncingFavouriteFolder = true;

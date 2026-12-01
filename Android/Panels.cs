@@ -161,19 +161,16 @@ public sealed partial class MainActivity
             adapter.NotifyDataSetChanged();
         }));
         AddHeading(content, "Playlists and Favourites");
-        content.AddView(Button("Choose StreamSift Files Folder", () => ChooseFavouriteFolder(shared: false)));
-        content.AddView(Text("When you return to the app, StreamSift checks the Import subfolder of your chosen Files folder."));
         content.AddView(Switch("Automatic favourites backups", FilesPreferences.AutomaticBackups, enabled =>
         {
             FilesPreferences.AutomaticBackups = enabled;
             if (!enabled) return;
-            if (FilesPreferences.Location(FavouriteFiles.LocalFolder) == null) ChooseFavouriteFolder(shared: false);
+            if (FilesPreferences.FilesLocation == null) ChooseFavouriteFolder();
             else FilesPreferences.QueueBackup(playback.Store);
         }));
-        content.AddView(Text("Keeps recent copies of your favourites and playlist groups in the Backups subfolder of your chosen Files folder."));
-        content.AddView(Button("Choose Sync Folder for Favourites and Playlists", () => ChooseFavouriteFolder(shared: true)));
+        content.AddView(Button("Choose Playlists and Favourites Folder", () => ChooseFavouriteFolder()));
         content.AddView(Button("Sync Favourites Now", () => _ = SyncFavouriteFolder()));
-        content.AddView(Text("Sync uses the folder you choose here to share favourites and their playlist groups across devices."));
+        content.AddView(Text("In your chosen folder, drop playlists in Import and find automatic backups in Backups. To sync favourites and their playlists, choose the same folder on each device."));
         AddHeading(content, "App Updates");
         content.AddView(Button("Check for Updates", () => _ = CheckForUpdateAsync()));
         AddHeading(content, "Support StreamSift");

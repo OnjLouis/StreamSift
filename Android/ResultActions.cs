@@ -169,7 +169,7 @@ public sealed partial class MainActivity
     protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
-        if (requestCode is LocalFavouriteFolder or SharedFavouriteFolderPick or FavouriteBackupDocument)
+        if (requestCode is FavouriteFolderPick or SyncFolderPick or FavouriteBackupDocument)
         {
             if (resultCode == Result.Ok) await UseFavouriteFolder(requestCode, data);
             return;

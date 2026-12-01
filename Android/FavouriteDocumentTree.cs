@@ -23,16 +23,16 @@ internal sealed class FavouriteDocumentTree(ContentResolver resolver, AndroidUri
         return entries.ToArray();
     }
 
-    internal string Folder(string name)
+    internal string Folder(string name, string? parent = null)
     {
-        var matching = Children().Where(item => item.Name == name).ToArray();
+        var matching = Children(parent).Where(item => item.Name == name).ToArray();
         if (matching.Length > 1) throw new IOException($"More than one item is named {name} in that folder.");
         if (matching is [var match])
         {
             if (match.IsFolder) return match.Id;
             throw new IOException($"A file already uses the name {name}.");
         }
-        using var root = Address(RootId);
+        using var root = Address(parent ?? RootId);
         using var created = DocumentsContract.CreateDocument(resolver, root, DocumentsContract.Document.MimeTypeDir, name)
             ?? throw new IOException($"Could not create the {name} folder.");
         return DocumentsContract.GetDocumentId(created)!;
