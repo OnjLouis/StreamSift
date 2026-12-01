@@ -160,7 +160,7 @@ public sealed partial class MainActivity
             playback.SetUnderscoresAsSpaces(enabled);
             adapter.NotifyDataSetChanged();
         }));
-        AddHeading(content, "Favourites");
+        AddHeading(content, "Playlists and Favourites");
         content.AddView(Button("Choose StreamSift Files Folder", () => ChooseFavouriteFolder(shared: false)));
         content.AddView(Text("StreamSift looks for playlists in the Import folder when you return to the app."));
         content.AddView(Switch("Automatic favourites backups", FilesPreferences.AutomaticBackups, enabled =>
@@ -171,6 +171,8 @@ public sealed partial class MainActivity
             else FilesPreferences.QueueBackup(playback.Store);
         }));
         content.AddView(Text("Keeps recent copies of your playlists and their order in the Backups folder."));
+        content.AddView(Button("Choose Shared Favourites Folder", () => ChooseFavouriteFolder(shared: true)));
+        content.AddView(Button("Sync Favourites Now", () => _ = SyncFavouriteFolder()));
         AddHeading(content, "App Updates");
         content.AddView(Button("Check for Updates", () => _ = CheckForUpdateAsync()));
         AddHeading(content, "Support StreamSift");
@@ -377,10 +379,11 @@ public sealed partial class MainActivity
             slider.ContentDescription = $"{label}, {value}";
     }
 
-    private AlertDialog OpenPanel(string title, View contents, View returnFocus, bool showDone = true, bool scroll = true)
+    private AlertDialog OpenPanel(string title, View contents, View returnFocus, bool showDone = true, bool scroll = true,
+        string closeTitle = "Done")
     {
         var builder = new AlertDialog.Builder(this).SetTitle(title)!.SetView(scroll ? Scroll(contents) : contents)!;
-        if (showDone) builder.SetPositiveButton("Done", (_, _) => { });
+        if (showDone) builder.SetPositiveButton(closeTitle, (_, _) => { });
         var dialog = builder.Show()!;
         dialog.DismissEvent += (_, _) => RestorePanelFocus(returnFocus);
         return dialog;

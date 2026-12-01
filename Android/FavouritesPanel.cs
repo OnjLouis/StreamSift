@@ -32,14 +32,16 @@ public sealed partial class MainActivity
         {
             this.owner = owner;
             content = owner.PanelContent();
-            var controls = new LinearLayout(owner) { Orientation = Orientation.Horizontal };
+            var controls = new LinearLayout(owner) { Orientation = Orientation.Horizontal, BaselineAligned = false };
             var nowPlaying = new Button(owner) { Text = "Now Playing" };
+            nowPlaying.SetAllCaps(false);
+            nowPlaying.SetMinHeight(owner.Dp(48));
             nowPlaying.Click += (_, _) => owner.ShowNowPlaying(nowPlaying);
             edit = owner.Button("Edit", ToggleEditing);
             actions = owner.Button("Actions", OpenActions);
             actions.ContentDescription = "Favourites Actions";
-            foreach (var control in new[] { nowPlaying, edit, actions })
-                controls.AddView(control, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+            foreach (var control in new[] { actions, nowPlaying, edit })
+                controls.AddView(control, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, control == nowPlaying ? 1.35f : 1f));
             content.AddView(controls);
             empty = owner.Text("No favourites");
             content.AddView(empty);
@@ -55,7 +57,7 @@ public sealed partial class MainActivity
         internal void Show()
         {
             Refresh();
-            var dialog = owner.OpenPanel("Favourites", content, owner.favouritesButton, scroll: false);
+            var dialog = owner.OpenPanel("Favourites", content, owner.favouritesButton, scroll: false, closeTitle: "Close");
             owner.favouritesList = list;
             owner.refreshFavourites = Refresh;
             dialog.DismissEvent += (_, _) =>
@@ -80,7 +82,8 @@ public sealed partial class MainActivity
         {
             editing = !editing;
             selected.Clear();
-            edit.Text = editing ? "Done Editing" : "Edit";
+            edit.Text = editing ? "Done" : "Edit";
+            edit.ContentDescription = editing ? "Done Editing" : "Edit";
             actions.ContentDescription = editing ? "Edit Actions" : "Favourites Actions";
             Refresh();
         }
@@ -99,8 +102,6 @@ public sealed partial class MainActivity
                 if (entries.Length != 0)
                     choices.Add(("Export Favourites", () => owner.ChooseFavouriteDocument(export: true)));
                 choices.Add(("Restore Favourites Backup", owner.ChooseFavouriteBackup));
-                choices.Add(("Choose Shared Favourites Folder", () => owner.ChooseFavouriteFolder(shared: true)));
-                choices.Add(("Sync Favourites Now", () => _ = owner.SyncFavouriteFolder()));
                 ShowActions("Favourites Actions", choices);
                 return;
             }

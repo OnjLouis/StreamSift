@@ -40,9 +40,9 @@ Choose **Edit** to select favourites. All playlists expand while you edit. Activ
 
 Use **Info** on a result or favourite to read individual details and open its links. Activate the **Playing** or **Title** row to copy the displayed title. Use **Clear Results** next to the results controls to remove the displayed and saved list.
 
-On Android, open **Settings**, then **Favourites**, and choose **Choose StreamSift Files Folder**. Place M3U, M3U8 or PLS files in its **Import** folder. StreamSift imports new or changed playlists when you return to the app. Turn on **Automatic favourites backups** to keep up to 20 grouped snapshots in **Backups**. To replace your favourites, choose **Restore Favourites Backup** under **Favourites Actions**, then pick a backup and confirm.
+On Android, open **Settings → Playlists and Favourites** and choose **Choose StreamSift Files Folder**. Place M3U, M3U8 or PLS files in its **Import** folder. StreamSift imports new or changed playlists when you return to the app. Turn on **Automatic favourites backups** to keep up to 20 grouped snapshots in **Backups**. To replace your favourites, choose **Restore Favourites Backup** under **Favourites Actions**, then pick a backup and confirm.
 
-To sync with another device, choose **Choose Shared Favourites Folder** from **Favourites Actions** and select the same synced folder on both devices. Use **Sync Favourites Now** on the device you edited, wait for your folder provider to finish syncing, then run it on the other device. The first sync combines libraries. If there are changes on both devices, StreamSift asks before merging.
+To sync with another device, open **Settings → Playlists and Favourites** and choose **Choose Shared Favourites Folder**. Select the same synced folder on each device. Use **Sync Favourites Now** on the device you edited, wait for your folder provider to finish syncing, then run it on the other device. The first sync combines libraries. If there are changes on both devices, StreamSift asks before merging.
 
 Use **Favourites Actions** to import M3U, M3U8 or PLS files, or export **StreamSift Favourites.m3u8**. The exported playlist combines the groups into a single list for use on other devices and in other apps.
 
