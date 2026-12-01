@@ -206,7 +206,9 @@ public sealed partial class MainActivity
         content.AddView(details);
     }
 
-    private void ShowNowPlaying()
+    private void ShowNowPlaying() => ShowNowPlaying(nowPlaying);
+
+    private void ShowNowPlaying(View returnFocus)
     {
         if (panelStatus != null) return;
         var content = PanelContent();
@@ -264,7 +266,7 @@ public sealed partial class MainActivity
         content.AddView(Switch("Repeat current file", preferences.RepeatFile, value => preferences.RepeatFile = value));
         content.AddView(Switch("Auto-advance files", preferences.AutoAdvance, value => preferences.AutoAdvance = value));
 
-        var dialog = OpenPanel("Now Playing", content, nowPlaying);
+        var dialog = OpenPanel("Now Playing", content, returnFocus);
         dialog.DismissEvent += (_, _) =>
         {
             if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);

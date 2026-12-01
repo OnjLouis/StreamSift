@@ -23,56 +23,17 @@ public sealed partial class MainActivity
         (Resource.Id.download_result, "Download")
     ];
 
-    private (int Id, string Label)[] Actions(Station row)
+    private (int Id, string Label)[] Actions(Station row, bool includeFavourite = true)
     {
         var actions = row.IsTrack ? FileActions : FileActions[..^1];
         if (row.IsPodcastEpisode) actions = [.. actions, (Resource.Id.episode_details, "Episode Details")];
-        return SessionStore.CanSave(row) ? [.. actions, (Resource.Id.favourite_result,
+        return includeFavourite && SessionStore.CanSave(row) ? [.. actions, (Resource.Id.favourite_result,
             playback.Store.IsFavourite(row) ? "Remove from Favourites" : "Add to Favourites")] : actions;
     }
 
-    private void ShowFavourites()
+    private void ShowResultActions(Station row, bool includeFavourite = true)
     {
-        Station[] entries = playback.Store.ReadFavourites();
-        var content = PanelContent();
-        var list = new ListView(this) { ContentDescription = "Favourites", ItemsCanFocus = true };
-        var empty = Text("No favourites");
-        content.AddView(empty);
-        var playRandom = Button("Play Random", () => playback.PlayRandom(entries,
-            row => FocusPlayingRow(list, entries, row), fromFavourites: true));
-        playRandom.Enabled = entries.Length > 0;
-        content.AddView(playRandom);
-        var import = Button("Import Favourites", () => ChooseFavouriteDocument(export: false));
-        var export = Button("Export Favourites", () => ChooseFavouriteDocument(export: true));
-        import.TooltipText = "Adds entries from an M3U, M3U8 or PLS playlist.";
-        export.TooltipText = "Saves your favourites as an M3U8 playlist.";
-        export.Enabled = entries.Length > 0;
-        content.AddView(import);
-        content.AddView(export);
-        content.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
-        var items = new ResultAdapter(this, () => entries,
-            index => playback.Select(entries, index, fromFavourites: true));
-        list.Adapter = items;
-        list.EmptyView = empty;
-        var dialog = OpenPanel("Favourites", content, favouritesButton, scroll: false);
-        favouritesList = list;
-        refreshFavourites = () =>
-        {
-            entries = playback.Store.ReadFavourites();
-            playRandom.Enabled = entries.Length > 0;
-            export.Enabled = entries.Length > 0;
-            items.NotifyDataSetChanged();
-        };
-        dialog.DismissEvent += (_, _) =>
-        {
-            favouritesList = null;
-            refreshFavourites = null;
-        };
-    }
-
-    private void ShowResultActions(Station row)
-    {
-        var actions = Actions(row);
+        var actions = Actions(row, includeFavourite);
         new AlertDialog.Builder(this).SetTitle(preferences.DisplayName(row.Name))!
             .SetItems(actions.Select(action => action.Label).ToArray(), (_, args) => ResultAction(row, actions[args.Which].Id))!
             .SetNegativeButton("Cancel", (_, _) => { })!.Show();
@@ -196,12 +157,26 @@ public sealed partial class MainActivity
         // Match the provider's type for this extension so it preserves the filename.
         var playlistType = Android.Webkit.MimeTypeMap.Singleton?.GetMimeTypeFromExtension("m3u8") ?? "application/octet-stream";
         intent.SetType(export ? playlistType : "*/*");
-        if (export) intent.PutExtra(Intent.ExtraTitle, "Favourites.m3u8");
+        if (export) intent.PutExtra(Intent.ExtraTitle, SessionStore.FavouritesExportFilename);
         try { StartActivityForResult(intent, export ? ExportFavouritesDocument : ImportFavouritesDocument); }
         catch (ActivityNotFoundException) { ReportFavouriteTransfer("The file picker is unavailable."); }
     }
 
     private void RefreshOpenedFavourites() => refreshFavourites?.Invoke();
+
+    private string? FavouriteDocumentName(Android.Net.Uri document)
+    {
+        try
+        {
+            using var cursor = ContentResolver!.Query(document, [Android.Provider.IOpenableColumns.DisplayName],
+                null, null, null);
+            if (cursor != null && cursor.MoveToFirst() && cursor.GetString(0) is { Length: > 0 } name)
+                return name;
+        }
+        catch (Java.Lang.Exception) { }
+        var segment = document.LastPathSegment;
+        return Path.GetExtension(segment)?.ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls" ? segment : null;
+    }
 
     private void OfferSharedFavouritePlaylist(Intent intent)
     {
@@ -232,7 +207,8 @@ public sealed partial class MainActivity
 
             await using var input = ContentResolver!.OpenInputStream(document) ?? throw new IOException();
             var list = await FavouritePlaylist.ReadAsync(input, httpsOnly: true);
-            int added = playback.ImportFavourites(list.Stations);
+            string group = SessionStore.FavouriteGroupFromFilename(FavouriteDocumentName(document));
+            int added = playback.ImportFavourites(list.Stations, group);
             ReportFavouriteTransfer(FavouritePlaylist.ImportSummary(list, added));
         }
         catch (InvalidDataException error) { ReportFavouriteTransfer(error.Message); }
@@ -279,11 +255,13 @@ public sealed partial class MainActivity
         private Station? item;
         private int index;
         private bool markedPlaying;
+        private readonly bool includeFavourite;
 
-        internal ResultRow(MainActivity activity, Action<Station, int> select, Action<int>? remember) : base(activity)
+        internal ResultRow(MainActivity activity, Action<Station, int> select, Action<int>? remember, bool includeFavourite = true) : base(activity)
         {
             this.activity = activity;
             this.remember = remember;
+            this.includeFavourite = includeFavourite;
             Orientation = Orientation.Vertical;
             Clickable = Focusable = LongClickable = true;
             ImportantForAccessibility = ImportantForAccessibility.Yes;
@@ -301,7 +279,7 @@ public sealed partial class MainActivity
             {
                 if (item == null) return;
                 args.Handled = true;
-                activity.ShowResultActions(item);
+                activity.ShowResultActions(item, includeFavourite);
             };
         }
 
@@ -350,7 +328,7 @@ public sealed partial class MainActivity
             base.OnInitializeAccessibilityNodeInfo(node);
             if (node == null || item == null) return;
             node.ClassName = "android.widget.Button";
-            foreach (var action in activity.Actions(item))
+            foreach (var action in activity.Actions(item, includeFavourite))
                 node.AddAction(new AccessibilityNodeInfo.AccessibilityAction(action.Id,
                     new Java.Lang.String(action.Label)));
         }

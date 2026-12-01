@@ -147,6 +147,7 @@ internal static class MobilePlaybackChecks
         finally
         {
             File.Delete(Path.Combine(directory, "Favourites.json"));
+            File.Delete(Path.Combine(directory, "FavouriteLibrary.json"));
             File.Delete(Path.Combine(directory, "Place.json"));
             File.Delete(Path.Combine(directory, "Alarm.json"));
             File.Delete(Path.Combine(directory, "TrackPositions.json"));

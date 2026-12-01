@@ -23,13 +23,36 @@ internal sealed record SavedPlace(Guid ResultsId, ResultView View, Uri? Focus, S
 
 internal sealed record TrackPositionEntry(string Key, double Seconds);
 
+internal sealed record FavouriteGroup(string Key, Station[] Stations)
+{
+    internal const string SavedTitle = "Saved in StreamSift";
+    internal string Title => Key.Length == 0 ? SavedTitle : Key;
+}
+
+internal readonly record struct FavouriteItem(string Group, Uri Url);
+
+internal sealed record FavouriteRow(FavouriteGroup Group, int Index)
+{
+    internal bool IsHeader => Index < 0;
+    internal Station? Station => IsHeader ? null : Group.Stations[Index];
+    internal FavouriteItem Item => new(Group.Key, Group.Stations[Index].Url);
+
+    internal static FavouriteRow[] Visible(IEnumerable<FavouriteGroup> groups, IReadOnlySet<string> collapsed) =>
+        groups.SelectMany(group => (collapsed.Contains(group.Key) ? Enumerable.Empty<FavouriteRow>() :
+            Enumerable.Range(0, group.Stations.Length).Select(index => new FavouriteRow(group, index)))
+            .Prepend(new FavouriteRow(group, -1))).ToArray();
+}
+
 internal sealed class SessionStore(string directory)
 {
+    internal const string FavouritesExportFilename = "StreamSift Favourites.m3u8";
     private const int MaxResultsBytes = 4 * 1024 * 1024;
     private const int MaxPlaceBytes = 16 * 1024;
     private const string ResultsFile = "Results.json";
     private const string PlaceFile = "Place.json";
     private const string FavouritesFile = "Favourites.json";
+    private const string FavouriteLibraryFile = "FavouriteLibrary.json";
+    private const int MaxGroupName = 128;
     private const string AlarmFile = "Alarm.json";
     private const int MaxFavourites = FavouritePlaylist.MaxEntries;
     private const string TrackPositionsFile = "TrackPositions.json";
@@ -37,6 +60,8 @@ internal sealed class SessionStore(string directory)
     private const double MinimumTrackPosition = 1;
     private TrackPositionEntry[]? trackPositions;
     private SavedPlace? writtenPlace;
+    private FavouriteGroup[]? favouriteGroups;
+    private bool favouriteLibraryUnreadable;
     private Station[]? favourites;
 
     internal double TrackPosition(Station row) => TrackKey(row) is string key
@@ -87,34 +112,134 @@ internal sealed class SessionStore(string directory)
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    internal Station[] ReadFavourites() => favourites ??=
-        (Read(FavouritesFile, MaxResultsBytes, SessionJson.Default.StationArray) ?? [])
-            .Where(CanSave).DistinctBy(row => row.Url).Take(MaxFavourites).Select(WithoutScanTitle).ToArray();
+    internal FavouriteGroup[] ReadFavouriteGroups()
+    {
+        if (favouriteGroups != null) return favouriteGroups;
+
+        var saved = Read(FavouriteLibraryFile, MaxResultsBytes, SessionJson.Default.FavouriteGroupArray);
+        if (saved == null)
+        {
+            // Keep the old library available for rollback and convert it only on a successful edit.
+            favouriteLibraryUnreadable = File.Exists(Path.Combine(directory, FavouriteLibraryFile));
+            var legacy = Read(FavouritesFile, MaxResultsBytes, SessionJson.Default.StationArray) ?? [];
+            saved = [new FavouriteGroup("", legacy)];
+        }
+
+        int remaining = MaxFavourites;
+        var groups = new List<FavouriteGroup>();
+        foreach (var group in saved.Where(group => group is { Key: not null, Stations: not null })
+                     .GroupBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Key.Length > 0 && !SafeText(group.Key, MaxGroupName)) continue;
+            var entries = group.SelectMany(section => section.Stations).Where(CanSave)
+                .DistinctBy(row => row.Url).Take(remaining).Select(WithoutScanTitle).ToArray();
+            if (entries.Length > 0) groups.Add(new(group.Key, entries));
+            remaining -= entries.Length;
+            if (remaining == 0) break;
+        }
+        return favouriteGroups = groups.OrderBy(group => group.Key.Length != 0).ToArray();
+    }
+
+    internal Station[] ReadFavourites() => favourites ??= ReadFavouriteGroups()
+        .SelectMany(group => group.Stations).DistinctBy(row => row.Url).ToArray();
 
     internal bool IsFavourite(Station row) => ReadFavourites().Any(item => item.Url == row.Url);
+
+    internal static string FavouriteGroupFromFilename(string? filename)
+    {
+        string? key = Path.GetFileNameWithoutExtension(filename)?.Trim();
+        return SafeText(key, MaxGroupName) && !string.Equals(key, FavouriteGroup.SavedTitle, StringComparison.OrdinalIgnoreCase)
+            ? key! : "Imported Playlists";
+    }
 
     internal bool SetFavourite(Station row, bool enabled)
     {
         if (!CanSave(row)) return false;
-        var current = ReadFavourites();
-        if (IsFavourite(row) == enabled) return true;
-        if (enabled && current.Length >= MaxFavourites) return false;
-        Station[] updated = enabled ? [.. current, WithoutScanTitle(row)] : current.Where(item => item.Url != row.Url).ToArray();
-        if (!Write(FavouritesFile, updated, MaxResultsBytes, SessionJson.Default.StationArray)) return false;
-        favourites = updated;
-        return true;
+        bool exists = IsFavourite(row);
+        if (exists == enabled) return !favouriteLibraryUnreadable;
+        if (enabled)
+        {
+            try { return ImportFavourites([row]) == 1; }
+            catch (IOException) { return false; }
+        }
+        return SaveFavouriteGroups(ReadFavouriteGroups().Select(group =>
+            group with { Stations = group.Stations.Where(item => item.Url != row.Url).ToArray() }));
     }
 
-    internal int ImportFavourites(IEnumerable<Station> incoming)
+    internal int ImportFavourites(IEnumerable<Station> incoming, string groupKey = "")
     {
-        var current = ReadFavourites();
-        var updated = current.Concat(incoming.Where(CanSave).Select(WithoutScanTitle))
-            .DistinctBy(row => row.Url).Take(MaxFavourites).ToArray();
-        if (updated.Length == current.Length) return 0;
-        if (!Write(FavouritesFile, updated, MaxResultsBytes, SessionJson.Default.StationArray))
-            throw new IOException("Favourites could not be saved.");
-        favourites = updated;
-        return updated.Length - current.Length;
+        if (groupKey.Length != 0 && !SafeText(groupKey, MaxGroupName))
+            throw new ArgumentException("The playlist name is invalid.", nameof(groupKey));
+
+        var current = ReadFavouriteGroups();
+        if (favouriteLibraryUnreadable) throw new IOException("Favourites could not be read.");
+        int groupIndex = Array.FindIndex(current, group => group.Key.Equals(groupKey, StringComparison.OrdinalIgnoreCase));
+        var entries = groupIndex < 0 ? [] : current[groupIndex].Stations;
+        int remaining = MaxFavourites - current.Sum(group => group.Stations.Length);
+        var seen = entries.Select(row => row.Url).ToHashSet();
+        var added = incoming.Where(row => CanSave(row) && seen.Add(row.Url)).Take(remaining).Select(WithoutScanTitle).ToArray();
+        if (added.Length == 0) return 0;
+        bool saved = groupIndex < 0
+            ? SaveFavouriteGroups(current.Append(new FavouriteGroup(groupKey, added)))
+            : ReplaceFavouriteGroup(groupIndex, [.. entries, .. added]);
+        return saved ? added.Length : throw new IOException("Favourites could not be saved.");
+    }
+
+    internal bool RenameFavourite(FavouriteItem item, string? name)
+    {
+        name = name?.Trim();
+        if (!SafeText(name, 512)) return false;
+        var (group, index) = FindFavouriteItem(item);
+        if (index < 0) return false;
+        var updated = (Station[])ReadFavouriteGroups()[group].Stations.Clone();
+        updated[index] = updated[index] with { Name = name! };
+        return ReplaceFavouriteGroup(group, updated);
+    }
+
+    internal bool CanMoveFavourite(FavouriteItem item, int direction)
+    {
+        var (group, index) = FindFavouriteItem(item);
+        return direction is -1 or 1 && index >= 0 &&
+            (uint)(index + direction) < (uint)ReadFavouriteGroups()[group].Stations.Length;
+    }
+
+    internal bool MoveFavourite(FavouriteItem item, int direction)
+    {
+        if (!CanMoveFavourite(item, direction)) return false;
+        var (group, index) = FindFavouriteItem(item);
+        var updated = (Station[])ReadFavouriteGroups()[group].Stations.Clone();
+        (updated[index], updated[index + direction]) = (updated[index + direction], updated[index]);
+        return ReplaceFavouriteGroup(group, updated);
+    }
+
+    internal bool RemoveFavouriteItems(IReadOnlySet<FavouriteItem> selected) => SaveFavouriteGroups(
+        ReadFavouriteGroups().Select(group => group with
+        {
+            Stations = group.Stations.Where(row => !selected.Contains(new(group.Key, row.Url))).ToArray()
+        }));
+
+    private (int Group, int Index) FindFavouriteItem(FavouriteItem item)
+    {
+        var groups = ReadFavouriteGroups();
+        int group = Array.FindIndex(groups, value => value.Key == item.Group);
+        return (group, group < 0 ? -1 : Array.FindIndex(groups[group].Stations, row => row.Url == item.Url));
+    }
+
+    private bool ReplaceFavouriteGroup(int index, Station[] stations)
+    {
+        var updated = (FavouriteGroup[])ReadFavouriteGroups().Clone();
+        updated[index] = updated[index] with { Stations = stations };
+        return SaveFavouriteGroups(updated);
+    }
+
+    private bool SaveFavouriteGroups(IEnumerable<FavouriteGroup> groups)
+    {
+        var updated = groups.Where(group => group.Stations.Length > 0).OrderBy(group => group.Key.Length != 0).ToArray();
+        if (favouriteLibraryUnreadable || !Write(FavouriteLibraryFile, updated, MaxResultsBytes, SessionJson.Default.FavouriteGroupArray))
+            return false;
+        favouriteGroups = updated;
+        favourites = null;
+        return true;
     }
 
     internal SavedResults? ReadResults()
@@ -220,5 +345,6 @@ internal sealed class SessionStore(string directory)
 [JsonSerializable(typeof(SavedPlace))]
 [JsonSerializable(typeof(TrackPositionEntry[]))]
 [JsonSerializable(typeof(Station[]))]
+[JsonSerializable(typeof(FavouriteGroup[]))]
 [JsonSerializable(typeof(RadioAlarm))]
 internal sealed partial class SessionJson : JsonSerializerContext;

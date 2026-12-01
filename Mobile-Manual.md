@@ -32,7 +32,13 @@ Use **Sleep Timer** on iPhone or **Timers** on Android to set a duration. The pl
 
 Use a result’s accessibility actions in VoiceOver or TalkBack to add it to **Favourites** or copy its address. **Open in Browser** opens the source page or the audio address. Touch and hold a result to open its menu. Android also offers **Download** for finite audio files.
 
-Open **Favourites** from the toolbar to play saved items or pick one at random. Use the menu there to import M3U, M3U8 or PLS playlists and export an M3U8 playlist. Import keeps your saved items and skips duplicates. You can move a favourites list between StreamSift on your phone and desktop.
+Open **Favourites** from the toolbar. Items you add in the app appear under **Saved in StreamSift**. Imported playlists appear under the file name. Importing another playlist with the same name adds its new entries to that group. Activate a group's heading to expand or collapse it.
+
+Choose a favourite to play it within its group, or use **Favourites Actions** to play a random item from the whole library. **Now Playing** opens the player without closing Favourites.
+
+Choose **Edit** and select one or more favourites. Open **Edit Actions** to delete the selection. With one favourite selected, you can also rename it or move it up or down within its group.
+
+Use **Favourites Actions** to import M3U, M3U8 or PLS files, or export **StreamSift Favourites.m3u8**. The exported playlist combines the groups into a single list for use on other devices and in other apps.
 
 ## Settings and appearance
 
