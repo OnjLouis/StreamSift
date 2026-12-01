@@ -187,21 +187,34 @@ internal sealed partial class MainWindow
         else UpdateSelection();
     }
 
-    private async Task SyncSharedFavourites(Gtk.Window parent, bool chooseFolder)
+    private string PlaylistsAndFavouritesFolder => favourites.FolderForPlaylistsAndFavourites(preferences.ExportFolder);
+
+    private async Task ChangePlaylistsAndFavouritesFolder(Gtk.Window parent, bool useDefault)
     {
         if (syncingFavourites) return;
         syncingFavourites = true;
         try
         {
-            var settings = favourites.SharedFolder;
-            if (chooseFolder || settings == null)
-            {
-                var folder = await Files.FolderAsync(parent, "Choose Shared Favourites Folder", settings?.Folder);
-                if (folder == null || closing) return;
-                if (folder != settings?.Folder) favourites.SetSharedFolder(settings = new(folder, null));
-            }
+            var folder = useDefault ? LinuxPaths.DefaultPlaylistFolder :
+                await Files.FolderAsync(parent, "Choose Playlists and Favourites Folder", PlaylistsAndFavouritesFolder);
+            if (folder != null && !closing && folder != favourites.SharedFolder?.Folder)
+                favourites.SetSharedFolder(new(folder, null));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (!closing) await Dialogs.TextAsync(parent.Visible ? parent : Window, "Playlists and Favourites", error.Message);
+        }
+        finally { syncingFavourites = false; }
+    }
 
-            var location = settings!;
+    private async Task SyncSharedFavourites(Gtk.Window parent)
+    {
+        if (syncingFavourites) return;
+        syncingFavourites = true;
+        try
+        {
+            var location = favourites.SharedFolder ?? new SharedFolderSettings(PlaylistsAndFavouritesFolder, null);
+            if (location.Folder == LinuxPaths.DefaultPlaylistFolder) Directory.CreateDirectory(location.Folder);
             var groups = favourites.Groups;
             Task<SharedFavouriteResult> Sync(bool merge) =>
                 Task.Run(() => SharedFavouriteFolder.Sync(location.Folder, groups, location.Checkpoint, merge));
@@ -246,7 +259,7 @@ internal sealed partial class MainWindow
 
     private Task ImportFavourites() => Modal(async () =>
     {
-        var path = await Files.OpenAsync(Window, "Import Favourites", null, Files.FavouriteImportFilters());
+        var path = await Files.OpenAsync(Window, "Import Favourites", PlaylistsAndFavouritesFolder, Files.FavouriteImportFilters());
         if (path == null) return;
         try
         {
@@ -267,7 +280,7 @@ internal sealed partial class MainWindow
 
     private void ExportFavourites() => _ = Modal(async () =>
     {
-        var path = await Files.SaveAsync(Window, "Export Favourites", null, "StreamSift Favourites.m3u8",
+        var path = await Files.SaveAsync(Window, "Export Favourites", PlaylistsAndFavouritesFolder, "StreamSift Favourites.m3u8",
             Files.PlaylistFilters(includeM3u: true));
         if (path == null) return;
         await SafeActionAsync(() =>

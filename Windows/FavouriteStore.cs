@@ -14,6 +14,8 @@ internal sealed class FavouriteStore
     internal SharedFavouriteGroup[] Groups { get; private set; }
     internal SharedFolderSettings? SharedFolder { get; private set; }
 
+    internal string FolderForPlaylistsAndFavourites(string fallback) => SharedFolder?.Folder ?? fallback;
+
     internal FavouriteStore(string? directory)
     {
         this.directory = directory;

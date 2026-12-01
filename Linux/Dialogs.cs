@@ -212,7 +212,7 @@ internal static class Dialogs
     }
 
     internal static Task<Preferences?> PreferencesAsync(Gtk.Window owner, Preferences current,
-        Func<Gtk.Window, bool, Task> syncFavourites)
+        Func<string> currentFolder, Func<Gtk.Window, bool, Task> changeFolder, Func<Gtk.Window, Task> syncFavourites)
     {
         var dialog = new ModalDialog<Preferences?>(owner, "StreamSift Preferences", 520);
         var sounds = Gtk.CheckButton.NewWithMnemonic("_Search sounds");
@@ -230,10 +230,10 @@ internal static class Dialogs
         customPath.Hexpand = true;
         var choosePlayer = Gtk.Button.NewWithMnemonic("Choose pla_yer...");
         var folder = Gtk.Entry.New();
-        folder.SetText(current.PlaylistFolder ?? "");
-        folder.SetPlaceholderText(LinuxPaths.DefaultPlaylistFolder);
+        folder.SetText(currentFolder());
+        folder.Editable = false;
         folder.Hexpand = true;
-        var browse = Gtk.Button.NewWithMnemonic("_Browse...");
+        var browse = Gtk.Button.NewWithMnemonic("Choose P_laylists and Favourites Folder...");
         var defaults = Gtk.Button.NewWithMnemonic("Use _default folder");
         var error = Gtk.Label.New("");
         error.Xalign = 0;
@@ -257,19 +257,16 @@ internal static class Dialogs
         var playlists = Gtk.Grid.New();
         playlists.RowSpacing = grid.RowSpacing;
         playlists.ColumnSpacing = grid.ColumnSpacing;
-        playlists.Attach(ModalDialog<Preferences?>.Caption("_Playlist folder:", folder), 0, 0, 1, 1);
+        playlists.Attach(ModalDialog<Preferences?>.Caption("Playlists and favourites _folder:", folder), 0, 0, 1, 1);
         playlists.Attach(folder, 1, 0, 1, 1);
-        playlists.Attach(browse, 2, 0, 1, 1);
-        playlists.Attach(defaults, 1, 1, 2, 1);
-        var shared = Gtk.Button.NewWithMnemonic("_Choose Shared Favourites Folder...");
+        playlists.Attach(browse, 1, 1, 1, 1);
+        playlists.Attach(defaults, 1, 2, 1, 1);
         var sync = Gtk.Button.NewWithMnemonic("_Sync Favourites Now");
-        shared.SetTooltipText("Choose the same folder on each device that shares your favourites.");
+        browse.SetTooltipText("Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately.");
         sync.SetTooltipText("Exchange changes with other devices using the shared folder.");
-        playlists.Attach(shared, 1, 2, 2, 1);
-        playlists.Attach(sync, 1, 3, 2, 1);
+        playlists.Attach(sync, 1, 3, 1, 1);
         tabs.AppendPage(playlists, Gtk.Label.New("Playlists and Favourites"));
-        shared.OnClicked += async (_, _) => await syncFavourites(dialog.Window, true);
-        sync.OnClicked += async (_, _) => await syncFavourites(dialog.Window, false);
+        sync.OnClicked += async (_, _) => await syncFavourites(dialog.Window);
         var updates = Gtk.Box.New(Gtk.Orientation.Vertical, 8);
         var check = Gtk.CheckButton.NewWithMnemonic("Check for updates at _startup");
         check.Active = current.CheckForUpdates;
@@ -291,9 +288,14 @@ internal static class Dialogs
         };
         browse.OnClicked += async (_, _) =>
         {
-            if (await Files.FolderAsync(dialog.Window, "Choose playlist folder", current.ExportFolder) is string path) folder.SetText(path);
+            await changeFolder(dialog.Window, false);
+            folder.SetText(currentFolder());
         };
-        defaults.OnClicked += (_, _) => folder.SetText("");
+        defaults.OnClicked += async (_, _) =>
+        {
+            await changeFolder(dialog.Window, true);
+            folder.SetText(currentFolder());
+        };
         dialog.AddButton("_OK", () =>
         {
             try
@@ -311,7 +313,6 @@ internal static class Dialogs
                 dialog.Finish(current with
                 {
                     SearchSounds = sounds.Active,
-                    PlaylistFolder = Preferences.NormalizeFolder(folder.GetText()),
                     AutomaticFallback = fallback.Active,
                     MediaPlayer = choice,
                     CustomPlayerPath = customValue,

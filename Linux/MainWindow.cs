@@ -942,9 +942,9 @@ internal sealed partial class MainWindow
     private void Export(Station[] stations) => _ = Modal(async () =>
     {
         if (stations.Length == 0) return;
-        try { Directory.CreateDirectory(preferences.ExportFolder); }
+        try { Directory.CreateDirectory(PlaylistsAndFavouritesFolder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        var path = await Files.SaveAsync(Window, "Save playlist", preferences.ExportFolder,
+        var path = await Files.SaveAsync(Window, "Save playlist", PlaylistsAndFavouritesFolder,
             PlaylistFile.SuggestedName(stations) + ".m3u8", Files.PlaylistFilters(includeM3u: false));
         if (path == null) return;
         if (!Path.HasExtension(path)) path += ".m3u8";
@@ -957,8 +957,8 @@ internal sealed partial class MainWindow
 
     private void OpenPlaylistFolder() => SafeAction(() =>
     {
-        Directory.CreateDirectory(preferences.ExportFolder);
-        Launch(Players.Open(preferences.ExportFolder));
+        Directory.CreateDirectory(PlaylistsAndFavouritesFolder);
+        Launch(Players.Open(PlaylistsAndFavouritesFolder));
     });
 
     private void Preview() => Play(SelectedStreams());
@@ -1004,7 +1004,7 @@ internal sealed partial class MainWindow
         if (stations.Length == 0) return;
         SafeAction(() =>
         {
-            var path = PlaylistFile.SaveNew(preferences.ExportFolder, stations);
+            var path = PlaylistFile.SaveNew(PlaylistsAndFavouritesFolder, stations);
             ReportSavedPlaylist(path, stations.Length);
             try { Launch(Players.Open(path)); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
@@ -1091,7 +1091,8 @@ internal sealed partial class MainWindow
 
     private void ShowPreferences() => _ = Modal(async () =>
     {
-        if (await Dialogs.PreferencesAsync(Window, preferences, SyncSharedFavourites) is not Preferences chosen) return;
+        if (await Dialogs.PreferencesAsync(Window, preferences, () => PlaylistsAndFavouritesFolder,
+                ChangePlaylistsAndFavouritesFolder, SyncSharedFavourites) is not Preferences chosen) return;
         await SafeActionAsync(() =>
         {
             if (persist) chosen.Save(LinuxPaths.UserDirectory);
