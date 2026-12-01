@@ -12,6 +12,7 @@
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
