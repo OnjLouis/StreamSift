@@ -52,6 +52,8 @@ When you import a playlist exported by StreamSift, only addresses missing from a
 
 ## Settings and appearance
 
+**Open Manual** is the first button in Settings on iPhone and Android.
+
 Under **Display**, choose **System**, **Light**, or **Dark**. **System** follows your phone’s appearance. You can also display underscores as spaces in result names. **Search Feedback** controls sounds and haptics.
 
 Under **About**, expand **About StreamSift** to find the developer credit, app version and build number. **Privacy** explains what the app stores on your phone and what it sends when you search or play audio.

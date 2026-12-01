@@ -104,6 +104,7 @@ public sealed partial class MainActivity
     private void ShowSettings()
     {
         var content = PanelContent();
+        content.AddView(Button("Open Manual", () => OpenWebPage(MobileAbout.ManualUrl)));
         AddHeading(content, "Search Feedback");
         content.AddView(Text("Choose how StreamSift signals search progress and results."));
         content.AddView(Switch("Search sounds", preferences.Sounds, enabled =>
@@ -175,8 +176,6 @@ public sealed partial class MainActivity
         AddHeading(content, "Support StreamSift");
         content.AddView(Button("Donate", () =>
             OpenWebPage("https://onj.me/donate")));
-        AddHeading(content, "Help");
-        content.AddView(Button("Open Manual", () => OpenWebPage(MobileAbout.ManualUrl)));
         AddHeading(content, "About");
         AddAbout(content);
         content.AddView(Button("Privacy", () => new AlertDialog.Builder(this).SetTitle("Privacy")!
