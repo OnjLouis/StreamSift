@@ -3,6 +3,7 @@ namespace StreamSift;
 internal sealed partial class MainWindow
 {
     private readonly FavouriteStore favourites;
+    private bool syncingFavourites;
     private readonly Gtk.ListBox favouritePlaylists = Gtk.ListBox.New();
     private readonly Gtk.MenuButton playlistActions = Gtk.MenuButton.New();
     private Gtk.Box playlistPanel = null!;
@@ -184,6 +185,55 @@ internal sealed partial class MainWindow
             if (hadFocus && visibleResults.Length == 0) status.GrabFocus();
         }
         else UpdateSelection();
+    }
+
+    private async Task SyncSharedFavourites(Gtk.Window parent, bool chooseFolder)
+    {
+        if (syncingFavourites) return;
+        syncingFavourites = true;
+        try
+        {
+            var settings = favourites.SharedFolder;
+            if (chooseFolder || settings == null)
+            {
+                var folder = await Files.FolderAsync(parent, "Choose Shared Favourites Folder", settings?.Folder);
+                if (folder == null || closing) return;
+                if (folder != settings?.Folder) favourites.SetSharedFolder(settings = new(folder, null));
+            }
+
+            var location = settings!;
+            var groups = favourites.Groups;
+            Task<SharedFavouriteResult> Sync(bool merge) =>
+                Task.Run(() => SharedFavouriteFolder.Sync(location.Folder, groups, location.Checkpoint, merge));
+            SharedFavouriteResult synced;
+            try { synced = await Sync(false); }
+            catch (SharedFavouriteConflictException)
+            {
+                if (closing || !await Dialogs.TextAsync(parent.Visible ? parent : Window,
+                        "Favourites Changed on More Than One Device",
+                        "Merge the copies to keep entries from each device. Where an entry is in both copies, this device’s name and order take priority. A deleted entry may return.",
+                        primaryAction: "_Merge and Sync", cancelByDefault: true)) return;
+                if (!ReferenceEquals(groups, favourites.Groups))
+                    throw new IOException("Favourites changed during sync. Run sync again.");
+                synced = await Sync(true);
+            }
+            if (closing) return;
+            if (!ReferenceEquals(groups, favourites.Groups))
+                throw new IOException("Favourites changed during sync. Run sync again to reconcile both copies.");
+            if (!SharedFavouriteFolder.Matches(groups, synced.Checkpoint))
+            {
+                favourites.ApplyShared(synced.Groups);
+                RefreshFavourites();
+            }
+            favourites.SetSharedFolder(location with { Checkpoint = synced.Checkpoint });
+            SetStatus("Favourites synced.");
+            await Dialogs.TextAsync(parent.Visible ? parent : Window, "Shared Favourites", "Favourites synced.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            if (!closing) await Dialogs.TextAsync(parent.Visible ? parent : Window, "Shared Favourites", error.Message);
+        }
+        finally { syncingFavourites = false; }
     }
 
     private void PlayRandom()

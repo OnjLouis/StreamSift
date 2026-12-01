@@ -1091,7 +1091,7 @@ internal sealed partial class MainWindow
 
     private void ShowPreferences() => _ = Modal(async () =>
     {
-        if (await Dialogs.PreferencesAsync(Window, preferences) is not Preferences chosen) return;
+        if (await Dialogs.PreferencesAsync(Window, preferences, SyncSharedFavourites) is not Preferences chosen) return;
         await SafeActionAsync(() =>
         {
             if (persist) chosen.Save(LinuxPaths.UserDirectory);

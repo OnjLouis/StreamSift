@@ -211,7 +211,8 @@ internal static class Dialogs
         return dialog.ShowAsync(selectedRow ?? (Gtk.Widget)list);
     }
 
-    internal static Task<Preferences?> PreferencesAsync(Gtk.Window owner, Preferences current)
+    internal static Task<Preferences?> PreferencesAsync(Gtk.Window owner, Preferences current,
+        Func<Gtk.Window, bool, Task> syncFavourites)
     {
         var dialog = new ModalDialog<Preferences?>(owner, "StreamSift Preferences", 520);
         var sounds = Gtk.CheckButton.NewWithMnemonic("_Search sounds");
@@ -249,14 +250,26 @@ internal static class Dialogs
         grid.Attach(ModalDialog<Preferences?>.Caption("C_ustom player:", customPath), 0, 3, 1, 1);
         grid.Attach(customPath, 1, 3, 1, 1);
         grid.Attach(choosePlayer, 2, 3, 1, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("_Playlist folder:", folder), 0, 4, 1, 1);
-        grid.Attach(folder, 1, 4, 1, 1);
-        grid.Attach(browse, 2, 4, 1, 1);
-        grid.Attach(defaults, 1, 5, 2, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 6, 1, 1);
-        grid.Attach(theme, 1, 6, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 4, 1, 1);
+        grid.Attach(theme, 1, 4, 2, 1);
         var tabs = Gtk.Notebook.New();
         tabs.AppendPage(grid, Gtk.Label.New("General"));
+        var playlists = Gtk.Grid.New();
+        playlists.RowSpacing = grid.RowSpacing;
+        playlists.ColumnSpacing = grid.ColumnSpacing;
+        playlists.Attach(ModalDialog<Preferences?>.Caption("_Playlist folder:", folder), 0, 0, 1, 1);
+        playlists.Attach(folder, 1, 0, 1, 1);
+        playlists.Attach(browse, 2, 0, 1, 1);
+        playlists.Attach(defaults, 1, 1, 2, 1);
+        var shared = Gtk.Button.NewWithMnemonic("_Choose Shared Favourites Folder...");
+        var sync = Gtk.Button.NewWithMnemonic("_Sync Favourites Now");
+        shared.SetTooltipText("Choose the same folder on each device that shares your favourites.");
+        sync.SetTooltipText("Exchange changes with other devices using the shared folder.");
+        playlists.Attach(shared, 1, 2, 2, 1);
+        playlists.Attach(sync, 1, 3, 2, 1);
+        tabs.AppendPage(playlists, Gtk.Label.New("Playlists and Favourites"));
+        shared.OnClicked += async (_, _) => await syncFavourites(dialog.Window, true);
+        sync.OnClicked += async (_, _) => await syncFavourites(dialog.Window, false);
         var updates = Gtk.Box.New(Gtk.Orientation.Vertical, 8);
         var check = Gtk.CheckButton.NewWithMnemonic("Check for updates at _startup");
         check.Active = current.CheckForUpdates;
