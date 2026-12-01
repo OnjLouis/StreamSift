@@ -159,6 +159,17 @@ public sealed partial class MainActivity
             playback.SetUnderscoresAsSpaces(enabled);
             adapter.NotifyDataSetChanged();
         }));
+        AddHeading(content, "Favourites");
+        content.AddView(Button("Choose StreamSift Files Folder", () => ChooseFavouriteFolder(shared: false)));
+        content.AddView(Text("StreamSift looks for playlists in the Import folder when you return to the app."));
+        content.AddView(Switch("Automatic favourites backups", FilesPreferences.AutomaticBackups, enabled =>
+        {
+            FilesPreferences.AutomaticBackups = enabled;
+            if (!enabled) return;
+            if (FilesPreferences.Location(FavouriteFiles.LocalFolder) == null) ChooseFavouriteFolder(shared: false);
+            else FilesPreferences.QueueBackup(playback.Store);
+        }));
+        content.AddView(Text("Keeps recent copies of your playlists and their order in the Backups folder."));
         AddHeading(content, "App Updates");
         content.AddView(Button("Check for Updates", () => _ = CheckForUpdateAsync()));
         AddHeading(content, "Support StreamSift");

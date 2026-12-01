@@ -36,7 +36,15 @@ internal static class SharedFavouritesChecks
                 "Merging retains both independently added favourites.");
             Check(SharedFavouriteFolder.ReadCheckpoint(SharedFavouriteFolder.WriteCheckpoint(b.Checkpoint)) == b.Checkpoint,
                 "The device checkpoint can be restored after a restart.");
-            return 8;
+            string sharedFolder = Path.Combine(root, SharedFavouriteFolder.FolderName);
+            var documents = Directory.EnumerateFiles(sharedFolder, "*.json").Select(path =>
+                (Path.GetFileName(path), (Func<Stream>)(() => new ProviderStream(File.ReadAllBytes(path)))));
+            var edited = SharedFavouriteFolder.Sync(documents, (name, data) => File.WriteAllBytes(Path.Combine(sharedFolder, name), data),
+                [.. b.Groups, new("Android", [second])], b.Checkpoint);
+            var pulled = SharedFavouriteFolder.Sync(root, b.Groups, b.Checkpoint);
+            Check(pulled.Checkpoint == edited.Checkpoint && pulled.Groups.Last().Stations.SequenceEqual([second]),
+                "A non-seekable document provider reads the desktop history and publishes a compatible revision.");
+            return 9;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -50,5 +58,11 @@ internal static class SharedFavouritesChecks
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class ProviderStream(byte[] data) : MemoryStream(data, writable: false)
+    {
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
     }
 }

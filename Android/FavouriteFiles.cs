@@ -1,0 +1,283 @@
+using Android.App;
+using Android.Content;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using AndroidUri = Android.Net.Uri;
+
+namespace StreamSift.Mobile;
+
+internal sealed class FavouriteFiles(Context context)
+{
+    internal const string LocalFolder = "FilesFolder";
+    internal const string SharedFolder = "SharedFolder";
+    private const string SharedCheckpoint = "SharedCheckpoint";
+    private const string BackupsKey = "AutomaticBackups";
+    private readonly ISharedPreferences settings = context.GetSharedPreferences("FavouriteFiles", FileCreationMode.Private)!;
+    private readonly object backupLock = new();
+    private (string Folder, byte[] Contents)? pendingBackup;
+    private bool backingUp;
+
+    internal string? Location(string key) => settings.GetString(key, null);
+    internal string? Checkpoint => settings.GetString(SharedCheckpoint, null);
+    internal bool AutomaticBackups
+    {
+        get => settings.GetBoolean(BackupsKey, false);
+        set => settings.Edit()!.PutBoolean(BackupsKey, value)!.Apply();
+    }
+
+    internal void Remember(string key, AndroidUri tree, ActivityFlags flags)
+    {
+        string value = tree.ToString()!;
+        if (value == Location(key)) return;
+        var permission = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
+        if ((flags & permission) != permission || context.ContentResolver == null)
+            throw new IOException("Choose a folder where StreamSift can read and save files.");
+        context.ContentResolver.TakePersistableUriPermission(tree, permission);
+        using var change = settings.Edit()!;
+        change.PutString(key, value);
+        if (key == SharedFolder) change.Remove(SharedCheckpoint);
+        change.Apply();
+    }
+
+    internal void SetCheckpoint(SharedFavouriteCheckpoint checkpoint) =>
+        settings.Edit()!.PutString(SharedCheckpoint, SharedFavouriteFolder.WriteCheckpoint(checkpoint))!.Apply();
+
+    internal FavouriteDocumentTree OpenTree(string folder) => new(
+        context.ContentResolver ?? throw new IOException("Files is unavailable."),
+        AndroidUri.Parse(folder) ?? throw new IOException("Choose the folder again to renew access."));
+
+    internal string ImportReceipt(string folder, string id) =>
+        "Imported-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder + "\n" + id)));
+
+    internal string? Imported(string receipt) => settings.GetString(receipt, null);
+    internal void RememberImport(string receipt, string digest) =>
+        settings.Edit()!.PutString(receipt, digest)!.Apply();
+
+    internal void QueueBackup(SessionStore store)
+    {
+        if (!AutomaticBackups || Location(LocalFolder) is not { } folder ||
+            store.CaptureFavouriteBackup() is not { } data) return;
+        lock (backupLock)
+        {
+            pendingBackup = (folder, data);
+            if (backingUp) return;
+            backingUp = true;
+        }
+        _ = Task.Run(WriteBackups);
+    }
+
+    private void WriteBackups()
+    {
+        while (true)
+        {
+            (string Folder, byte[] Contents) snapshot;
+            lock (backupLock)
+            {
+                if (pendingBackup is not { } pending)
+                {
+                    backingUp = false;
+                    return;
+                }
+                snapshot = pending;
+                pendingBackup = null;
+            }
+            try
+            {
+                var folder = OpenTree(snapshot.Folder);
+                var backups = folder.Folder("Backups");
+                folder.Write(backups, SessionStore.FavouriteBackupName(), snapshot.Contents);
+                foreach (var old in folder.Children(backups).Where(item => !item.IsFolder &&
+                    SessionStore.IsFavouriteBackupName(item.Name)).OrderByDescending(item => item.Name, StringComparer.Ordinal)
+                    .Skip(SessionStore.FavouriteBackupLimit))
+                    folder.Delete(old);
+            }
+            catch (Exception error) when (IsFileError(error))
+            {
+                settings.Edit()!.PutBoolean("BackupFailed", true)!.Apply();
+            }
+        }
+    }
+
+    internal bool TakeBackupFailure()
+    {
+        bool failed = settings.GetBoolean("BackupFailed", false);
+        if (failed) settings.Edit()!.Remove("BackupFailed")!.Apply();
+        return failed;
+    }
+
+    internal static bool IsFileError(Exception error) => error is IOException or UnauthorizedAccessException or
+        InvalidDataException or JsonException or Java.Lang.Exception;
+}
+
+public sealed partial class MainActivity
+{
+    private const int LocalFavouriteFolder = 711, SharedFavouriteFolderPick = 712, FavouriteBackupDocument = 713;
+    private bool importingFolder, syncingFavouriteFolder;
+    private FavouriteFiles FilesPreferences => playback.FavouriteFiles;
+
+    private void ChooseFavouriteFolder(bool shared)
+    {
+        if (syncingFavouriteFolder || importingFolder) return;
+        using var picker = new Intent(Intent.ActionOpenDocumentTree);
+        picker.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission |
+            ActivityFlags.GrantPersistableUriPermission);
+        try { StartActivityForResult(picker, shared ? SharedFavouriteFolderPick : LocalFavouriteFolder); }
+        catch (ActivityNotFoundException) { ShowFavouriteImportReport("Favourites Folder", "No Files provider is available."); }
+    }
+
+    private void ChooseFavouriteBackup()
+    {
+        using var picker = new Intent(Intent.ActionOpenDocument).SetType("*/*")!;
+        picker.AddCategory(Intent.CategoryOpenable);
+        try { StartActivityForResult(picker, FavouriteBackupDocument); }
+        catch (ActivityNotFoundException) { ShowFavouriteImportReport("Restore Favourites", "No Files provider is available."); }
+    }
+
+    private async Task UseFavouriteFolder(int request, Intent? response)
+    {
+        if (response?.Data is not { } tree) return;
+        if (request == FavouriteBackupDocument)
+        {
+            await OfferRestoreBackup(tree);
+            return;
+        }
+        bool shared = request == SharedFavouriteFolderPick;
+        try
+        {
+            FilesPreferences.Remember(shared ? FavouriteFiles.SharedFolder : FavouriteFiles.LocalFolder, tree, response.Flags);
+            if (shared) await SyncFavouriteFolder();
+            else
+            {
+                playback.FavouriteFiles.QueueBackup(playback.Store);
+                await ImportFavouriteFolder();
+            }
+        }
+        catch (Exception error) when (FavouriteFiles.IsFileError(error))
+        {
+            ShowFavouriteImportReport("Favourites Folder", "Could not access that folder. Choose a writable Files folder.");
+        }
+    }
+
+    private async Task ImportFavouriteFolder()
+    {
+        if (importingFolder || FilesPreferences.Location(FavouriteFiles.LocalFolder) is not { } location) return;
+        importingFolder = true;
+        try
+        {
+            var tree = FilesPreferences.OpenTree(location);
+            var files = await Task.Run(() => tree.Children(tree.Folder("Import")));
+            int skipped = 0;
+            foreach (var file in files.Where(item => !item.IsFolder &&
+                Path.GetExtension(item.Name).ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls")
+                .OrderByDescending(item => item.Modified).Take(32))
+            {
+                string receipt = FilesPreferences.ImportReceipt(location, file.Id);
+                string? previous = FilesPreferences.Imported(receipt);
+                try
+                {
+                    var (digest, playlist) = await Task.Run(async () =>
+                    {
+                        await using var input = tree.Open(file);
+                        byte[] data = await FavouritePlaylist.ReadDocumentAsync(input);
+                        string hash = Convert.ToHexString(SHA256.HashData(data));
+                        return (hash, hash == previous ? null : FavouritePlaylist.Parse(data));
+                    });
+                    if (IsDestroyed) return;
+                    if (playlist == null) continue;
+                    FavouriteImporter.Import(playlist, file.Name, announceInitial: true);
+                    FilesPreferences.RememberImport(receipt, digest);
+                }
+                catch (Exception error) when (FavouriteFiles.IsFileError(error)) { skipped++; }
+            }
+            if (skipped > 0) Announce($"Could not import {skipped} {(skipped == 1 ? "playlist" : "playlists")} from Files.");
+        }
+        catch (Exception error) when (FavouriteFiles.IsFileError(error)) { Announce("Could not open the Import folder."); }
+        finally { importingFolder = false; }
+    }
+
+    private async Task OfferRestoreBackup(AndroidUri document)
+    {
+        try
+        {
+            var backup = await Task.Run(() =>
+            {
+                using var input = ContentResolver!.OpenInputStream(document) ?? throw new IOException();
+                using var result = new MemoryStream();
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (result.Length + count > 4L * 1024 * 1024)
+                        throw new InvalidDataException("The favourites backup is too large.");
+                    result.Write(buffer, 0, count);
+                }
+                return SessionStore.ReadFavouriteBackup(result.ToArray());
+            });
+            if (IsDestroyed) return;
+            new AlertDialog.Builder(this).SetTitle("Restore Favourites Backup")!
+                .SetMessage("Replace the current favourites library with the selected backup?")!
+                .SetNegativeButton("Cancel", (_, _) => { })!
+                .SetPositiveButton("Restore", (_, _) =>
+                {
+                    bool restored = playback.Store.RestoreFavouriteBackup(backup);
+                    if (restored) playback.NotifyFavouriteEdits();
+                    ShowFavouriteImportReport("Restore Favourites", restored ? "Favourites restored." : "Could not restore the backup.");
+                })!.Show();
+        }
+        catch (Exception error) when (FavouriteFiles.IsFileError(error))
+        {
+            ShowFavouriteImportReport("Restore Favourites", "Could not read a valid StreamSift favourites backup.");
+        }
+    }
+
+    private async Task SyncFavouriteFolder(bool merge = false)
+    {
+        if (syncingFavouriteFolder) return;
+        if (FilesPreferences.Location(FavouriteFiles.SharedFolder) is not { } location)
+        {
+            ChooseFavouriteFolder(shared: true);
+            return;
+        }
+        syncingFavouriteFolder = true;
+        try
+        {
+            var groups = playback.Store.ReadFavouriteGroups();
+            var local = groups.Select(group => new SharedFavouriteGroup(group.Key, group.Stations)).ToArray();
+            var previous = SharedFavouriteFolder.ReadCheckpoint(FilesPreferences.Checkpoint);
+            var result = await Task.Run(() =>
+            {
+                var tree = FilesPreferences.OpenTree(location);
+                var folder = tree.Folder(SharedFavouriteFolder.FolderName);
+                var files = tree.Children(folder).Where(file => !file.IsFolder)
+                    .Select(file => (file.Name, (Func<Stream>)(() => tree.Open(file))));
+                return SharedFavouriteFolder.Sync(files, (name, bytes) => tree.Write(folder, name, bytes), local, previous, merge);
+            });
+            if (IsDestroyed) return;
+            if (!ReferenceEquals(groups, playback.Store.ReadFavouriteGroups()))
+                throw new IOException("Favourites changed during sync. Run sync again to reconcile the copies.");
+            if (!SharedFavouriteFolder.Matches(local, result.Checkpoint))
+            {
+                var next = new FavouriteBackup(1, result.Groups.Select(group => new FavouriteGroup(group.Key, group.Stations)).ToArray());
+                if (!playback.Store.RestoreFavouriteBackup(next)) throw new IOException("Could not save shared favourites.");
+                playback.NotifyFavouriteEdits();
+            }
+            FilesPreferences.SetCheckpoint(result.Checkpoint);
+            ShowFavouriteImportReport("Shared Favourites", "Favourites synced.");
+        }
+        catch (SharedFavouriteConflictException)
+        {
+            if (IsDestroyed) return;
+            new AlertDialog.Builder(this).SetTitle("Favourites Changed on Both Devices")!
+                .SetMessage("Merge both copies? This device’s names and order take priority. A favourite deleted on one device may return.")!
+                .SetNegativeButton("Cancel", (_, _) => { })!
+                .SetPositiveButton("Merge and Sync", (_, _) => _ = SyncFavouriteFolder(merge: true))!.Show();
+        }
+        catch (Exception error) when (FavouriteFiles.IsFileError(error))
+        {
+            ShowFavouriteImportReport("Shared Favourites", error is IOException or InvalidDataException ? error.Message :
+                "Could not access the shared folder. Choose it again to renew access.");
+        }
+        finally { syncingFavouriteFolder = false; }
+    }
+}

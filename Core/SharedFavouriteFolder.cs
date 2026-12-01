@@ -18,7 +18,7 @@ public sealed class SharedFavouriteConflictException() :
 
 public static class SharedFavouriteFolder
 {
-    private const string FolderName = "StreamSift Shared Favourites";
+    public const string FolderName = "StreamSift Shared Favourites";
     private const int CurrentVersion = 1;
     private const int MaxBytes = 4 * 1024 * 1024;
 
@@ -27,9 +27,19 @@ public static class SharedFavouriteFolder
     {
         string folder = Path.Combine(selectedFolder, FolderName);
         if (!Directory.Exists(selectedFolder)) throw new DirectoryNotFoundException("The shared folder is unavailable.");
+        return Sync(Directory.Exists(folder)
+                ? Directory.EnumerateFiles(folder, "*.json").Select(path =>
+                    (Path.GetFileName(path), (Func<Stream>)(() => File.OpenRead(path)))) : [],
+            (name, content) => Publish(folder, name, content), library, previous, mergeConflicts);
+    }
+
+    public static SharedFavouriteResult Sync(IEnumerable<(string Name, Func<Stream> Open)> files,
+        Action<string, byte[]> publish, SharedFavouriteGroup[] library,
+        SharedFavouriteCheckpoint? previous, bool mergeConflicts = false)
+    {
         var local = Portable(library);
         string localHash = Digest(local);
-        var revisions = Directory.Exists(folder) ? ReadRevisions(folder) : [];
+        var revisions = ReadRevisions(files);
         var parents = revisions.SelectMany(revision => revision.Parents).ToHashSet();
         var ids = revisions.Select(revision => revision.Id).ToHashSet();
         var heads = revisions.Where(revision => !parents.Contains(revision.Id)).ToArray();
@@ -58,20 +68,24 @@ public static class SharedFavouriteFolder
         byte[] content = JsonSerializer.SerializeToUtf8Bytes(written, SharedFavouriteJson.Default.SharedFavouriteRevision);
 #endif
         if (content.Length > MaxBytes) throw new InvalidDataException("The shared library is too large.");
+        publish(written.Id.ToString("N") + ".json", content);
+        return new(next, new(written.Id, digest));
+    }
+
+    private static void Publish(string folder, string name, byte[] content)
+    {
         Directory.CreateDirectory(folder);
-        var name = written.Id.ToString("N");
-        string stage = Path.Combine(folder, name + ".tmp");
+        string stage = Path.Combine(folder, Path.ChangeExtension(name, ".tmp"));
         try
         {
             using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 stream.Write(content);
-            File.Move(stage, Path.Combine(folder, name + ".json"));
+            File.Move(stage, Path.Combine(folder, name));
         }
         finally
         {
             if (File.Exists(stage)) File.Delete(stage);
         }
-        return new(next, new(written.Id, digest));
     }
 
     private static SharedFavouriteGroup[] Portable(IEnumerable<SharedFavouriteGroup> groups) =>
@@ -123,18 +137,32 @@ public static class SharedFavouriteFolder
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(groups, SharedFavouriteJson.Default.SharedFavouriteGroupArray)));
 #endif
 
-    private static SharedFavouriteRevision[] ReadRevisions(string folder)
+    private static SharedFavouriteRevision[] ReadRevisions(IEnumerable<(string Name, Func<Stream> Open)> files)
     {
         var revisions = new List<SharedFavouriteRevision>();
-        foreach (var path in Directory.EnumerateFiles(folder, "*.json"))
+        foreach (var file in files)
         {
-            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var id)) continue;
-            using var stream = File.OpenRead(path);
-            if (stream.Length > MaxBytes) throw new InvalidDataException("A shared favourites revision is too large.");
+            if (!file.Name.EndsWith(".json", StringComparison.Ordinal) ||
+                !Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out var id)) continue;
+            using var stream = file.Open();
+            using var buffered = stream.CanSeek ? null : new MemoryStream();
+            if (buffered != null)
+            {
+                var bytes = new byte[16384];
+                int count;
+                while ((count = stream.Read(bytes, 0, bytes.Length)) > 0)
+                {
+                    if (buffered.Length + count > MaxBytes) throw new InvalidDataException("A shared favourites revision is too large.");
+                    buffered.Write(bytes, 0, count);
+                }
+                buffered.Position = 0;
+            }
+            var input = (Stream?)buffered ?? stream;
+            if (input.Length > MaxBytes) throw new InvalidDataException("A shared favourites revision is too large.");
 #if NET6_0
-            var saved = JsonSerializer.Deserialize<SharedFavouriteRevision>(stream);
+            var saved = JsonSerializer.Deserialize<SharedFavouriteRevision>(input);
 #else
-            var saved = JsonSerializer.Deserialize(stream, SharedFavouriteJson.Default.SharedFavouriteRevision);
+            var saved = JsonSerializer.Deserialize(input, SharedFavouriteJson.Default.SharedFavouriteRevision);
 #endif
             if (saved is not
                 { Version: CurrentVersion, Parents: not null, Groups: not null } revision || revision.Id != id ||

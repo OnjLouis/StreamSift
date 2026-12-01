@@ -39,6 +39,7 @@ internal sealed partial class AndroidPlayback
     internal event Action<string>? Failed;
     internal MobilePreferences Preferences { get; }
     internal SessionStore Store { get; }
+    internal FavouriteFiles FavouriteFiles { get; }
     internal SavedPlace? Place => savedPlace;
     internal Station? Current => index >= 0 ? queue[index] : null;
     internal TransportState State { get; private set; }
@@ -64,6 +65,8 @@ internal sealed partial class AndroidPlayback
             .SetOnAudioFocusChangeListener(new FocusListener(this), main)!.Build()!;
         Preferences = new MobilePreferences(app);
         Store = new SessionStore(Path.Combine(app.FilesDir!.AbsolutePath, "session"));
+        FavouriteFiles = new FavouriteFiles(app);
+        Store.FavouritesChanged += () => FavouriteFiles.QueueBackup(Store);
         savedPlace = Store.ReadPlace();
         if (savedPlace?.Media is { } media)
         {

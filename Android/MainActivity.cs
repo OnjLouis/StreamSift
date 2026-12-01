@@ -133,6 +133,8 @@ public sealed partial class MainActivity : Activity
     {
         base.OnResume();
         UpdatePlaybackTools();
+        if (FilesPreferences.TakeBackupFailure()) Announce("Could not save a favourites backup. Check your Files folder.");
+        _ = ImportFavouriteFolder();
         if (!firstResume) return;
         firstResume = false;
         list.Post(() =>

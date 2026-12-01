@@ -63,7 +63,7 @@ internal sealed class SessionStore(string directory)
     private const string FavouriteLibraryFile = "FavouriteLibrary.json";
     private const int MaxGroupName = 128;
     private const int FavouriteBackupVersion = 1;
-    private const int FavouriteBackupLimit = 20;
+    internal const int FavouriteBackupLimit = 20;
     private const string FavouriteBackupPrefix = "StreamSift Favourites Backup ";
     private const string FavouriteBackupDate = "yyyy-MM-dd HHmmss.fffffff'Z'";
     private const string AlarmFile = "Alarm.json";
@@ -275,24 +275,17 @@ internal sealed class SessionStore(string directory)
 
     internal bool BackupFavourites(string folder)
     {
-        var groups = ReadFavouriteGroups();
-        if (favouriteLibraryUnreadable) return false;
-        byte[] data = JsonSerializer.SerializeToUtf8Bytes(new FavouriteBackup(FavouriteBackupVersion, groups),
-            SessionJson.Default.FavouriteBackup);
-        if (data.Length > MaxResultsBytes) return false;
+        if (CaptureFavouriteBackup() is not { } data) return false;
         try
         {
             Directory.CreateDirectory(folder);
             var snapshots = Directory.EnumerateFiles(folder, $"{FavouriteBackupPrefix}*.json")
-                .Where(path => DateTime.TryParseExact(Path.GetFileNameWithoutExtension(path)[FavouriteBackupPrefix.Length..],
-                    FavouriteBackupDate, System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.None, out _))
+                .Where(path => IsFavouriteBackupName(Path.GetFileName(path)))
                 .OrderByDescending(path => path, StringComparer.Ordinal).ToArray();
             if (snapshots.FirstOrDefault() is { } latest && new FileInfo(latest).Length == data.Length &&
                 File.ReadAllBytes(latest).AsSpan().SequenceEqual(data)) return true;
 
-            var stamp = DateTime.UtcNow.ToString(FavouriteBackupDate, System.Globalization.CultureInfo.InvariantCulture);
-            if (!WriteAtomic(Path.Combine(folder, $"{FavouriteBackupPrefix}{stamp}.json"), data)) return false;
+            if (!WriteAtomic(Path.Combine(folder, FavouriteBackupName()), data)) return false;
             foreach (var old in snapshots.Skip(FavouriteBackupLimit - 1))
             {
                 try { File.Delete(old); }
@@ -304,6 +297,36 @@ internal sealed class SessionStore(string directory)
         {
             return false;
         }
+    }
+
+    internal byte[]? CaptureFavouriteBackup()
+    {
+        var groups = ReadFavouriteGroups();
+        if (favouriteLibraryUnreadable) return null;
+        var data = JsonSerializer.SerializeToUtf8Bytes(new FavouriteBackup(FavouriteBackupVersion, groups),
+            SessionJson.Default.FavouriteBackup);
+        return data.Length <= MaxResultsBytes ? data : null;
+    }
+
+    internal static string FavouriteBackupName() => FavouriteBackupPrefix +
+        DateTime.UtcNow.ToString(FavouriteBackupDate, System.Globalization.CultureInfo.InvariantCulture) + ".json";
+
+    internal static bool IsFavouriteBackupName(string name) => name.StartsWith(FavouriteBackupPrefix, StringComparison.Ordinal) &&
+        name.EndsWith(".json", StringComparison.Ordinal) &&
+        DateTime.TryParseExact(name.AsSpan(FavouriteBackupPrefix.Length, name.Length - FavouriteBackupPrefix.Length - 5),
+            FavouriteBackupDate, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _);
+
+    internal static FavouriteBackup ReadFavouriteBackup(ReadOnlySpan<byte> data)
+    {
+        try
+        {
+            if (data.Length <= MaxResultsBytes &&
+                JsonSerializer.Deserialize(data, SessionJson.Default.FavouriteBackup) is { } backup &&
+                IsValidFavouriteBackup(backup)) return backup;
+        }
+        catch (JsonException) { }
+        throw new InvalidDataException("This file is not a valid StreamSift favourites backup.");
     }
 
     internal static FavouriteBackup ReadFavouriteBackup(string path)

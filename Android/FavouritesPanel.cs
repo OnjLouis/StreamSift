@@ -98,6 +98,9 @@ public sealed partial class MainActivity
                     owner.ShowFavouriteImportReport("Import Results", owner.FavouriteImporter.RecentReports)));
                 if (entries.Length != 0)
                     choices.Add(("Export Favourites", () => owner.ChooseFavouriteDocument(export: true)));
+                choices.Add(("Restore Favourites Backup", owner.ChooseFavouriteBackup));
+                choices.Add(("Choose Shared Favourites Folder", () => owner.ChooseFavouriteFolder(shared: true)));
+                choices.Add(("Sync Favourites Now", () => _ = owner.SyncFavouriteFolder()));
                 ShowActions("Favourites Actions", choices);
                 return;
             }
