@@ -17,6 +17,48 @@ static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, r
     row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
     row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment);
 
+if (args is ["--sync-favourites", var folder])
+{
+    SharedSyncReply reply;
+    try
+    {
+        using var syncInput = Console.OpenStandardInput();
+        var data = await FavouritePlaylist.ReadDocumentAsync(syncInput);
+        var request = JsonSerializer.Deserialize(data, ScannerJson.Default.SharedSyncRequest) ??
+            throw new InvalidDataException("No favourites library was supplied.");
+        var previous = SharedFavouriteFolder.ReadCheckpoint(request.Checkpoint);
+        var synced = SharedFavouriteFolder.Sync(folder, request.Groups, previous, request.Merge);
+        var changed = !SharedFavouriteFolder.Matches(request.Groups, synced.Checkpoint);
+        var localOnly = request.Groups.Select(group => group with
+        {
+            Stations = group.Stations.Where(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)).ToArray()
+        });
+        var groups = changed ? synced.Groups.Concat(localOnly)
+            .GroupBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new SharedSyncGroup(group.Key, group.SelectMany(row => row.Stations)
+                .DistinctBy(station => station.Url).Select(station => ScannerRow(station) with
+                {
+                    DatePublished = station.DatePublished?.ToString("O")
+                }).ToArray()))
+            .Where(group => group.Stations.Length != 0).OrderBy(group => group.Key.Length != 0).ToArray() : null;
+        reply = new(groups, SharedFavouriteFolder.WriteCheckpoint(synced.Checkpoint));
+    }
+    catch (SharedFavouriteConflictException)
+    {
+        reply = new(null, null, Conflict: true);
+    }
+    catch (InvalidDataException error)
+    {
+        reply = new(null, null, error.Message);
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+    {
+        reply = new(null, null, "The shared favourites could not be read or saved. Check the folder and let iCloud finish downloading before trying again.");
+    }
+    await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), reply, ScannerJson.Default.SharedSyncReply);
+    return 0;
+}
+
 if (args is ["--import-favourites"] or ["--export-favourites"])
 {
     try
@@ -26,7 +68,8 @@ if (args is ["--import-favourites"] or ["--export-favourites"])
         if (args[0] == "--import-favourites")
         {
             var imported = await FavouritePlaylist.ReadAsync(playlistInput);
-            var reply = new FavouriteReply(imported.Stations.Select(ScannerRow).ToArray(), imported.Skipped);
+            var reply = new FavouriteReply(imported.Stations.Select(ScannerRow).ToArray(), imported.Skipped,
+                imported.IsStreamSiftExport);
             await JsonSerializer.SerializeAsync(playlistOutput, reply, ScannerJson.Default.FavouriteReply);
         }
         else
@@ -80,7 +123,7 @@ if (stationSearch) method = SearchMethod.Directory;
 using var client = PublicNetwork.CreateClient(readStreamTitles: true);
 if (method == SearchMethod.Browser && !fallback && !BrowserDiscovery.IsAvailable) return 4;
 using var cancellation = new CancellationTokenSource();
-using var termination = OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
+using var termination = OperatingSystem.IsMacOS()
     ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; cancellation.Cancel(); })
     : null;
 SearchRun run;
@@ -127,12 +170,17 @@ internal sealed record ResultRow(string Name, string Url, string Format, int? Bi
     bool IsVideo, bool IsHls, bool IsTrack, DateTime? DateModified, string? DateModifiedLabel, long? FileSizeBytes,
     string? FileSizeLabel, string? ScanTitle, bool IsPodcastEpisode, string? DatePublished, string? DatePublishedLabel,
     int? EpisodeDurationSeconds, string? EpisodeDurationLabel, string? PodcastComment);
-internal sealed record FavouriteReply(ResultRow[] Stations, int Skipped);
+internal sealed record FavouriteReply(ResultRow[] Stations, int Skipped, bool IsStreamSiftExport);
+internal sealed record SharedSyncRequest(SharedFavouriteGroup[] Groups, string? Checkpoint, bool Merge);
+internal sealed record SharedSyncGroup(string Key, ResultRow[] Stations);
+internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkpoint, string? Error = null, bool Conflict = false);
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
     bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Reply))]
 [JsonSerializable(typeof(FavouriteReply))]
+[JsonSerializable(typeof(SharedSyncRequest))]
+[JsonSerializable(typeof(SharedSyncReply))]
 [JsonSerializable(typeof(Station[]))]
 internal sealed partial class ScannerJson : JsonSerializerContext;

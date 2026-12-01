@@ -1,7 +1,7 @@
 # StreamSift
 
 StreamSift finds public radio streams, video and audio files. It has
-native Windows, Mac and Linux apps with keyboard-operated results, address copying,
+native Windows and Mac apps with keyboard-operated results, address copying,
 M3U8 export and opening in the system's default playlist player. The Windows
 app can also send streams to an installed copy of foobar2000.
 Enter or Return sends the selected result to the chosen media player.
@@ -27,15 +27,27 @@ or use Play Random in search results or Favourites. StreamSift also finds
 audio in podcast feeds, public Internet Archive items, and supported articles
 and demo pages.
 
-Read the [Windows manual](Manual.html), [Mac manual](Mac/Manual.html) or
-[Linux manual](Linux/Manual.html).
+Read the [Windows manual](Manual.html) or [Mac manual](Mac/Manual.html).
+
+### Android
+
+StreamSift runs on 64-bit devices with Android 8.0 or later. It plays public audio in the app,
+supports TalkBack, and keeps recent searches, favourites and playback
+position on the device. Import or export favourites as an M3U8 playlist
+from the Favourites screen.
+
+For updates, open **Settings**, then **Check for Updates**. StreamSift
+verifies the download against signed release metadata and checks that the
+APK signer matches the installed app before handing it to Android. On the
+first update, Android may ask you to allow app
+installs from StreamSift. After granting permission, return to StreamSift
+and check again. Android asks for confirmation before replacing the app.
 
 ### Search
 
 Normal scans do not execute site JavaScript. The optional Find with Browser
 command uses an installed Chrome or Edge in a temporary session without
-sharing your browser profile or logins. On Linux it also accepts Chromium,
-except snap builds.
+sharing your browser profile or logins.
 Website scans recognise supported SecureNet, Triton and TuneIn station pages. The
 same search also understands publicly advertised server listings, including
 Icecast, SHOUTcast, Global and the Locus Sonus soundmap. The
@@ -53,7 +65,7 @@ public mirror if one is unavailable.
 
 Optional automatic fallback runs the selected method first. When no
 result is found, it tries the remaining methods in website, radio directory, then
-browser order. This is off by default on all platforms.
+browser order. This is off by default on both platforms.
 
 Website and browser searches also recognise public MP4 and WebM video and
 unencrypted live HLS video with no separate audio playlist. The configured
@@ -114,29 +126,6 @@ not need .NET installed. The build runs the app's isolated self-tests.
 ~~~bash
 bash Mac/Build.sh ../StreamSift-mac-build
 ~~~
-
-On Linux, install the .NET 10 SDK (for example `sudo dnf install dotnet-sdk-10.0`
-on Fedora), Python 3 for packaging and the GTK 4 runtime, version 4.14 or later. The shared engine,
-its test runner and the scanner build and run as shown above, with `/` paths.
-The Linux app is a GTK 4 front end that shares the engine and the Windows
-app's platform-neutral result, history and favourites code. Build it into a
-fresh directory outside the source tree:
-
-~~~bash
-bash Linux/Build.sh ../StreamSift-linux-build
-~~~
-
-This publishes a self-contained build for the current architecture, runs
-`StreamSift --self-test` and writes `StreamSift-Linux-<arch>-<version>.zip`.
-The window checks in the self-test need a display; without one, only the
-logic checks run. Unpack the archive and run `./Install.sh` to add StreamSift
-to `~/.local` and the applications menu, or `./StreamSift` to run it in place.
-The Linux app stores its settings in `~/.config/StreamSift` and the
-directory cache in `~/.cache/StreamSift`. For each desktop update, build and
-test Linux alongside Windows and macOS. The Linux updater reads stable
-`linux-v<version>` releases with a signed ZIP and its `.json` and `.json.sig`
-files. Use a separate GitHub release without changing the general latest
-release. The Windows 7 release family continues to use its own tags.
 
 ## License
 

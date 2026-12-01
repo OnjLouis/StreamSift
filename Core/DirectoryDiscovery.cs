@@ -23,6 +23,8 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
     private static readonly Uri XiphPage = new("https://dir.xiph.org/");
     private static readonly Uri XiphExport = new("https://dir.xiph.org/yp.xml");
     private static readonly TimeSpan XiphFallbackLimit = TimeSpan.FromSeconds(25);
+    private const int QuickMatchLimit = 8, QuickResponseBytes = 256 * 1024;
+    private static readonly TimeSpan QuickMirrorHeaderLimit = TimeSpan.FromSeconds(2.5);
 
     internal Func<CancellationToken, Task<IReadOnlyList<string?>>> FindMirrors { get; init; } = DiscoverMirrorsAsync;
 
@@ -90,6 +92,39 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
                 LimitReached = verified.LimitReached || fallback.IsCancellationRequested
             };
         }
+    }
+
+    public async Task<IReadOnlyList<Station>> FindQuickByNameAsync(string name, CancellationToken cancel)
+    {
+        if (!SearchSequence.CanSearchStation(name)) throw new ArgumentException("Invalid station name.", nameof(name));
+        var endpoint = new Uri(Catalogue, $"/json/stations/search?name={Uri.EscapeDataString(name)}" +
+            $"&nameExact=true&hidebroken=true&order=votes&reverse=true&limit={QuickMatchLimit}");
+        var candidates = new List<Link>();
+        try
+        {
+            using var response = await OpenMirrorAsync(endpoint, FallbackMirrors, QuickMirrorHeaderLimit, cancel)
+                .ConfigureAwait(false);
+            using var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+            using var bounded = new BoundedInput(source, limit: QuickResponseBytes);
+            var key = SearchSequence.StationWords(name);
+            await foreach (var entry in ReadRadioBrowserEntries(bounded, cancel).ConfigureAwait(false))
+            {
+                if (entry?.Name is not { } display || SearchSequence.StationWords(display) != key) continue;
+                if (!PublicNetwork.TryUrl(entry.Homepage ?? "", null, out var home)) home = ProviderPage;
+                if (!TryStream(entry.Url, home, out var stream)) continue;
+                Uri? alternate = TryStream(entry.Resolved, home, out var resolved) && resolved != stream ? resolved : null;
+                candidates.Add(new Link(stream, ProviderPage, LinkKind.Audio, Extraction.StationName(display), true,
+                    NameOrigin.Directory, alternate));
+                if (candidates.Count == QuickMatchLimit) break;
+            }
+        }
+        catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error)) { return []; }
+
+        if (candidates.Count == 0) return [];
+        var verified = await new Discovery(client).VerifyListedAsync(ProviderPage, candidates, cancel,
+            preferHttpsPlayback: true).ConfigureAwait(false);
+        return verified.Stations.Where(row => !row.IsTrack && !row.IsVideo && row.Url.Scheme == Uri.UriSchemeHttps)
+            .ToArray();
     }
 
     private static bool IsDirectoryFailure(Exception error) => error is
@@ -254,15 +289,18 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         PublicNetwork.TryUrl(raw ?? "", null, out stream) &&
         (!PublicNetwork.IsDiFm(home) || PublicNetwork.IsDiFm(stream));
 
-    private async Task<HttpResponseMessage> OpenCatalogueAsync(CancellationToken token)
+    private async Task<HttpResponseMessage> OpenCatalogueAsync(CancellationToken token) =>
+        await OpenMirrorAsync(Catalogue, MirrorOrder(await FindMirrors(token)), MirrorHeaderLimit, token);
+
+    private async Task<HttpResponseMessage> OpenMirrorAsync(Uri address, IEnumerable<string> hosts, TimeSpan headerLimit,
+        CancellationToken token)
     {
-        var hosts = MirrorOrder(await FindMirrors(token));
         foreach (var host in hosts)
         {
             token.ThrowIfCancellationRequested();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(MirrorHeaderLimit);
-            var endpoint = new UriBuilder(Catalogue) { Host = host }.Uri;
+            deadline.CancelAfter(headerLimit);
+            var endpoint = new UriBuilder(address) { Host = host }.Uri;
             using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
             request.Headers.UserAgent.ParseAdd("StreamSift/1.0 public-directory-lookup");
             try
@@ -328,7 +366,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         JsonSerializer.DeserializeAsyncEnumerable(stream, CatalogueJson.Default.DirectoryEntry, cancellationToken: token);
 #endif
 
-    private sealed class BoundedInput(Stream source, CancellationToken readToken = default) : Stream
+    private sealed class BoundedInput(Stream source, CancellationToken readToken = default, int limit = MaxCatalogueBytes) : Stream
     {
         private int read;
         public override bool CanRead => true;
@@ -353,7 +391,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         private int Checked(int count)
         {
             read += count;
-            if (read > MaxCatalogueBytes) throw new InvalidDataException("The public directory exceeds the size limit.");
+            if (read > limit) throw new InvalidDataException("The public directory exceeds the size limit.");
             return count;
         }
     }

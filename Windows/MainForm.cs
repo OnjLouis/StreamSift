@@ -167,7 +167,7 @@ internal sealed partial class MainForm : AppearanceForm
         };
         details.Command += RunDetailAction;
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new(12) };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = new(12) };
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
@@ -177,11 +177,14 @@ internal sealed partial class MainForm : AppearanceForm
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.Controls.Add(entry, 0, 0);
         grid.Controls.Add(streamsLabel, 0, 1);
-        grid.Controls.Add(results, 0, 2);
+        ConfigureFavouritePlaylists(grid);
+        grid.Controls.Add(results, 1, 2);
         grid.Controls.Add(detailsLabel, 0, 3);
         grid.Controls.Add(details, 0, 4);
         grid.Controls.Add(statusLabel, 0, 5);
         grid.Controls.Add(status, 0, 6);
+        foreach (var control in new Control[] { entry, streamsLabel, detailsLabel, details, statusLabel, status })
+            grid.SetColumnSpan(control, 2);
         Controls.Add(grid);
         Controls.Add(toolbar);
         Controls.Add(menus);
@@ -284,6 +287,7 @@ internal sealed partial class MainForm : AppearanceForm
             }
             return true;
         }
+        if (favouritePlaylists.Focused && keyData is Keys.Left or Keys.Right) return true;
         if (keyData == Keys.Escape && EscapeMainWindow()) return true;
         if (keyData == Keys.F1) { ShowHelp(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -685,7 +689,9 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void ShowPreferences()
     {
-        using var dialog = new PreferencesDialog(preferences, OpenManual);
+        using var dialog = new PreferencesDialog(preferences, OpenManual, () => PlaylistsAndFavouritesFolder,
+            ChangePlaylistsAndFavouritesFolder,
+            parent => SyncSharedFavourites(parent));
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         SafeAction(() =>
         {
@@ -907,11 +913,11 @@ internal sealed partial class MainForm : AppearanceForm
         if (stations.Length == 0) return;
         SafeAction(() =>
         {
-            Directory.CreateDirectory(preferences.ExportFolder);
+            Directory.CreateDirectory(PlaylistsAndFavouritesFolder);
             using var dialog = new SaveFileDialog
             {
                 Title = "Save playlist", Filter = "M3U playlist (*.m3u8)|*.m3u8",
-                AddExtension = true, DefaultExt = "m3u8", InitialDirectory = preferences.ExportFolder,
+                AddExtension = true, DefaultExt = "m3u8", InitialDirectory = PlaylistsAndFavouritesFolder,
                 FileName = PlaylistFile.SuggestedName(stations)
             };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -922,7 +928,7 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void OpenPlaylistFolder() => SafeAction(() =>
     {
-        var folder = preferences.ExportFolder;
+        var folder = PlaylistsAndFavouritesFolder;
         Directory.CreateDirectory(folder);
         Open(folder);
     });
@@ -975,7 +981,7 @@ internal sealed partial class MainForm : AppearanceForm
         if (stations.Length == 0) return;
         SafeAction(() =>
         {
-            var path = PlaylistFile.SaveNew(preferences.ExportFolder, stations);
+            var path = PlaylistFile.SaveNew(PlaylistsAndFavouritesFolder, stations);
             ReportSavedPlaylist(path, stations.Length);
             try { Open(path); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -1137,10 +1143,12 @@ internal sealed partial class MainForm : AppearanceForm
             StreamList.OpensDefaultPlayer(Keys.Shift | Keys.Enter) && !StreamList.OpensMenu(Keys.Shift | Keys.Enter) &&
             !StreamList.PreviewsStream(Keys.Shift | Keys.Enter) && previewCommand.Text == "Play result" &&
             previewCommand.ShortcutKeyDisplayString == "Enter";
-        using var preferencesFixture = new PreferencesDialog(new Preferences(MediaPlayer: PlayerChoice.Foobar2000), () => { });
+        using var preferencesFixture = new PreferencesDialog(new Preferences(MediaPlayer: PlayerChoice.Foobar2000), () => { },
+            () => PlaylistsAndFavouritesFolder, ChangePlaylistsAndFavouritesFolder, parent => SyncSharedFavourites(parent));
         ok &= preferencesFixture.CheckControls();
         using var customPreferences = new PreferencesDialog(new Preferences(MediaPlayer: PlayerChoice.Custom,
-            CustomPlayerPath: Path.Combine(AppContext.BaseDirectory, "Portable Player", "Player.exe")), () => { });
+            CustomPlayerPath: Path.Combine(AppContext.BaseDirectory, "Portable Player", "Player.exe")), () => { },
+            () => PlaylistsAndFavouritesFolder, ChangePlaylistsAndFavouritesFolder, parent => SyncSharedFavourites(parent));
         ok &= customPreferences.CheckControls();
         var origin = new Uri("https://example.com/");
         var radioFilter = new Station("Filter fixture", origin, "MP3", 192, origin, false);
@@ -1429,6 +1437,32 @@ internal sealed partial class MainForm : AppearanceForm
         showFavouritesCommand.PerformClick();
         ToggleFavourite();
         ok &= favourites.Items.Length == 0 && !exportFavouritesCommand.Enabled && !randomCommand.Enabled;
+        favourites.Merge([a], "Playlist example");
+        favourites.Merge([a, b], "Another playlist");
+        RefreshFavourites();
+        favouritePlaylists.SelectedIndex = 1;
+        if (!(favouritePlaylists.AccessibilityObject.Role == AccessibleRole.List &&
+            TabStopAfter(favouritePlaylists, forward: true) == results &&
+            Selected?.Url == a.Url &&
+            favouritePlaylists.ContextMenuStrip?.Items.OfType<ToolStripMenuItem>()
+                .Any(item => item.Text?.Replace("&", "").StartsWith("Delete Playlist", StringComparison.Ordinal) == true) == true &&
+            deleteFavouritePlaylistCommand.Enabled))
+        {
+            Console.Error.WriteLine($"Playlist list role {favouritePlaylists.AccessibilityObject.Role}, " +
+                $"next control {TabStopAfter(favouritePlaylists, forward: true)?.AccessibleName}, " +
+                $"selected expected result {Selected?.Url == a.Url}, delete enabled {deleteFavouritePlaylistCommand.Enabled}.");
+            return 23;
+        }
+        using (var confirmation = PlaylistDeletionConfirmation("Playlist example", 1))
+        {
+            ok &= confirmation.CancelButton is Button { Text: "&No", DialogResult: DialogResult.Cancel } &&
+                ReferenceEquals(confirmation.AcceptButton, confirmation.CancelButton);
+        }
+        ok &= favourites.RemoveGroup("Playlist example");
+        RefreshFavourites();
+        if (favouritePlaylists.SelectedIndex != 0 || deleteFavouritePlaylistCommand.Enabled ||
+            favourites.InGroup("Another playlist").Length != 2) return 24;
+        favouritePlaylists.SelectedIndex = 0;
         showFavouritesCommand.PerformClick();
         ok &= results.AccessibleName == "Results" && Selected?.Url == b.Url && refreshCommand.Enabled;
         var titled = b with { ScanTitle = "Example song" };

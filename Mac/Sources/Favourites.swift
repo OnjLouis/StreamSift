@@ -3,6 +3,7 @@ import Foundation
 struct FavouriteImport: Decodable {
     let stations: [Station]
     let skipped: Int
+    let isStreamSiftExport: Bool
 
     func summary(added: Int) -> String {
         let missed = skipped + stations.count - added
@@ -12,18 +13,51 @@ struct FavouriteImport: Decodable {
 }
 
 enum FavouriteError: LocalizedError {
-    case full, invalidPlaylist
+    case full, invalidPlaylist, unreadableLibrary
 
     var errorDescription: String? {
         switch self {
         case .full: return "Favourites is full."
-        case .invalidPlaylist: return "Choose a UTF-8 M3U8 playlist with station or file addresses."
+        case .invalidPlaylist: return "Choose a UTF-8 M3U, M3U8 or PLS playlist with station or file addresses."
+        case .unreadableLibrary: return "The existing favourites library could not be read."
         }
     }
 }
 
+struct FavouriteGroup: Codable, Equatable {
+    let key: String
+    var stations: [Station]
+    var name: String { key.isEmpty ? "Saved in StreamSift" : key }
+}
+
+enum SharedFavouritesError: LocalizedError {
+    case conflict
+    case unavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .conflict: return "Favourites changed on more than one device."
+        case .unavailable(let message): return message
+        }
+    }
+}
+
+private struct SharedFavouritesRequest: Encodable {
+    let groups: [FavouriteGroup]
+    let checkpoint: String?
+    let merge: Bool
+}
+
+struct SharedFavouritesReply: Decodable {
+    let groups: [FavouriteGroup]?
+    let checkpoint: String?
+    let error: String?
+    let conflict: Bool
+}
+
 enum Favourites {
     private static let key = "Favourites"
+    private static let groupKey = "FavouriteGroups"
     private static let maxEntries = 512
     private static let maxBytes = 2 * 1024 * 1024
 
@@ -60,6 +94,56 @@ enum Favourites {
         defaults.set(data, forKey: key)
     }
 
+    static func readGroups(from defaults: UserDefaults) -> [FavouriteGroup] {
+        if let data = defaults.data(forKey: groupKey),
+           let groups = try? decodeGroups(data) { return groups }
+        let previous = read(from: defaults)
+        return previous.isEmpty ? [] : [FavouriteGroup(key: "", stations: previous)]
+    }
+
+    static func saveGroups(_ groups: [FavouriteGroup], to defaults: UserDefaults) throws {
+        if let data = defaults.data(forKey: groupKey) { _ = try decodeGroups(data) }
+        let data = try JSONEncoder().encode(groups)
+        guard data.count <= maxBytes, groups.reduce(0, { $0 + $1.stations.count }) <= maxEntries else {
+            throw FavouriteError.full
+        }
+        defaults.set(data, forKey: groupKey)
+    }
+
+    private static func decodeGroups(_ data: Data) throws -> [FavouriteGroup] {
+        guard data.count <= maxBytes, let groups = try? JSONDecoder().decode([FavouriteGroup].self, from: data) else {
+            throw FavouriteError.unreadableLibrary
+        }
+        return groups.compactMap { group in
+            let rows = merge([], with: group.stations)
+            return rows.isEmpty ? nil : FavouriteGroup(key: group.key, stations: rows)
+        }
+    }
+
+    static func playlistKey(for file: URL) -> String {
+        let name = file.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard LastResults.safeText(name, limit: 128), name.caseInsensitiveCompare("Saved in StreamSift") != .orderedSame else {
+            return "Imported Playlists"
+        }
+        return name
+    }
+
+    static func adding(_ incoming: [Station], to groups: [FavouriteGroup], key: String,
+                       skipExisting: Bool = false) -> (groups: [FavouriteGroup], added: Int) {
+        var next = groups
+        let index = next.firstIndex { $0.key.caseInsensitiveCompare(key) == .orderedSame }
+        let existing = index.map { next[$0].stations } ?? []
+        let seen = Set((skipExisting ? groups.flatMap(\.stations) : existing).map(\.url))
+        let room = max(0, maxEntries - groups.reduce(0, { $0 + $1.stations.count }))
+        let additions = Array(merge([], with: incoming.filter { !seen.contains($0.url) }).prefix(room))
+        if !additions.isEmpty {
+            if let index { next[index].stations.append(contentsOf: additions) }
+            else if key.isEmpty { next.insert(FavouriteGroup(key: key, stations: additions), at: 0) }
+            else { next.append(FavouriteGroup(key: key, stations: additions)) }
+        }
+        return (next, additions.count)
+    }
+
     static func random(in stations: [Station], avoiding last: String?) -> Station? {
         let alternatives = stations.filter { $0.url != last }
         return (alternatives.isEmpty ? stations : alternatives).randomElement()
@@ -68,29 +152,50 @@ enum Favourites {
     static func importPlaylist(_ url: URL) throws -> FavouriteImport {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
-        let data = try convert("--import-favourites", input: input)
+        let data = try convert(["--import-favourites"], input: input)
         return try JSONDecoder().decode(FavouriteImport.self, from: data)
     }
 
     static func exportPlaylist(_ stations: [Station], to url: URL) throws {
+        let playlist = try convert(["--export-favourites"], encoding: stations)
+        try playlist.write(to: url, options: .atomic)
+    }
+
+    static func sync(_ folder: URL, groups: [FavouriteGroup], checkpoint: String?, merge: Bool) throws -> SharedFavouritesReply {
+        let request = SharedFavouritesRequest(groups: groups, checkpoint: checkpoint, merge: merge)
+        var coordinationError: NSError?
+        var result: Result<SharedFavouritesReply, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &coordinationError) { url in
+            result = Result {
+                let data = try convert(["--sync-favourites", url.path], encoding: request)
+                let reply = try JSONDecoder().decode(SharedFavouritesReply.self, from: data)
+                if reply.conflict { throw SharedFavouritesError.conflict }
+                if let error = reply.error { throw SharedFavouritesError.unavailable(error) }
+                return reply
+            }
+        }
+        if let result { return try result.get() }
+        throw SharedFavouritesError.unavailable(coordinationError?.localizedDescription ?? "The shared folder could not be opened.")
+    }
+
+    private static func convert<T: Encodable>(_ arguments: [String], encoding value: T) throws -> Data {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("StreamSift-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = directory.appendingPathComponent("favourites.json")
-        try JSONEncoder().encode(stations).write(to: source)
+        try JSONEncoder().encode(value).write(to: source)
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        let playlist = try convert("--export-favourites", input: input)
-        try playlist.write(to: url, options: .atomic)
+        return try convert(arguments, input: input)
     }
 
-    private static func convert(_ operation: String, input: FileHandle) throws -> Data {
+    private static func convert(_ arguments: [String], input: FileHandle) throws -> Data {
         guard let scanner = Bundle.main.url(forAuxiliaryExecutable: "Scanner") else { throw FavouriteError.invalidPlaylist }
         let output = Pipe()
         let process = Process()
         process.executableURL = scanner
-        process.arguments = [operation]
+        process.arguments = arguments
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

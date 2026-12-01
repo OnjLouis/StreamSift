@@ -90,7 +90,7 @@ if (args.Length > 0)
     return;
 }
 
-int checks = 0;
+int checks = SharedFavouritesChecks.Run();
 void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);

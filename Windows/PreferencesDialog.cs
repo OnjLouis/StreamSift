@@ -9,9 +9,10 @@ internal sealed class PreferencesDialog : AppearanceForm
         Dock = DockStyle.Fill };
     private readonly Button choosePlayer = new() { Text = "Choose Pla&yer...", AccessibleName = "Choose Player", AutoSize = true };
     private static readonly PlayerChoice[] PlayerChoices = Enum.GetValues<PlayerChoice>();
-    private readonly TextBox folder = new() { AccessibleName = "Playlist folder", Dock = DockStyle.Fill, MaxLength = 1024 };
-    private readonly Button browse = new() { Text = "&Browse...", AutoSize = true };
+    private readonly TextBox folder = new() { AccessibleName = "Playlists and favourites folder", Dock = DockStyle.Fill, ReadOnly = true };
+    private readonly Button browse = new() { Text = "Choose P&laylists and Favourites Folder...", AutoSize = true };
     private readonly Button defaults = new() { Text = "Use &default folder", AutoSize = true };
+    private readonly Button sync = new() { Text = "&Sync favourites now", AutoSize = true };
     private readonly ComboBox appearance = new() { AccessibleName = "Appearance", DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Fill };
     private static readonly AppearanceMode[] AppearanceChoices = Enum.GetValues<AppearanceMode>();
@@ -21,7 +22,8 @@ internal sealed class PreferencesDialog : AppearanceForm
     private string? customPlayerPath;
     internal Preferences Value { get; private set; }
 
-    internal PreferencesDialog(Preferences current, Action openManual)
+    internal PreferencesDialog(Preferences current, Action openManual, Func<string> currentFolder,
+        Action<Form, bool> changeFolder, Func<Form, Task> syncFavourites)
     {
         Value = current;
         this.openManual = openManual;
@@ -39,7 +41,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         silentUpdates.Checked = current.InstallUpdatesSilently;
         silentUpdates.Enabled = updates.Checked;
         updates.CheckedChanged += (_, _) => silentUpdates.Enabled = updates.Checked;
-        folder.Text = current.ExportFolder;
+        folder.Text = currentFolder();
         customPlayerPath = current.CustomPlayerPath;
         player.Items.AddRange(PlayerChoices.Where(choice => choice != PlayerChoice.Custom || customPlayerPath != null)
             .Select(PlayerLabel).ToArray());
@@ -48,21 +50,22 @@ internal sealed class PreferencesDialog : AppearanceForm
         appearance.Items.AddRange(AppearanceChoices.Select(choice => choice.ToString()).ToArray());
         appearance.SelectedIndex = Math.Max(0, Array.IndexOf(AppearanceChoices, current.Appearance));
 
-        var general = new TableLayoutPanel { RowCount = 7, ColumnCount = 3, Dock = DockStyle.Top, AutoSize = true, Padding = new(8) };
+        var general = new TableLayoutPanel { RowCount = 5, ColumnCount = 3, Dock = DockStyle.Top, AutoSize = true, Padding = new(8) };
         general.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         general.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         general.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var playerLabel = new Label { Text = "&Media player:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 2 };
-        var label = new Label { Text = "&Playlist folder:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 5 };
+        var label = new Label { Text = "&Folder:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 0 };
         sounds.TabIndex = 0;
         fallback.TabIndex = 1;
         player.TabIndex = 3;
         choosePlayer.TabIndex = 4;
-        folder.TabIndex = 6;
-        browse.TabIndex = 7;
-        defaults.TabIndex = 8;
-        var appearanceLabel = new Label { Text = "&Appearance:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 9 };
-        appearance.TabIndex = 10;
+        folder.TabIndex = 1;
+        browse.TabIndex = 2;
+        defaults.TabIndex = 3;
+        sync.TabIndex = 4;
+        var appearanceLabel = new Label { Text = "&Appearance:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 5 };
+        appearance.TabIndex = 6;
         general.Controls.Add(sounds, 0, 0);
         general.SetColumnSpan(sounds, 3);
         general.Controls.Add(fallback, 0, 1);
@@ -70,18 +73,25 @@ internal sealed class PreferencesDialog : AppearanceForm
         general.Controls.Add(playerLabel, 0, 2);
         general.Controls.Add(player, 1, 2);
         general.Controls.Add(choosePlayer, 2, 2);
-        general.Controls.Add(label, 0, 3);
-        general.Controls.Add(folder, 1, 3);
-        general.Controls.Add(browse, 2, 3);
-        general.Controls.Add(defaults, 1, 4);
-        general.Controls.Add(appearanceLabel, 0, 5);
-        general.Controls.Add(appearance, 1, 5);
+        general.Controls.Add(appearanceLabel, 0, 3);
+        general.Controls.Add(appearance, 1, 3);
         general.SetColumnSpan(appearance, 2);
         var appearanceNote = new Label { Text = "Reopen StreamSift to apply an appearance change.", AutoSize = true, TabIndex = 11 };
-        general.Controls.Add(appearanceNote, 1, 6);
+        general.Controls.Add(appearanceNote, 1, 4);
         general.SetColumnSpan(appearanceNote, 2);
         var generalTab = new TabPage("General");
         generalTab.Controls.Add(general);
+        var playlists = new TableLayoutPanel { RowCount = 4, ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Padding = new(8) };
+        playlists.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        playlists.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        sync.Click += async (_, _) => await syncFavourites(this);
+        playlists.Controls.Add(label, 0, 0);
+        playlists.Controls.Add(folder, 1, 0);
+        playlists.Controls.Add(browse, 1, 1);
+        playlists.Controls.Add(defaults, 1, 2);
+        playlists.Controls.Add(sync, 1, 3);
+        var playlistsTab = new TabPage("Playlists and Favourites");
+        playlistsTab.Controls.Add(playlists);
         var updateTab = new TabPage("Updates") { Padding = new(8) };
         var updateOptions = new FlowLayoutPanel
         {
@@ -94,7 +104,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         };
         updateOptions.Controls.AddRange([updates, silentUpdates, updateNote]);
         updateTab.Controls.Add(updateOptions);
-        tabs.TabPages.AddRange([generalTab, updateTab]);
+        tabs.TabPages.AddRange([generalTab, playlistsTab, updateTab]);
 
         var ok = new Button { Text = "&OK", AutoSize = true, TabIndex = 0 };
         var cancel = new Button { Text = "&Cancel", AutoSize = true, TabIndex = 1, DialogResult = DialogResult.Cancel };
@@ -113,14 +123,14 @@ internal sealed class PreferencesDialog : AppearanceForm
         choosePlayer.Click += (_, _) => BrowsePlayer();
         browse.Click += (_, _) =>
         {
-            using var picker = new FolderBrowserDialog
-            {
-                Description = "Choose the playlist folder", UseDescriptionForTitle = true,
-                SelectedPath = Directory.Exists(folder.Text) ? folder.Text : ""
-            };
-            if (picker.ShowDialog(this) == DialogResult.OK) folder.Text = picker.SelectedPath;
+            changeFolder(this, false);
+            folder.Text = currentFolder();
         };
-        defaults.Click += (_, _) => folder.Text = Preferences.DefaultPlaylistFolder;
+        defaults.Click += (_, _) =>
+        {
+            changeFolder(this, true);
+            folder.Text = currentFolder();
+        };
     }
 
     private string PlayerLabel(PlayerChoice choice) => choice == PlayerChoice.Custom && customPlayerPath != null
@@ -157,27 +167,14 @@ internal sealed class PreferencesDialog : AppearanceForm
     private void Commit()
     {
         var selected = player.SelectedIndex >= 0 ? PlayerChoices[player.SelectedIndex] : PlayerChoice.Automatic;
-        try
+        Value = Value with
         {
-            var path = Preferences.NormalizeFolder(folder.Text);
-            if (string.Equals(path, Preferences.DefaultPlaylistFolder, StringComparison.OrdinalIgnoreCase)) path = null;
-            Value = Value with
-            {
-                SearchSounds = sounds.Checked, CheckUpdatesAtStartup = updates.Checked, PlaylistFolder = path,
-                InstallUpdatesSilently = silentUpdates.Checked,
-                AutomaticFallback = fallback.Checked, MediaPlayer = selected, CustomPlayerPath = customPlayerPath,
-                Appearance = AppearanceChoices[Math.Max(0, appearance.SelectedIndex)]
-            };
-            DialogResult = DialogResult.OK;
-        }
-        catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException)
-        {
-            using var message = new TextDialog("Playlist folder", e.Message);
-            message.ShowDialog(this);
-            tabs.SelectedIndex = 0;
-            folder.SelectAll();
-            folder.Focus();
-        }
+            SearchSounds = sounds.Checked, CheckUpdatesAtStartup = updates.Checked,
+            InstallUpdatesSilently = silentUpdates.Checked,
+            AutomaticFallback = fallback.Checked, MediaPlayer = selected, CustomPlayerPath = customPlayerPath,
+            Appearance = AppearanceChoices[Math.Max(0, appearance.SelectedIndex)]
+        };
+        DialogResult = DialogResult.OK;
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -188,11 +185,13 @@ internal sealed class PreferencesDialog : AppearanceForm
             player.Focused ? "Choose which player opens the result when you press Enter. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
             choosePlayer.Focused ? "Select an application that can open an M3U8 playlist. This choice is used only by StreamSift." :
             folder.Focused || browse.Focused || defaults.Focused ?
-                "Choose where Shift+Enter saves playlists. Ctrl+S starts its Save dialog in the same folder." :
+                "Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately." :
+            sync.Focused || tabs.SelectedIndex == 1 ?
+                "Use the same folder on each device, then use Sync Favourites Now to exchange changes." :
             appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
             silentUpdates.Focused ?
                 "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks." :
-            updates.Focused || tabs.SelectedIndex == 1 ?
+            updates.Focused || tabs.SelectedIndex == 2 ?
                 "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless you enable silent installation. Press Shift+F1 to check whenever you want." :
                 "Set up search options, playback, playlist files, appearance and update checks.";
         using var help = new TextDialog("Preferences help", text, openManual);
@@ -200,8 +199,9 @@ internal sealed class PreferencesDialog : AppearanceForm
         return true;
     }
 
-    internal bool CheckControls() => tabs.TabCount == 2 && tabs.TabPages[0].Text == "General" &&
-        tabs.TabPages[1].Text == "Updates" && folder.AccessibleName == "Playlist folder" &&
+    internal bool CheckControls() => tabs.TabCount == 3 && tabs.TabPages[0].Text == "General" &&
+        tabs.TabPages[1].Text == "Playlists and Favourites" && tabs.TabPages[2].Text == "Updates" &&
+        folder.AccessibleName == "Playlists and favourites folder" && folder.ReadOnly && sync.Parent == folder.Parent &&
         updates.TabIndex < silentUpdates.TabIndex && silentUpdates.AccessibilityObject.Name == "Install updates silently" &&
         silentUpdates.Checked == Value.InstallUpdatesSilently && silentUpdates.Enabled == updates.Checked &&
         fallback.Text == "&Automatically try other search methods" && fallback.Checked == Value.AutomaticFallback &&
@@ -213,8 +213,8 @@ internal sealed class PreferencesDialog : AppearanceForm
         choosePlayer.AccessibilityObject.Name == "Choose Player" &&
         player.Parent?.GetNextControl(player.Parent.Controls.Cast<Control>().Single(c => c.Text == "&Media player:"), true) == player &&
         !folder.AcceptsTab && sounds.TabIndex < fallback.TabIndex && fallback.TabIndex < player.TabIndex &&
-        player.TabIndex < choosePlayer.TabIndex && choosePlayer.TabIndex < folder.TabIndex &&
-        folder.TabIndex < browse.TabIndex && browse.TabIndex < defaults.TabIndex && defaults.TabIndex < appearance.TabIndex &&
+        player.TabIndex < choosePlayer.TabIndex && choosePlayer.TabIndex < appearance.TabIndex &&
+        folder.TabIndex < browse.TabIndex && browse.TabIndex < defaults.TabIndex && defaults.TabIndex < sync.TabIndex &&
         appearance.AccessibilityObject.Name == "Appearance" && appearance.DropDownStyle == ComboBoxStyle.DropDownList &&
         appearance.Items.Cast<string>().SequenceEqual(["System", "Light", "Dark"]) &&
         appearance.SelectedItem as string == Value.Appearance.ToString() &&

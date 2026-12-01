@@ -361,9 +361,30 @@ var stableStream = new Uri("https://audio.example/listen");
 var directoryStation = new Station("Directory station", stableStream, "MP3", null,
     new Uri("https://radio.example/stations?token=fixture"), false);
 var savedFavourites = new FavouriteStore(prefsFolder);
+Check(savedFavourites.FolderForPlaylistsAndFavourites(exportFolder) == exportFolder,
+    "The existing playlist folder is used when no favourites folder has been chosen.");
+var sharedFolder = Path.Combine(prefsFolder, "Shared folder");
+var savedCheckpoint = new SharedFavouriteCheckpoint(Guid.NewGuid(), "fixture");
+savedFavourites.SetSharedFolder(new(sharedFolder, savedCheckpoint));
+var reopenedFavourites = new FavouriteStore(prefsFolder);
+Check(reopenedFavourites.FolderForPlaylistsAndFavourites(exportFolder) == sharedFolder &&
+    reopenedFavourites.SharedFolder?.Checkpoint == savedCheckpoint && !Directory.Exists(sharedFolder),
+    "The existing sync folder takes precedence and its checkpoint is preserved without moving any files.");
 Check(savedFavourites.Toggle(directoryStation) && new FavouriteStore(prefsFolder).Items is
     [{ FoundOn: var savedAddress }] && savedAddress == stableStream,
     "Favourites save a stable playable link when the directory address is temporary.");
+var httpAddress = new Uri("http://audio.example/desktop-only");
+var desktopOnly = directoryStation with { Name = "Desktop only", Url = httpAddress, FoundOn = httpAddress };
+Check(savedFavourites.Merge([directoryStation, desktopOnly], "Playlist") == 2 &&
+    savedFavourites.InGroup("Playlist").Length == 2, "A playlist keeps its own membership.");
+savedFavourites.ApplyShared([new SharedFavouriteGroup("Playlist", [directoryStation])]);
+Check(new FavouriteStore(prefsFolder).InGroup("Playlist").Select(row => row.Url).SequenceEqual([stableStream, httpAddress]),
+    "Pulling shared favourites preserves desktop-only HTTP favourites.");
+Check(savedFavourites.Merge([directoryStation], "") == 1 &&
+    savedFavourites.RemoveGroup("playlist") && !savedFavourites.RemoveGroup("playlist") &&
+    new FavouriteStore(prefsFolder).Groups is [{ Key: "" }] &&
+    new FavouriteStore(prefsFolder).Items.Select(row => row.Url).SequenceEqual([stableStream]),
+    "Deleting one playlist persists the removal and leaves shared entries in other playlists.");
 var assets = new Dictionary<string, byte[]>
 {
     [asset] = File.ReadAllBytes(zip), [asset + ".json"] = signed.ManifestBytes,

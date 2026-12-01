@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Mac</h1>
-<p id="current-version">Version 1.3.11</p>
+<p id="current-version">Version 1.4.0</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -27,6 +27,12 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.0</h3>
+<ul>
+<li>Keep imported playlists together in Favourites. Browse playlist groups, remove a group or import and export common playlist formats.</li>
+<li>Choose one folder for playlist saves and favourites sync. Use Sync Favourites Now to share favourites and their playlist groups with your other devices.</li>
+<li>Find more audio on web pages and read additional information about the result.</li>
+</ul>
 <h3>1.3.11</h3>
 <ul>
 <li>Startup update checks now open an update dialog with release notes, Install Update and Later.</li>
@@ -53,7 +59,7 @@ dd { margin-bottom: .5rem; }
 </ul>
 <h3>1.3.1</h3>
 <ul>
-<li>Save stations and tracks in Favourites, and import or export them as M3U8 playlists.</li>
+<li>Save stations and tracks in Favourites, import M3U, M3U8 and PLS playlists, and export M3U8 playlists.</li>
 <li>Play a random item from the current search results or Favourites.</li>
 <li>Find audio on supported articles and demo pages, in podcast feeds and public Internet Archive items, and in torrents that provide public web seeds.</li>
 <li>Find audio previews where the publisher offers a playable public link, and try the Xiph Icecast directory when other station directories yield no playable match.</li>
@@ -149,7 +155,9 @@ dd { margin-bottom: .5rem; }
 <h3>Favourites and random playback</h3>
 <p>Select a track or station and use Add to Favourites in the Favourites menu or toolbar, or press Command+D. The command changes to Remove from Favourites when the item is saved. Command+Shift+B switches between Favourites and search results. In Favourites, Escape also returns to the search results. Use Play Random in Actions or press Command+Shift+R to send a random visible entry in the current list to your chosen player.</p>
 <p>Use Show Toolbar in the View menu to show or hide the toolbar. Tab moves directly between Results and Details in either layout.</p>
-<p>Use Export Favourites or Command+Shift+E to save an M3U8 playlist. Use Import Favourites or Command+Shift+I on another computer to add its entries to the existing list. The playlist keeps the names, addresses, formats and track or station type. Mobile imports require HTTPS. The import reports skipped entries.</p>
+<p>Use Export Favourites or Command+Shift+E to save an M3U8 playlist. Use Import Favourites or Command+Shift+I to open an M3U, M3U8 or PLS file. An imported playlist has its own group. Importing a StreamSift export adds missing entries to Saved in StreamSift. The import reports skipped entries.</p>
+<p>In Favourites, press Command+5 to move to the Favourite playlists table. Use Up and Down to choose a playlist, then Tab to reach its entries. All Favourites shows the entire library. On a specific playlist, press Delete or use Delete Playlist in the Favourites menu. StreamSift asks for confirmation and preserves any copies of its entries that belong to other playlists.</p>
+<p>In Settings, select Playlists and Favourites. Use Choose Playlists and Favourites Folder to select one folder for playlist saves and favourites sync. To sync with another device, choose the same folder there. The first use of Sync Favourites Now combines both libraries. Make later edits on one device at a time, then use Sync Favourites Now there and on the other device once your cloud provider has caught up. The shared library includes stable HTTPS favourites. HTTP favourites stay on this Mac.</p>
 <ul>
 <li><strong>Play Result:</strong> Select one result and press Return to open its address in the media player chosen in Settings, without saving a playlist in your playlist folder.</li>
 <li><strong>Open Address in Browser:</strong> Open the selected address in your default browser without saving a playlist. The browser decides whether it can play that format.</li>
@@ -164,7 +172,7 @@ dd { margin-bottom: .5rem; }
 <p>Choose StreamSift, Settings or press Command+,.</p>
 <p>In General, choose System, Light or Dark under <strong>Appearance</strong> and press OK. System follows your Mac's appearance.</p>
 <p>In General, turn on <strong>Automatically try other search methods</strong> to try another method if the one you chose finds no results or cannot finish. Find Streams and Files tries the website first, then the public directory, then the browser. If you choose the directory or browser yourself, it runs first and StreamSift tries the other methods in that same order. It stops at the first playable result. This is off by default. Escape cancels the entire search.</p>
-<p>On the General tab, turn search sounds on or off, or choose the playlist folder. When sounds are enabled, the search sound plays at the start and repeats every two seconds while the search runs. The default playlist folder is the <code>StreamSift</code> folder inside Music. The folder is created when you first open it from StreamSift or save a playlist there.</p>
+<p>On the General tab, turn search sounds on or off. When sounds are enabled, the search sound plays at the start and repeats every two seconds while the search runs. Choose the playlist save folder under Playlists and Favourites. The default is the <code>StreamSift</code> folder inside Music. The folder is created when you first open it from StreamSift or save a playlist there.</p>
 <p>In General, use <strong>Media player</strong> to choose where Return and double-click send a result. Automatic uses the Mac default for <code>.m3u8</code> if set, otherwise it looks for VLC, then FastPlay. If a player you picked is missing, StreamSift tells you which player it could not find.</p>
 <p>Use <strong>Choose Player</strong> to select a Mac app that can open <code>.m3u8</code> playlists. Its name appears under Media player once you choose it. Select OK to use it only in StreamSift. The player receives a temporary playlist with the selected results in order. If you move the app, use Choose Player again. Press F1 on either control for help.</p>
 <p>On the Updates tab, Check for updates at startup is on by default unless you have saved a different choice. When an update is available, StreamSift opens a dialog with release notes. Choose Install Update or Later. Turn on Install updates silently if you prefer automatic installation after a startup check. It is off by default. Turn startup checks off to check only when you ask.</p>

@@ -95,11 +95,53 @@ func selfTest() throws {
     let favouritesPlaylist = root.appendingPathComponent("Favourites.m3u8")
     try Favourites.exportPlaylist(savedFavourites, to: favouritesPlaylist)
     let favouriteImport = try Favourites.importPlaylist(favouritesPlaylist)
-    try require(favouriteImport.skipped == 0 && favouriteImport.stations.map(\.name) == savedFavourites.map(\.name) &&
+    try require(favouriteImport.skipped == 0 && favouriteImport.isStreamSiftExport &&
+                favouriteImport.stations.map(\.name) == savedFavourites.map(\.name) &&
                 favouriteImport.stations.map(\.url) == savedFavourites.map(\.url) &&
                 favouriteImport.stations.map(\.format) == ["MP3", "MP2"] &&
                 favouriteImport.stations.map { $0.isTrack == true } == [false, true],
                 "Native scanner preserves names, URLs, formats and kinds across M3U8 transfer")
+    let pls = root.appendingPathComponent("Radio Mix.pls")
+    try "[playlist]\nFile1=\(savedRadio.url)\nTitle1=Radio Example\nLength1=-1\nFile2=\(savedTrack.url)\nLength2=42\n".write(to: pls, atomically: true, encoding: .utf8)
+    let radioMix = try Favourites.importPlaylist(pls)
+    let legacy = Favourites.readGroups(from: defaults)
+    let added = Favourites.adding(radioMix.stations, to: legacy, key: Favourites.playlistKey(for: pls))
+    try require(!radioMix.isStreamSiftExport && radioMix.stations.first?.name == "Radio Example" &&
+                radioMix.stations.last?.isTrack == true && legacy.first?.key == "" &&
+                added.added == 2 && added.groups.last?.name == "Radio Mix",
+                "PLS imports keep group membership, titles, track type and migrated favourites")
+    try Favourites.saveGroups(added.groups, to: defaults)
+    let afterDeletion = Favourites.readGroups(from: defaults).filter { $0.key != "Radio Mix" }
+    try Favourites.saveGroups(afterDeletion, to: defaults)
+    try require(Favourites.readGroups(from: defaults).flatMap(\.stations) == savedFavourites,
+                "Removing a playlist preserves matching entries from another group")
+    let shared = root.appendingPathComponent("Shared")
+    try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
+    let remoteGroups = [FavouriteGroup(key: "Radio Mix", stations: [savedRadio, savedTrack])]
+    let remote = try Favourites.sync(shared, groups: remoteGroups, checkpoint: nil, merge: false)
+    let offline = Station(name: "HTTP Example", url: "http://radio.example/live", format: "MP3", bitrate: nil,
+                          foundOn: "http://radio.example/")
+    let macGroups = [FavouriteGroup(key: "", stations: [offline])]
+    let joined = try Favourites.sync(shared, groups: macGroups, checkpoint: nil, merge: false)
+    try require(joined.checkpoint == remote.checkpoint && joined.groups?.map(\.key) == ["", "Radio Mix"] &&
+                joined.groups?.flatMap(\.stations).map(\.url) == [offline.url, savedRadio.url, savedTrack.url],
+                "Shared sync reads the other device's groups and preserves Mac-only HTTP favourites")
+    let nextRemote = [FavouriteGroup(key: "Radio Mix", stations: [savedTrack])]
+    _ = try Favourites.sync(shared, groups: nextRemote, checkpoint: remote.checkpoint, merge: false)
+    let updated = try Favourites.sync(shared, groups: joined.groups ?? [], checkpoint: joined.checkpoint, merge: false)
+    try require(updated.groups?.flatMap(\.stations).map(\.url) == [offline.url, savedTrack.url],
+                "Shared sync applies remote deletions without removing Mac-only favourites")
+    let renamed = Station(name: "Local Name", url: savedTrack.url, format: savedTrack.format, bitrate: nil,
+                          foundOn: savedTrack.foundOn, isTrack: true)
+    let localEdit = [FavouriteGroup(key: "Radio Mix", stations: [renamed])]
+    _ = try Favourites.sync(shared, groups: remoteGroups, checkpoint: updated.checkpoint, merge: false)
+    do {
+        _ = try Favourites.sync(shared, groups: localEdit, checkpoint: updated.checkpoint, merge: false)
+        try require(false, "Divergent copies must require confirmation")
+    } catch SharedFavouritesError.conflict {}
+    let merged = try Favourites.sync(shared, groups: localEdit, checkpoint: updated.checkpoint, merge: true)
+    try require(merged.groups?.flatMap(\.stations).map(\.name) == [renamed.name, savedRadio.name],
+                "An explicit shared merge keeps the Mac name and includes favourites from the other device")
     let addressed = Station(name: "Example", url: "https://radio.example:9020/stream?token=fixture",
                             format: "MP3", bitrate: 128, foundOn: "https://radio.example/list", listeners: 0)
     let detail = DetailRow.rows(for: addressed, selectedCount: 2)

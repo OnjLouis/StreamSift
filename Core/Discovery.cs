@@ -599,6 +599,37 @@ public sealed class Discovery(HttpClient client)
         }
     }
 
+    internal async Task<Station?> VerifyFavouriteHttpsAsync(Station station, CancellationToken cancel)
+    {
+        foreach (var candidate in FavouritePlaylist.HttpsAlternatives(station))
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            deadline.CancelAfter(CompatibilityProbeLimit);
+            try
+            {
+                using var response = await Fetch(candidate, static () => { }, deadline.Token, requireHttps: true);
+                if (!response.IsSuccessStatusCode) continue;
+                var address = response.RequestMessage?.RequestUri ?? candidate;
+                var verified = station with { Url = address, FoundOn = address };
+                if (!FavouritePlaylist.CanSave(verified, httpsOnly: true)) continue;
+                string? type = response.Content.Headers.ContentType?.MediaType;
+                if (type != null && !(ServerListings.AudioType(type) || type is "application/octet-stream" or "application/ogg"))
+                    continue;
+                await using var body = await response.Content.ReadAsStreamAsync(deadline.Token);
+                var prefix = await Read(body, AudioProbeLimit, deadline.Token, stopOnAudio: true);
+                string? format = Sniff(prefix);
+                if (format == null && type is ("audio/mp4" or "audio/x-m4a") &&
+                    prefix.Length >= 12 && prefix.AsSpan(4, 4).SequenceEqual("ftyp"u8)) format = "M4A";
+                if (format != null) return verified with { Format = format };
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
+            {
+                cancel.ThrowIfCancellationRequested();
+            }
+        }
+        return null;
+    }
+
     private async Task<(Station? Station, bool RateLimited)> ProbeMountAsync(ServerMount mount, Uri listing,
         Action count, CancellationToken cancel)
     {

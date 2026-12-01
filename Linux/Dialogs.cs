@@ -109,7 +109,7 @@ internal static class Dialogs
     /// <summary>Shows read-only text. Returns true when the primary action is chosen.</summary>
     internal static async Task<bool> TextAsync(Gtk.Window owner, string title, string body, bool wrap = true,
         string? primaryAction = null, (string Caption, Action Run)? link = null, Action? manual = null, bool review = false,
-        string cancelAction = "_Cancel")
+        string cancelAction = "_Cancel", bool cancelByDefault = false)
     {
         var dialog = new ModalDialog<bool?>(owner, title, 560);
         var text = ReadOnlyText(body, wrap);
@@ -119,10 +119,11 @@ internal static class Dialogs
         scroller.SetSizeRequest(-1, 220);
         scroller.Vexpand = true;
         dialog.Content.Append(scroller);
-        if (primaryAction != null) dialog.AddButton(primaryAction, () => dialog.Finish(true), isDefault: true);
+        if (primaryAction != null) dialog.AddButton(primaryAction, () => dialog.Finish(true), isDefault: !cancelByDefault);
         if (link is { } extra) dialog.AddButton(extra.Caption, extra.Run);
         if (manual != null) dialog.AddButton("Open _manual", manual);
-        var close = dialog.AddButton(primaryAction == null ? "_Close" : cancelAction, () => dialog.Finish(false), isDefault: primaryAction == null);
+        dialog.AddButton(primaryAction == null ? "_Close" : cancelAction, () => dialog.Finish(false),
+            isDefault: primaryAction == null || cancelByDefault);
         var help = Gtk.EventControllerKey.New();
         help.OnKeyPressed += (sender, args) =>
         {
@@ -210,7 +211,8 @@ internal static class Dialogs
         return dialog.ShowAsync(selectedRow ?? (Gtk.Widget)list);
     }
 
-    internal static Task<Preferences?> PreferencesAsync(Gtk.Window owner, Preferences current)
+    internal static Task<Preferences?> PreferencesAsync(Gtk.Window owner, Preferences current,
+        Func<string> currentFolder, Func<Gtk.Window, bool, Task> changeFolder, Func<Gtk.Window, Task> syncFavourites)
     {
         var dialog = new ModalDialog<Preferences?>(owner, "StreamSift Preferences", 520);
         var sounds = Gtk.CheckButton.NewWithMnemonic("_Search sounds");
@@ -228,10 +230,10 @@ internal static class Dialogs
         customPath.Hexpand = true;
         var choosePlayer = Gtk.Button.NewWithMnemonic("Choose pla_yer...");
         var folder = Gtk.Entry.New();
-        folder.SetText(current.PlaylistFolder ?? "");
-        folder.SetPlaceholderText(LinuxPaths.DefaultPlaylistFolder);
+        folder.SetText(currentFolder());
+        folder.Editable = false;
         folder.Hexpand = true;
-        var browse = Gtk.Button.NewWithMnemonic("_Browse...");
+        var browse = Gtk.Button.NewWithMnemonic("Choose P_laylists and Favourites Folder...");
         var defaults = Gtk.Button.NewWithMnemonic("Use _default folder");
         var error = Gtk.Label.New("");
         error.Xalign = 0;
@@ -248,14 +250,23 @@ internal static class Dialogs
         grid.Attach(ModalDialog<Preferences?>.Caption("C_ustom player:", customPath), 0, 3, 1, 1);
         grid.Attach(customPath, 1, 3, 1, 1);
         grid.Attach(choosePlayer, 2, 3, 1, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("_Playlist folder:", folder), 0, 4, 1, 1);
-        grid.Attach(folder, 1, 4, 1, 1);
-        grid.Attach(browse, 2, 4, 1, 1);
-        grid.Attach(defaults, 1, 5, 2, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 6, 1, 1);
-        grid.Attach(theme, 1, 6, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 4, 1, 1);
+        grid.Attach(theme, 1, 4, 2, 1);
         var tabs = Gtk.Notebook.New();
         tabs.AppendPage(grid, Gtk.Label.New("General"));
+        var playlists = Gtk.Grid.New();
+        playlists.RowSpacing = grid.RowSpacing;
+        playlists.ColumnSpacing = grid.ColumnSpacing;
+        playlists.Attach(ModalDialog<Preferences?>.Caption("Playlists and favourites _folder:", folder), 0, 0, 1, 1);
+        playlists.Attach(folder, 1, 0, 1, 1);
+        playlists.Attach(browse, 1, 1, 1, 1);
+        playlists.Attach(defaults, 1, 2, 1, 1);
+        var sync = Gtk.Button.NewWithMnemonic("_Sync Favourites Now");
+        browse.SetTooltipText("Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately.");
+        sync.SetTooltipText("Exchange changes with other devices using the shared folder.");
+        playlists.Attach(sync, 1, 3, 1, 1);
+        tabs.AppendPage(playlists, Gtk.Label.New("Playlists and Favourites"));
+        sync.OnClicked += async (_, _) => await syncFavourites(dialog.Window);
         var updates = Gtk.Box.New(Gtk.Orientation.Vertical, 8);
         var check = Gtk.CheckButton.NewWithMnemonic("Check for updates at _startup");
         check.Active = current.CheckForUpdates;
@@ -277,9 +288,14 @@ internal static class Dialogs
         };
         browse.OnClicked += async (_, _) =>
         {
-            if (await Files.FolderAsync(dialog.Window, "Choose playlist folder", current.ExportFolder) is string path) folder.SetText(path);
+            await changeFolder(dialog.Window, false);
+            folder.SetText(currentFolder());
         };
-        defaults.OnClicked += (_, _) => folder.SetText("");
+        defaults.OnClicked += async (_, _) =>
+        {
+            await changeFolder(dialog.Window, true);
+            folder.SetText(currentFolder());
+        };
         dialog.AddButton("_OK", () =>
         {
             try
@@ -297,7 +313,6 @@ internal static class Dialogs
                 dialog.Finish(current with
                 {
                     SearchSounds = sounds.Active,
-                    PlaylistFolder = Preferences.NormalizeFolder(folder.GetText()),
                     AutomaticFallback = fallback.Active,
                     MediaPlayer = choice,
                     CustomPlayerPath = customValue,
@@ -336,6 +351,16 @@ internal static class Files
     internal static Gio.ListStore PlaylistFilters(bool includeM3u) => includeM3u
         ? Filters(("M3U8 playlists (*.m3u8)", "*.m3u8"), ("M3U playlists (*.m3u)", "*.m3u"))
         : Filters(("M3U playlist (*.m3u8)", "*.m3u8"));
+
+    internal static Gio.ListStore FavouriteImportFilters()
+    {
+        var store = Gio.ListStore.New(Gtk.FileFilter.GetGType());
+        var filter = Gtk.FileFilter.New();
+        filter.SetName("Playlists (*.m3u, *.m3u8, *.pls)");
+        foreach (string pattern in new[] { "*.[mM]3[uU]", "*.[mM]3[uU]8", "*.[pP][lL][sS]" }) filter.AddPattern(pattern);
+        store.Append(filter);
+        return store;
+    }
 
     private static async Task<string?> RunAsync(Func<Task<Gio.File?>> show)
     {
