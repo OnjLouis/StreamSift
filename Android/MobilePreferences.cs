@@ -41,6 +41,12 @@ internal sealed class MobilePreferences(Context context)
         set => data.Edit()!.PutBoolean("ResumePlaybackOnLaunch", value)!.Apply();
     }
 
+    internal bool CheckForUpdatesAtStartup
+    {
+        get => data.GetBoolean("CheckForUpdatesAtStartup", false);
+        set => data.Edit()!.PutBoolean("CheckForUpdatesAtStartup", value)!.Apply();
+    }
+
     internal bool BufferNext
     {
         get => data.GetBoolean("BufferNextItem", true);

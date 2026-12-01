@@ -172,6 +172,8 @@ public sealed partial class MainActivity
         content.AddView(Button("Sync Favourites Now", () => _ = SyncFavouriteFolder()));
         content.AddView(Text("In your chosen folder, drop playlists in Import and find automatic backups in Backups. To sync favourites and their playlists, choose the same folder on each device."));
         AddHeading(content, "App Updates");
+        content.AddView(Switch("Check for updates at startup", preferences.CheckForUpdatesAtStartup,
+            enabled => preferences.CheckForUpdatesAtStartup = enabled));
         content.AddView(Button("Check for Updates", () => _ = CheckForUpdateAsync()));
         AddHeading(content, "Support StreamSift");
         content.AddView(Button("Donate", () =>

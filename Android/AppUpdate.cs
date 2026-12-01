@@ -8,16 +8,23 @@ namespace StreamSift.Mobile;
 public sealed partial class MainActivity
 {
     private CancellationTokenSource? updateOperation;
+    private CancellationTokenSource? startupUpdateOperation;
 
-    private async Task CheckForUpdateAsync()
+    private async Task CheckForUpdateAsync(bool automatic = false)
     {
-        if (updateOperation != null) return;
+        if (updateOperation != null || IsFinishing || IsDestroyed) return;
+        if (automatic && startupUpdateOperation != null) return;
         using var operation = new CancellationTokenSource();
-        updateOperation = operation;
-        using var dialog = new AlertDialog.Builder(this).SetTitle("Checking for Updates")!
+        using var dialog = automatic ? null : new AlertDialog.Builder(this).SetTitle("Checking for Updates")!
             .SetNegativeButton("Cancel", (_, _) => operation.Cancel())!.Create()!;
-        dialog.CancelEvent += (_, _) => operation.Cancel();
-        dialog.Show();
+        if (automatic) startupUpdateOperation = operation;
+        else
+        {
+            startupUpdateOperation?.Cancel();
+            updateOperation = operation;
+            dialog!.CancelEvent += (_, _) => operation.Cancel();
+            dialog.Show();
+        }
 
         Version? current = null;
         AndroidRelease? latest = null;
@@ -41,11 +48,13 @@ public sealed partial class MainActivity
         }
         finally
         {
-            updateOperation = null;
-            dialog.Dismiss();
+            if (automatic) startupUpdateOperation = null;
+            else updateOperation = null;
+            dialog?.Dismiss();
         }
 
         if (operation.IsCancellationRequested || IsFinishing || IsDestroyed) return;
+        if (automatic && (!preferences.CheckForUpdatesAtStartup || latest == null)) return;
         if (failure != null) UpdateMessage("Update Check Failed", failure);
         else if (latest == null)
             UpdateMessage("No New Android Release", $"Installed version {current}.");

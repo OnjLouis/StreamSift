@@ -141,11 +141,13 @@ public sealed partial class MainActivity : Activity
         {
             if (focused != null) FocusResult(focused);
             playback.ResumeOnLaunch();
+            if (preferences.CheckForUpdatesAtStartup) _ = CheckForUpdateAsync(automatic: true);
         });
     }
 
     protected override void OnPause()
     {
+        startupUpdateOperation?.Cancel();
         updateOperation?.Cancel();
         playback.Checkpoint();
         base.OnPause();
@@ -156,6 +158,7 @@ public sealed partial class MainActivity : Activity
         favouriteImporter?.Dispose();
         search?.Cancel();
         transfer?.Cancel();
+        startupUpdateOperation?.Cancel();
         updateOperation?.Cancel();
         if (pendingFile is { } file) RemoveDownload(Path.GetDirectoryName(file)!);
         if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);

@@ -72,6 +72,8 @@ You can also share an M3U, M3U8 or PLS file to StreamSift and confirm the import
 
 ## Android updates
 
+Turn on **Check for updates at startup** under **Settings → App Updates** to see an update offer when you open StreamSift. The switch starts off. You can also use **Check for Updates** any time.
+
 Go to **Settings → App Updates → Check for Updates**. When **Download Update** is offered on Android 10 or later, choose it to save a verified update to Downloads. Choose **Open Downloads**, select the StreamSift APK and confirm the update in Android. **Open Release Page** lets you download it in your browser and also works on Android 8 and 9.
 
 ## Credits
