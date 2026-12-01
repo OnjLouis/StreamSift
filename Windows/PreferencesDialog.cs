@@ -8,7 +8,9 @@ internal sealed class PreferencesDialog : AppearanceForm
     private readonly ComboBox player = new() { AccessibleName = "Media player", DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Fill };
     private readonly Button choosePlayer = new() { Text = "Choose Pla&yer...", AccessibleName = "Choose Player", AutoSize = true };
-    private static readonly PlayerChoice[] PlayerChoices = Enum.GetValues<PlayerChoice>();
+    private static readonly PlayerChoice[] PlayerChoices =
+        [PlayerChoice.Automatic, PlayerChoice.Vlc, PlayerChoice.Foobar2000, PlayerChoice.FastPlay,
+         PlayerChoice.WindowsMediaPlayer, PlayerChoice.Custom];
     private readonly TextBox folder = new() { AccessibleName = "Playlists and favourites folder", Dock = DockStyle.Fill, ReadOnly = true };
     private readonly Button browse = new() { Text = "Choose P&laylists and Favourites Folder...", AutoSize = true };
     private readonly Button defaults = new() { Text = "Use &default folder", AutoSize = true };
@@ -182,7 +184,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
         string text = sounds.Focused ? "Play sounds when a search starts, succeeds or fails." :
             fallback.Focused ? "If the chosen method finds no playable stream or cannot finish, try the other methods. This can start a temporary browser and check the public directory. Escape cancels the whole search." :
-            player.Focused ? "Choose which player opens the result when you press Enter. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
+            player.Focused ? "Choose which player opens the result when you press Enter. Windows Media Player (Legacy) uses the classic Windows player when installed. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
             choosePlayer.Focused ? "Select an application that can open an M3U8 playlist. This choice is used only by StreamSift." :
             folder.Focused || browse.Focused || defaults.Focused ?
                 "Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately." :
@@ -207,8 +209,8 @@ internal sealed class PreferencesDialog : AppearanceForm
         fallback.Text == "&Automatically try other search methods" && fallback.Checked == Value.AutomaticFallback &&
         player.AccessibilityObject.Name == "Media player" && player.DropDownStyle == ComboBoxStyle.DropDownList &&
         player.Items.Cast<string>().SequenceEqual(Value.CustomPlayerPath == null
-            ? ["Automatic", "VLC", "Foobar2000", "FastPlay"]
-            : ["Automatic", "VLC", "Foobar2000", "FastPlay", PlayerLabel(PlayerChoice.Custom)]) &&
+            ? ["Automatic", "VLC", "Foobar2000", "FastPlay", "Windows Media Player (Legacy)"]
+            : ["Automatic", "VLC", "Foobar2000", "FastPlay", "Windows Media Player (Legacy)", PlayerLabel(PlayerChoice.Custom)]) &&
         player.SelectedItem as string == PlayerLabel(Value.MediaPlayer) &&
         choosePlayer.AccessibilityObject.Name == "Choose Player" &&
         player.Parent?.GetNextControl(player.Parent.Controls.Cast<Control>().Single(c => c.Text == "&Media player:"), true) == player &&

@@ -950,6 +950,7 @@ internal sealed partial class MainForm : AppearanceForm
             {
                 PlayerChoice.Automatic => "No playlist player was found. Use Choose Player in Preferences or set a default app for .m3u8 files.",
                 PlayerChoice.Custom => "The custom player could not be found. Use Choose Player in Preferences.",
+                PlayerChoice.WindowsMediaPlayer => "Windows Media Player (Legacy) could not be found. Enable it in Windows Optional Features or choose another media player in Preferences.",
                 var choice => $"StreamSift could not find {StreamPreview.DisplayName(choice)}. Use Choose Player in Preferences to locate it, or select Automatic."
             };
             ShowText(StreamList.PlayLabel, message);
@@ -957,7 +958,8 @@ internal sealed partial class MainForm : AppearanceForm
         }
         SafeAction(() =>
         {
-            var playlist = player.NeedsPlaylist || selection.Length > 1 ? FoobarHandoff.Stage(FoobarHandoff.Folder, selection) : null;
+            var playlist = player.NeedsPlaylist || selection.Length > 1
+                ? FoobarHandoff.Stage(FoobarHandoff.Folder, selection, player.UsesAsx) : null;
             try
             {
                 using var process = Process.Start(StreamPreview.Command(player, selection[0], playlist));

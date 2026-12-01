@@ -251,8 +251,9 @@ var vlcPath = Path.Combine(playerRoot, "VideoLAN", "VLC", "vlc.exe");
 var foobarPath = Path.Combine(playerRoot, "foobar2000", "foobar2000.exe");
 var fastPlayPath = Path.Combine(playerRoot, "FastPlay", "FastPlay.exe");
 var portableFoobar = Path.Combine(directory, "portable", "foobar2000.exe");
-var otherPlayer = Path.Combine(playerRoot, "wmplayer.exe");
-foreach (var exe in new[] { vlcPath, foobarPath, fastPlayPath, portableFoobar, otherPlayer })
+var otherPlayer = Path.Combine(playerRoot, "other.exe");
+var windowsMediaPath = Path.Combine(playerRoot, "Windows Media Player", "wmplayer.exe");
+foreach (var exe in new[] { vlcPath, foobarPath, fastPlayPath, portableFoobar, otherPlayer, windowsMediaPath })
 {
     Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
     File.WriteAllText(exe, "");
@@ -276,6 +277,33 @@ Check(StreamPreview.ResolvePlayer(PlayerChoice.Automatic, portableFoobar, [playe
     preferred == portableFoobar, "Automatic prefers a supported default, including portable players.");
 Check(StreamPreview.ResolvePlayer(PlayerChoice.Automatic, otherPlayer, [playerRoot]) is { ShellPlaylist: true, NeedsPlaylist: true },
     "Automatic uses the registered default playlist app even if it does not accept direct URL arguments.");
+var builtIn = StreamPreview.ResolvePlayer(PlayerChoice.WindowsMediaPlayer, portableFoobar, [playerRoot]);
+Check(builtIn is { ShellPlaylist: false } && builtIn.Executable == windowsMediaPath &&
+    builtIn.Name == "Windows Media Player (Legacy)" &&
+    StreamPreview.ResolvePlayer(PlayerChoice.WindowsMediaPlayer, portableFoobar, []) == null,
+    "The Windows Media Player preset finds the installed player and never falls back to a different app.");
+Check((int)PlayerChoice.Custom == 4 && (int)PlayerChoice.WindowsMediaPlayer != (int)PlayerChoice.Custom,
+    "The Windows Media Player preset does not change the value of an existing saved choice.");
+Check(StreamPreview.ResolvePlayer(PlayerChoice.Automatic, null, []) == null &&
+    StreamPreview.ResolvePlayer(PlayerChoice.Automatic, null, [Path.GetDirectoryName(playerRoot)!]) == null,
+    "The explicit Windows Media Player preset does not change automatic discovery.");
+var wmpTrack = track with { Url = new Uri("https://example.org/audio.mp3?a=1&b=2") };
+var windowsMediaCommand = StreamPreview.Command(builtIn!, station);
+Check(windowsMediaCommand.FileName == windowsMediaPath && !windowsMediaCommand.UseShellExecute &&
+    windowsMediaCommand.ArgumentList.SequenceEqual([station.Url.AbsoluteUri]),
+    "Single results open directly as one URL argument.");
+var asxFolder = Path.Combine(directory, "asx");
+var asx = FoobarHandoff.Stage(asxFolder, [wmpTrack, small], useAsx: true);
+var entries = File.ReadLines(asx).Where(line => line.Contains("<REF", StringComparison.Ordinal)).ToArray();
+Check(Path.GetExtension(asx) == ".asx" && entries.SequenceEqual([
+        $"  <ENTRY><REF HREF=\"{wmpTrack.Url.AbsoluteUri}\" /></ENTRY>",
+        $"  <ENTRY><REF HREF=\"{small.Url.AbsoluteUri}\" /></ENTRY>"]) &&
+    StreamPreview.Command(builtIn!, wmpTrack, asx).ArgumentList.SequenceEqual([asx]),
+    "Windows Media Player receives an ASX playlist with the original query separators and selected order.");
+Reject(() => StreamPreview.Command(builtIn!, wmpTrack, handoff), "Windows Media Player was given a temporary M3U8 playlist.");
+File.SetLastWriteTimeUtc(asx, DateTime.UtcNow.AddMinutes(-3));
+Check(FoobarHandoff.Prune(asxFolder, DateTime.UtcNow) == 0 && !File.Exists(asx),
+    "Expired Windows Media Player handoffs are cleaned up.");
 Check(StreamPreview.ResolvePlayer(PlayerChoice.Vlc, portableFoobar, [playerRoot]) is { Executable: var chosenVlc } && chosenVlc == vlcPath,
     "Explicit VLC ignores the Foobar2000 association.");
 Check(StreamPreview.ResolvePlayer(PlayerChoice.Foobar2000, vlcPath, [playerRoot]) is { Executable: var chosenFoobar } &&
