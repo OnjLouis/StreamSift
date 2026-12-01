@@ -40,6 +40,10 @@ Choose **Edit** to select favourites. All playlists expand while you edit. Activ
 
 Use **Favourites Actions** to import M3U, M3U8 or PLS files, or export **StreamSift Favourites.m3u8**. The exported playlist combines the groups into a single list for use on other devices and in other apps.
 
+StreamSift saves supported HTTPS entries immediately. It checks legacy HTTP addresses in the background and adds verified HTTPS replacements to the same playlist. Open **Favourites Actions → Import Results** for progress and reasons why entries were skipped. Deleting favourites cancels pending checks.
+
+When you import a playlist exported by StreamSift, only addresses missing from all your groups are added to **Saved in StreamSift**. Other playlists keep their own membership, so one station can still appear in more than one named playlist.
+
 ## Settings and appearance
 
 Under **Display**, choose **System**, **Light**, or **Dark**. **System** follows your phone’s appearance. You can also display underscores as spaces in result names. **Search Feedback** controls sounds and haptics.

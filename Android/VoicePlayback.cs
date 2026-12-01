@@ -17,13 +17,6 @@ internal sealed partial class AndroidPlayback
         return true;
     }
 
-    internal int ImportFavourites(IEnumerable<Station> stations, string group)
-    {
-        int added = Store.ImportFavourites(stations, group);
-        if (added != 0) FavouritesChanged?.Invoke();
-        return added;
-    }
-
     internal void NotifyFavouriteEdits() => FavouritesChanged?.Invoke();
 
     internal void SetCurrentFavourite(bool saved)

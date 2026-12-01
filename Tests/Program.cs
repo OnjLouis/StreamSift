@@ -90,7 +90,7 @@ if (args.Length > 0)
     return;
 }
 
-int checks = MobileFavouriteChecks.Run() + MobilePlaybackChecks.Run() + await MobilePlaybackChecks.CheckSearchHeartbeatAsync() +
+int checks = await FavouriteImportChecks.RunAsync() + MobileFavouriteChecks.Run() + MobilePlaybackChecks.Run() + await MobilePlaybackChecks.CheckSearchHeartbeatAsync() +
     await AndroidReleaseCheckChecks.RunAsync() + await AndroidUpdateChecks.RunAsync() +
     await TrackDownloadChecks.RunAsync() + await AndroidMediaInputChecks.RunAsync();
 void Require(bool condition, string message)

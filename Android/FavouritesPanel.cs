@@ -86,6 +86,8 @@ public sealed partial class MainActivity
                 if (entries.Length != 0)
                     choices.Add(("Play Random", () => owner.playback.PlayRandom(entries, Reveal, fromFavourites: true)));
                 choices.Add(("Import Playlists", () => owner.ChooseFavouriteDocument(export: false)));
+                choices.Add(("Import Results", () =>
+                    owner.ShowFavouriteImportReport("Import Results", owner.FavouriteImporter.RecentReports)));
                 if (entries.Length != 0)
                     choices.Add(("Export Favourites", () => owner.ChooseFavouriteDocument(export: true)));
                 ShowActions("Favourites Actions", choices);

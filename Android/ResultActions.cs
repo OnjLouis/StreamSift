@@ -15,6 +15,9 @@ public sealed partial class MainActivity
     private CancellationTokenSource? transfer;
     private ImageButton favouritesButton = null!;
     private System.Action? refreshFavourites;
+    private MobileFavouriteImporter? favouriteImporter;
+    private MobileFavouriteImporter FavouriteImporter => favouriteImporter ??=
+        new MobileFavouriteImporter(playback.Store, playback.NotifyFavouriteEdits, Announce);
     private static readonly (int Id, string Label)[] FileActions =
     [
         (Resource.Id.copy_result_url, "Copy URL"),
@@ -206,16 +209,21 @@ public sealed partial class MainActivity
             }
 
             await using var input = ContentResolver!.OpenInputStream(document) ?? throw new IOException();
-            var list = await FavouritePlaylist.ReadAsync(input, httpsOnly: true);
-            string group = SessionStore.FavouriteGroupFromFilename(FavouriteDocumentName(document));
-            int added = playback.ImportFavourites(list.Stations, group);
-            ReportFavouriteTransfer(FavouritePlaylist.ImportSummary(list, added));
+            var list = await FavouritePlaylist.ReadAsync(input);
+            if (!IsDestroyed) ShowFavouriteImportReport("Import Favourites", FavouriteImporter.Import(list, FavouriteDocumentName(document)));
         }
-        catch (InvalidDataException error) { ReportFavouriteTransfer(error.Message); }
+        catch (InvalidDataException error) { ShowFavouriteImportReport("Import Favourites", error.Message); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Java.Lang.Exception)
         {
             ReportFavouriteTransfer(export ? "Could not export Favourites." : "Could not import Favourites.");
         }
+    }
+
+    private void ShowFavouriteImportReport(string title, string message)
+    {
+        if (IsDestroyed) return;
+        new AlertDialog.Builder(this).SetTitle(title)!.SetMessage(message)!
+            .SetPositiveButton("OK", (_, _) => { })!.Show();
     }
 
     private void ReportFavouriteTransfer(string message) =>

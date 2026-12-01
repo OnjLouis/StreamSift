@@ -76,6 +76,7 @@ internal sealed class SessionStore(string directory)
     private FavouriteGroup[]? favouriteGroups;
     private bool favouriteLibraryUnreadable;
     internal event Action? FavouritesChanged;
+    internal event Action? FavouriteItemsRemoved;
     private Station[]? favourites;
 
     internal double TrackPosition(Station row) => TrackKey(row) is string key
@@ -177,7 +178,7 @@ internal sealed class SessionStore(string directory)
             catch (IOException) { return false; }
         }
         return SaveFavouriteGroups(ReadFavouriteGroups().Select(group =>
-            group with { Stations = group.Stations.Where(item => item.Url != row.Url).ToArray() }));
+            group with { Stations = group.Stations.Where(item => item.Url != row.Url).ToArray() }), removing: true);
     }
 
     internal int ImportFavourites(IEnumerable<Station> incoming, string groupKey = "")
@@ -230,7 +231,7 @@ internal sealed class SessionStore(string directory)
         ReadFavouriteGroups().Select(group => group with
         {
             Stations = group.Stations.Where(row => !selected.Contains(new(group.Key, row.Url))).ToArray()
-        }));
+        }), removing: true);
 
     private (int Group, int Index) FindFavouriteItem(FavouriteItem item)
     {
@@ -246,7 +247,7 @@ internal sealed class SessionStore(string directory)
         return SaveFavouriteGroups(updated);
     }
 
-    private bool SaveFavouriteGroups(IEnumerable<FavouriteGroup> groups, bool restoring = false)
+    private bool SaveFavouriteGroups(IEnumerable<FavouriteGroup> groups, bool restoring = false, bool removing = false)
     {
         var updated = groups.Where(group => group.Stations.Length > 0).OrderBy(group => group.Key.Length != 0).ToArray();
         if ((favouriteLibraryUnreadable && !restoring) ||
@@ -255,6 +256,7 @@ internal sealed class SessionStore(string directory)
         favouriteLibraryUnreadable = false;
         favouriteGroups = updated;
         favourites = null;
+        if (removing || restoring) FavouriteItemsRemoved?.Invoke();
         FavouritesChanged?.Invoke();
         return true;
     }

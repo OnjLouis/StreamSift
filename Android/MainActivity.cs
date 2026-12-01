@@ -151,6 +151,7 @@ public sealed partial class MainActivity : Activity
 
     protected override void OnDestroy()
     {
+        favouriteImporter?.Dispose();
         search?.Cancel();
         transfer?.Cancel();
         updateOperation?.Cancel();
