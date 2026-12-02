@@ -6,6 +6,11 @@ func selfTest() throws {
         if !passed() { throw UpdateFailure.invalid(label) }
     }
 
+    try require(RadioGenreCatalog.names.count >= 150 && Set(RadioGenreCatalog.names).count == RadioGenreCatalog.names.count &&
+                RadioGenreCatalog.filtered(" afroBEATS ") == ["Afrobeats"] && RadioGenreCatalog.filtered("forro") == ["Forró"] &&
+                RadioGenreCatalog.filtered("dub").contains("Dubstep") && RadioGenreCatalog.filtered("unknown genre").isEmpty,
+                "The desktop picker filters the full bundled genre catalogue")
+
     guard let failureData = SearchCompletionCue.failureData else { throw UpdateFailure.invalid("Missing failure cue") }
     try require(failureData.count == 18462 && NSSound(data: failureData) != nil, "Failure cue decodes as a sound")
     try require(SearchCompletionCue.select(verifiedStreams: 0, enabled: true, cancelled: false) == .failure &&

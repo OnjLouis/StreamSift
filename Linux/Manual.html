@@ -15,7 +15,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.4.0</p>
+<p id="current-version">Version 1.4.2</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">New in 1.4.0</a></li>
@@ -31,7 +31,10 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </ul>
 </nav>
 
-<h2 id="changes">New in 1.4.0</h2>
+<h2 id="changes">Version history</h2>
+<h3>1.4.2</h3>
+<ul><li>Browse the alphabetical list of radio genres or type a genre to find live stations.</li></ul>
+<h3>1.4.0</h3>
 <p>Favourites groups keep imported playlists together. Choose one folder for playlist saves and favourites sync from Preferences, Playlists and Favourites.</p>
 
 <h2 id="install">Install</h2>
@@ -50,6 +53,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <p>Paste an article or any other page with a public HTTPS audio link or embedded audio. StreamSift checks the media and lists finite recordings as tracks, alongside any live streams it verifies.</p>
 <p>To find a podcast, type its title and press Enter. If no playable radio station matches, StreamSift searches <a href="https://podcastindex.org/">Podcast Index</a> for the title. If several shows match, choose the title and publisher, then use Open. From the episode results, press Escape or choose Actions, Choose Another Podcast to return to the picker. In Details, select the Comment row and press F4 to read the full episode notes. You can also paste the RSS or Atom address, or a page that links to it. Paste a public Internet Archive item's page to list its audio files, or an online <code>.torrent</code> address with an HTTP or HTTPS web seed.</p>
 <p>Enter a station name or call sign, such as <code>WNYC</code>. If the name matches a recent successful website search, StreamSift checks that site again. Otherwise it looks in Radio Browser and the <a href="https://iprd-org.github.io/iprd/">International Public Radio Directory</a>, verifies the audio, and shows the source in Details. If those yield no playable match, StreamSift also checks the <a href="https://dir.xiph.org/">Xiph Icecast directory</a>. <strong>Look up in radio directory</strong> (Ctrl+Shift+D) searches only for radio. The first directory search may take longer while the catalogues download. They are cached for up to a day.</p>
+<p>Type a genre such as <strong>Afrobeats</strong>, <strong>Dubstep</strong> or <strong>Drum and Bass</strong> and press Enter to find live radio. To see the alphabetical list, use <strong>Browse Genres</strong>, choose it from Actions, or press Ctrl+G. The filter narrows the list as you type. Press Tab to move into Genres, use the arrow keys, then press Enter to find stations. Press Escape to close the picker.</p>
 <p>If a site only exposes its stream after starting its web player, choose Actions, Find with Browser or press Ctrl+Shift+Enter. This needs Google Chrome, Chromium or Microsoft Edge installed from your distribution or the vendor's package. Snap builds of Chromium cannot be used because they cannot share the temporary browser profile. The search uses a temporary, muted session without your profile, cookies or logins.</p>
 <p>When results are ready, focus moves to the first result unless you moved away from the search controls. Press Escape to cancel a search. StreamSift plays a short sound when a search starts and repeats it every two seconds. The completion sound tells you whether results were found. Status changes are also announced by your screen reader without moving focus. Press Alt+U to read the Status field.</p>
 <p>Open the list in the address field with Alt+Down to choose one of the last ten successful searches. Choose File, Clear Search History to remove them. StreamSift reopens the last saved results without rescanning or playing anything; press F5 to refresh them. Choose File, New Search (Ctrl+N) to clear the saved results.</p>
@@ -97,6 +101,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <tbody>
 <tr><td>Enter (in the address field), Ctrl+Enter</td><td>Find streams and files</td></tr>
 <tr><td>Ctrl+Shift+D</td><td>Look up in radio directory</td></tr>
+<tr><td>Ctrl+G</td><td>Browse Genres</td></tr>
 <tr><td>Ctrl+Shift+Enter</td><td>Find with browser</td></tr>
 <tr><td>Escape</td><td>Cancel the search, leave Favourites, or return to the podcast picker</td></tr>
 <tr><td>F5</td><td>Refresh results</td></tr>

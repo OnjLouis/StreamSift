@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
     private let address = NSComboBox()
     private let find = NSButton(title: "Find Streams and Files", target: nil, action: nil)
     private let findDirectory = NSButton(title: "Look Up in Radio Directory", target: nil, action: nil)
+    private let browseGenres = NSButton(title: "Browse Genres", target: nil, action: nil)
     private let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     private let table = StreamTable()
     private let playlistTable = FavouritePlaylistTable()
@@ -127,20 +128,23 @@ import UniformTypeIdentifiers
         refreshHistory()
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label("Web address, station or podcast", for: address,
-              hint: "Enter a public website, stream, file or folder address, station name, call sign or podcast title. You can also choose a recent search.")
+              hint: "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. You can also choose a recent search.")
         find.target = self
         find.action = #selector(findStreams)
         findDirectory.target = self
         findDirectory.action = #selector(findInDirectory)
+        browseGenres.target = self
+        browseGenres.action = #selector(showGenres)
         cancel.target = self
         cancel.action = #selector(cancelSearch)
         label("Find Streams and Files", for: find, hint: "Search a public address, a station name or call sign, or a podcast title.")
         label("Look Up in Radio Directory", for: findDirectory,
-              hint: "Look up a station name, call sign or website in public radio directories and verify matching streams.")
+              hint: "Look up a station name, genre, call sign or website in public radio directories and verify matching streams.")
+        label("Browse Genres", for: browseGenres, hint: "Choose a music genre and find live radio stations. You can also press Command+Option+G.")
         label("Cancel", for: cancel, hint: "Stop the current search. You can also press Escape.")
         let entry = NSStackView(views: [caption, address])
         entry.alignment = .centerY
-        let searchButtons = NSStackView(views: [find, findDirectory, cancel])
+        let searchButtons = NSStackView(views: [find, findDirectory, browseGenres, cancel])
         searchButtons.alignment = .centerY
 
         label("Results", for: table, hint: "Command+A selects all visible results. Return plays one result or the selected tracks. F4 reviews the current line. Command+3 moves to Details.")
@@ -273,6 +277,7 @@ import UniformTypeIdentifiers
         _ = section("Actions", [
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
+            item("Browse Genres...", #selector(showGenres), "g", modifiers: [.command, .option]),
             item("Find with Browser", #selector(findWithBrowser), "\r", modifiers: [.command, .shift]),
             item("Refresh Results", #selector(refreshResults), "r"),
             item("Choose Another Podcast...", #selector(chooseAnotherPodcast)), .separator(),
@@ -369,6 +374,8 @@ import UniformTypeIdentifiers
         case #selector(chooseAnotherPodcast):
             return !showingFavourites && job == nil && podcastBrowse != nil &&
                 window.isKeyWindow && window.attachedSheet == nil && !historyOpen
+        case #selector(showGenres):
+            return browseGenres.isEnabled && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(refreshResults):
             return !showingFavourites && job == nil && lastSearch != nil && !historyOpen && window.isKeyWindow && window.attachedSheet == nil
         case #selector(importFavourites):
@@ -450,6 +457,7 @@ import UniformTypeIdentifiers
         address.isEnabled = canSearch
         find.isEnabled = canSearch
         findDirectory.isEnabled = canSearch
+        browseGenres.isEnabled = canSearch
         cancel.isEnabled = job != nil
         actionsToolbar.validateVisibleItems()
         let controls = mainKeyOrder
@@ -457,7 +465,7 @@ import UniformTypeIdentifiers
     }
 
     private var mainKeyOrder: [NSView] {
-        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, findDirectory] : [cancel]
+        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, findDirectory, browseGenres] : [cancel]
         return searchControls + (showingFavourites ? [playlistTable] : []) +
             (stations.isEmpty ? [] : [table]) + (selected == nil ? [] : [details]) + [status]
     }
@@ -592,6 +600,12 @@ import UniformTypeIdentifiers
 
     @objc private func findInDirectory() { startSearch(mode: .directory) }
 
+    @objc private func showGenres() {
+        guard browseGenres.isEnabled, !historyOpen, window.attachedSheet == nil else { return }
+        let sheet = RadioGenreSheet(manual: { [weak self] in self?.openManual() })
+        sheet.present(on: window) { [weak self] genre in self?.startSearch(mode: .directory, newInput: genre) }
+    }
+
     @objc private func refreshResults() {
         guard let lastSearch, !historyOpen, !showingFavourites else { return }
         startSearch(mode: lastSearch.mode, refreshInput: lastSearch.input, podcast: podcastBrowse?.selected)
@@ -688,7 +702,7 @@ import UniformTypeIdentifiers
                           refreshing: Bool, podcast: PodcastShow?) {
         stopSearchPulse()
         let focused = window.focusedView
-        let moveFocus = focused === cancel || focused === address || focused === find || focused === findDirectory
+        let moveFocus = focused === cancel || focused === address || focused === find || focused === findDirectory || focused === browseGenres
         job = nil
         let keepResults = (refreshing || podcast != nil) && !stations.isEmpty
         if !isCancelling, case .success(let found) = result, let shows = found.podcastShows, !shows.isEmpty {

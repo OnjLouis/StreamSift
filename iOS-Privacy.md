@@ -1,4 +1,4 @@
-# StreamSift for iPhone privacy policy
+# StreamSift for iPhone and iPad privacy policy
 
 StreamSift does not require an account. It contains no app analytics, advertising SDKs or cross-app tracking. The developer does not collect your searches, listening history or payment information through StreamSift.
 
@@ -7,6 +7,8 @@ StreamSift does not require an account. It contains no app analytics, advertisin
 StreamSift keeps your preferences, recent successful searches, saved results, positions for up to 100 unfinished audio items and favourites on your device. These details let you find earlier results and resume playback. StreamSift does not operate a service that synchronises this information. You manage playlists you export in Files.
 
 Use Recent Searches to clear saved searches, or remove a station or track from Favourites. Deleting the app removes its local app data. Files you already exported or saved outside the app stay where you put them.
+
+If you install the StreamSift companion on a paired Apple Watch, Apple Watch Connectivity sends the favourites list to the watch and sends stations you save on the watch back to your iPhone. The watch keeps a local copy for listening away from your iPhone and connects directly to audio providers when you play something. When the watch searches for a station by name, it sends that name to the public Radio Browser directory.
 
 ## When StreamSift connects to the internet
 

@@ -55,6 +55,12 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
         bool listPodcastShows = false)
     {
         if (!CanSearchStation(name)) throw new ArgumentException("Invalid station name.");
+        if (RadioGenres.Match(name) is { } genre)
+        {
+            var genreResults = await new DirectoryDiscovery(client, cacheDirectory)
+                .FindByGenreAsync(genre.Name, genre.Tag, cancel, preferHttpsPlayback).ConfigureAwait(false);
+            return new SearchRun(genreResults, SearchMethod.Directory, 1, 0);
+        }
         SearchResult? fromWebsite = null;
         if (FindRecentSite(StationText(name), recentSearches) is Uri site)
         {

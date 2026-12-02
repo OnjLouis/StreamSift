@@ -15,6 +15,7 @@ internal sealed partial class MainWindow
     private readonly Gtk.Entry urlEntry;
     private readonly Gtk.Button find = Gtk.Button.NewWithLabel("Find streams and files");
     private readonly Gtk.Button findDirectory = Gtk.Button.NewWithLabel("Look up in radio directory");
+    private readonly Gtk.Button browseGenres = Gtk.Button.NewWithLabel("Browse Genres");
     private readonly Gtk.Button cancel = Gtk.Button.NewWithLabel("Cancel");
     private readonly Gtk.ListBox results = Gtk.ListBox.New();
     private readonly Gtk.ListBox details = Gtk.ListBox.New();
@@ -74,10 +75,12 @@ internal sealed partial class MainWindow
         urlEntry.OnActivate += (_, _) => _ = FindAsync();
         find.SetTooltipText("Ctrl+Enter");
         findDirectory.SetTooltipText("Ctrl+Shift+D");
+        browseGenres.SetTooltipText("Ctrl+G");
         cancel.SetTooltipText("Escape");
         cancel.Sensitive = false;
         find.OnClicked += (_, _) => _ = FindAsync();
         findDirectory.OnClicked += (_, _) => _ = FindAsync(SearchMethod.Directory);
+        browseGenres.OnClicked += (_, _) => ShowGenres();
         cancel.OnClicked += (_, _) => scan?.Cancel();
 
         var entryRow = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
@@ -86,6 +89,7 @@ internal sealed partial class MainWindow
         var buttons = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
         buttons.Append(find);
         buttons.Append(findDirectory);
+        buttons.Append(browseGenres);
         buttons.Append(cancel);
 
         results.SelectionMode = Gtk.SelectionMode.Multiple;
@@ -138,9 +142,10 @@ internal sealed partial class MainWindow
             args.Keyval == Gdk.Constants.KEY_Escape && (args.State & Modifiers) == 0 && EscapeMainWindow();
         Window.AddController(windowKeys);
 
-        help[urlEntry] = "Enter a public website, stream, file or folder address, station name, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
+        help[urlEntry] = "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
         help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
-        help[findDirectory] = "Look up a station name, call sign or website in public radio directories and verify matching streams.";
+        help[findDirectory] = "Look up a station name, genre, call sign or website in public radio directories and verify matching streams.";
+        help[browseGenres] = "Choose a music genre and find live radio stations. You can also press Ctrl+G.";
         help[cancel] = "Stop the current search. You can also press Escape.";
         help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
 
@@ -435,6 +440,8 @@ internal sealed partial class MainWindow
         Enable("new-search", idle);
         Enable("find", idle);
         Enable("find-directory", idle);
+        Enable("browse-genres", idle);
+        browseGenres.Sensitive = idle;
         Enable("find-browser", idle);
         Enable("clear-history", idle && history.Length != 0);
         ShowDetails(DetailRow.Rows(selected, count));
@@ -491,6 +498,18 @@ internal sealed partial class MainWindow
             _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
+    private void ShowGenres() => _ = Modal(async () =>
+    {
+        if (!CanSearch || closing) return;
+        var focused = Window.GetFocus();
+        if (await Dialogs.BrowseGenresAsync(Window, OpenManual) is { } genre)
+        {
+            browseGenres.GrabFocus();
+            _ = FindAsync(SearchMethod.Directory, newInput: genre);
+        }
+        else focused?.GrabFocus();
+    });
+
     private async Task<PodcastShow?> PickPodcast(IReadOnlyList<PodcastShow> shows, PodcastShow? current)
     {
         dialogOpen = true;
@@ -537,7 +556,7 @@ internal sealed partial class MainWindow
         var operation = new CancellationTokenSource();
         scan = operation;
         waitForScanOnClose = fallback || mode != SearchMethod.Passive;
-        bool focusCancel = HasFocus(url) || HasFocus(find) || HasFocus(findDirectory) || HasFocus(results) || HasFocus(details);
+        bool focusCancel = HasFocus(url) || HasFocus(find) || HasFocus(findDirectory) || HasFocus(browseGenres) || HasFocus(results) || HasFocus(details);
         cancel.Sensitive = true;
         if (focusCancel) cancel.GrabFocus();
         if (refreshing || newInput != null) urlEntry.SetText(searchText);
@@ -688,7 +707,7 @@ internal sealed partial class MainWindow
             else if (!closing)
             {
                 // Return focus from the search controls; leave it alone if the user moved elsewhere.
-                var focus = HasFocus(url) || HasFocus(cancel) || HasFocus(find) || HasFocus(findDirectory) || Window.GetFocus() == null;
+                var focus = HasFocus(url) || HasFocus(cancel) || HasFocus(find) || HasFocus(findDirectory) || HasFocus(browseGenres) || Window.GetFocus() == null;
                 url.Sensitive = find.Sensitive = findDirectory.Sensitive = true;
                 cancel.Sensitive = false;
                 UpdateSelection();

@@ -28,6 +28,7 @@ done
 xcrun lipo -create "$scratch/StreamSift-arm64" "$scratch/StreamSift-x64" -output "$app/Contents/MacOS/StreamSift"
 xcrun lipo -create "${scanners[@]}" -output "$app/Contents/MacOS/Scanner"
 cp "$source_dir/Mac/Info.plist" "$app/Contents/Info.plist"
+/usr/bin/plutil -insert StreamSiftRadioGenres -json "$(cat "$source_dir/Core/RadioGenres.json")" "$app/Contents/Info.plist"
 # Embed the third sound without adding an archive entry that older updaters reject.
 cue="$(/usr/bin/base64 -i "$source_dir/Windows/Assets/error.wav" | /usr/bin/tr -d '\r\n')"
 /usr/bin/plutil -insert StreamSiftFailureSound -data "$cue" "$app/Contents/Info.plist"

@@ -13,6 +13,7 @@ internal sealed partial class MainForm : AppearanceForm
         DropDownStyle = ComboBoxStyle.DropDown, MaxLength = 4096, MaxDropDownItems = SearchHistory.Capacity };
     private readonly ShortcutButton find = new() { Text = "Find streams and files", ShortcutText = "Ctrl+Enter", AutoSize = true, TabIndex = 1 };
     private readonly ShortcutButton findDirectory = new() { Text = "Look up in radio directory", ShortcutText = "Ctrl+Shift+D", AutoSize = true };
+    private readonly ShortcutButton browseGenres = new() { Text = "Browse genres...", ShortcutText = "Ctrl+G", AutoSize = true };
     private readonly ShortcutButton cancel = new() { Text = "Cancel", ShortcutText = "Esc", AutoSize = true, Enabled = false, TabIndex = 2 };
     private readonly StreamList results = new()
     {
@@ -27,6 +28,7 @@ internal sealed partial class MainForm : AppearanceForm
     private readonly Dictionary<Control, string> help = new();
     private readonly ToolStripMenuItem copyCommand, saveCommand, openFolderCommand, foobarCommand, openPlayerCommand, previewCommand, preferencesCommand, updateCommand;
     private readonly ToolStripMenuItem browserCommand, directoryCommand, streamsCommand, detailsCommand, statusCommand, refreshCommand, choosePodcastCommand;
+    private readonly ToolStripMenuItem genresCommand;
     private readonly ToolStripMenuItem filterCommand, findResultCommand, nextResultCommand, previousResultCommand, openBrowserCommand;
     private readonly ToolStripMenuItem clearHistoryCommand;
     private readonly SearchSounds sounds = new();
@@ -79,6 +81,7 @@ internal sealed partial class MainForm : AppearanceForm
             Keys.Control | Keys.Shift | Keys.Enter);
         directoryCommand = MenuCommand.Create("Look up in radio directory", () => _ = FindAsync(SearchMethod.Directory),
             Keys.Control | Keys.Shift | Keys.D);
+        genresCommand = MenuCommand.Create("Browse genres...", BrowseGenres, Keys.Control | Keys.G);
         refreshCommand = MenuCommand.Create("Refresh results", RefreshResults, Keys.F5);
         choosePodcastCommand = MenuCommand.Create("Choose another podcast...", ChooseAnotherPodcast);
         copyCommand = MenuCommand.Create("Copy address", Copy, display: "Ctrl+C");
@@ -94,7 +97,7 @@ internal sealed partial class MainForm : AppearanceForm
         nextResultCommand = MenuCommand.Create("Find next", () => FindResult(false), Keys.F3);
         previousResultCommand = MenuCommand.Create("Find previous", () => FindResult(true), Keys.Shift | Keys.F3);
         randomCommand = MenuCommand.Create("Play Random", PlayRandom, Keys.Control | Keys.Shift | Keys.R);
-        actions.DropDownItems.AddRange([directoryCommand, browserCommand, refreshCommand, choosePodcastCommand, new ToolStripSeparator(),
+        actions.DropDownItems.AddRange([directoryCommand, genresCommand, browserCommand, refreshCommand, choosePodcastCommand, new ToolStripSeparator(),
             previewCommand, randomCommand, openBrowserCommand, copyCommand, foobarCommand, openPlayerCommand, new ToolStripSeparator(),
             streamsCommand, detailsCommand, statusCommand, filterCommand, findResultCommand, nextResultCommand, previousResultCommand]);
         var options = new ToolStripMenuItem("&Options");
@@ -137,13 +140,14 @@ internal sealed partial class MainForm : AppearanceForm
         url.TabIndex = 1;
         find.TabIndex = 0;
         findDirectory.TabIndex = 1;
-        cancel.TabIndex = 2;
+        browseGenres.TabIndex = 2;
+        cancel.TabIndex = 3;
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Fill, Margin = new(0), TabIndex = 2
         };
-        buttons.Controls.AddRange([find, findDirectory, cancel]);
+        buttons.Controls.AddRange([find, findDirectory, browseGenres, cancel]);
         entry.Controls.Add(urlLabel, 0, 0);
         entry.Controls.Add(url, 1, 0);
         entry.Controls.Add(buttons, 0, 1);
@@ -189,15 +193,17 @@ internal sealed partial class MainForm : AppearanceForm
         Controls.Add(toolbar);
         Controls.Add(menus);
 
-        help[url] = "Enter a public website, stream, file or folder address, station name, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
-        help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
-        help[findDirectory] = "Look up a station name, call sign or website in public radio directories and verify matching streams.";
+        help[url] = "Enter a public website, stream, file or folder address, station name, call sign, genre or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
+        help[find] = "Search a public address for streams and files, or find live radio by station name, call sign or genre.";
+        help[findDirectory] = "Look up a station name, call sign, genre or website in public radio directories and verify matching streams.";
+        help[browseGenres] = "Browse or filter the alphabetical list of radio genres. Select a genre to find verified live stations.";
         help[cancel] = "Stop the current search. You can also press Escape.";
         help[results] = ContextGuide.Streams(0);
         help[details] = "Select a row in Details to read its available commands.";
         help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
         find.Click += async (_, _) => await FindAsync();
         findDirectory.Click += async (_, _) => await FindAsync(SearchMethod.Directory);
+        browseGenres.Click += (_, _) => BrowseGenres();
         cancel.Click += (_, _) => scan?.Cancel();
         Shown += async (_, _) =>
         {
@@ -336,6 +342,14 @@ internal sealed partial class MainForm : AppearanceForm
             _ = FindAsync(newInput: browse.Query, selectedPodcast: choice);
     }
 
+    private void BrowseGenres()
+    {
+        if (scan != null || updateCheck != null) return;
+        using var picker = ResultDialog.GenrePicker(url.Text, OpenManual, out var read);
+        if (picker.ShowDialog(this) == DialogResult.OK)
+            _ = FindAsync(SearchMethod.Directory, newInput: read());
+    }
+
     private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null,
         PodcastShow? selectedPodcast = null)
     {
@@ -351,7 +365,7 @@ internal sealed partial class MainForm : AppearanceForm
         if (!hasAddress && !stationSearch)
         {
             SetStatus(mode == SearchMethod.Browser ? "Enter a public HTTP or HTTPS address." :
-                "Enter a public HTTP or HTTPS address, station name, call sign or podcast title.");
+                "Enter a public HTTP or HTTPS address, station name, call sign, genre or podcast title.");
             status.Focus();
             return;
         }
@@ -368,7 +382,8 @@ internal sealed partial class MainForm : AppearanceForm
         var operation = new CancellationTokenSource();
         scan = operation;
         waitForScanOnClose = fallback || mode != SearchMethod.Passive;
-        bool focusCancel = url.ContainsFocus || find.Focused || findDirectory.Focused || results.Focused || details.Focused;
+        bool focusCancel = newInput != null && !openingPodcast || url.ContainsFocus || find.Focused ||
+            findDirectory.Focused || browseGenres.Focused || results.Focused || details.Focused;
         cancel.Enabled = true;
         if (focusCancel) cancel.Focus();
         if (refreshing || newInput != null) url.Text = searchText;
@@ -381,9 +396,9 @@ internal sealed partial class MainForm : AppearanceForm
         sounds.SearchStarted(operation.Token);
         url.Enabled = false;
         clearHistoryCommand.Enabled = false;
-        find.Enabled = findDirectory.Enabled = false;
+        find.Enabled = findDirectory.Enabled = browseGenres.Enabled = false;
         browserCommand.Enabled = false;
-        directoryCommand.Enabled = false;
+        directoryCommand.Enabled = genresCommand.Enabled = false;
         IProgress<SearchMethod> progress = new Progress<SearchMethod>(method =>
         {
             if (scan == operation && !operation.IsCancellationRequested)
@@ -519,12 +534,13 @@ internal sealed partial class MainForm : AppearanceForm
             if (!closing)
             {
                 // Remember the next focus inside this window even when the app is in the background.
-                var focus = IsSearchControl(ActiveControl) || url.ContainsFocus || cancel.Focused || find.Focused || findDirectory.Focused;
+                var focus = IsSearchControl(ActiveControl) || url.ContainsFocus || cancel.Focused || find.Focused ||
+                    findDirectory.Focused || browseGenres.Focused;
                 url.Enabled = true;
                 clearHistoryCommand.Enabled = history.Length != 0;
-                find.Enabled = findDirectory.Enabled = true;
+                find.Enabled = findDirectory.Enabled = browseGenres.Enabled = true;
                 browserCommand.Enabled = true;
-                directoryCommand.Enabled = true;
+                directoryCommand.Enabled = genresCommand.Enabled = true;
                 UpdateSelection();
                 if (focus || focusSearch)
                 {
@@ -539,7 +555,8 @@ internal sealed partial class MainForm : AppearanceForm
         }
     }
 
-    private bool IsSearchControl(Control? control) => control == url || control == cancel || control == find || control == findDirectory;
+    private bool IsSearchControl(Control? control) =>
+        control == url || control == cancel || control == find || control == findDirectory || control == browseGenres;
 
     private void RefreshHistory()
     {
@@ -609,9 +626,9 @@ internal sealed partial class MainForm : AppearanceForm
         using var operation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         updateCheck = operation;
         updateCommand.Enabled = false;
-        find.Enabled = findDirectory.Enabled = false;
+        find.Enabled = findDirectory.Enabled = browseGenres.Enabled = false;
         browserCommand.Enabled = false;
-        directoryCommand.Enabled = false;
+        directoryCommand.Enabled = genresCommand.Enabled = false;
         bool installing = false;
         try
         {
@@ -653,9 +670,9 @@ internal sealed partial class MainForm : AppearanceForm
             else
             {
                 updateCommand.Enabled = true;
-                find.Enabled = findDirectory.Enabled = true;
+                find.Enabled = findDirectory.Enabled = browseGenres.Enabled = true;
                 browserCommand.Enabled = true;
-                directoryCommand.Enabled = true;
+                directoryCommand.Enabled = genresCommand.Enabled = true;
             }
         }
     }
@@ -1114,9 +1131,10 @@ internal sealed partial class MainForm : AppearanceForm
         var page = url.Parent!;
         var panel = page.Parent!;
         var buttons = find.Parent!;
-        bool ok = buttons.Parent == page && findDirectory.Parent == buttons && cancel.Parent == buttons &&
+        bool ok = buttons.Parent == page && findDirectory.Parent == buttons && browseGenres.Parent == buttons && cancel.Parent == buttons &&
             page.Controls.GetChildIndex(url) < page.Controls.GetChildIndex(buttons) &&
-            url.TabIndex < buttons.TabIndex && find.TabIndex < findDirectory.TabIndex && findDirectory.TabIndex < cancel.TabIndex &&
+            url.TabIndex < buttons.TabIndex && find.TabIndex < findDirectory.TabIndex &&
+            findDirectory.TabIndex < browseGenres.TabIndex && browseGenres.TabIndex < cancel.TabIndex &&
             page.TabIndex < results.TabIndex && results.TabIndex < details.TabIndex && details.TabIndex < status.TabIndex &&
             results.Parent == panel && details.Parent == panel && !details.MultiSelect && status.ReadOnly &&
             results.AccessibilityObject.Name == "Results" && url.AccessibilityObject.Name == "Web address, station or podcast" &&
@@ -1124,6 +1142,7 @@ internal sealed partial class MainForm : AppearanceForm
             !clearHistoryCommand.Enabled && url.Items.Count == 0 &&
             find.AccessibilityObject.KeyboardShortcut == "Ctrl+Enter" && cancel.AccessibilityObject.KeyboardShortcut == "Esc" &&
             findDirectory.AccessibilityObject.Name == "Look up in radio directory" && findDirectory.AccessibilityObject.KeyboardShortcut == "Ctrl+Shift+D" &&
+            browseGenres.AccessibilityObject.Name == "Browse genres..." && browseGenres.AccessibilityObject.KeyboardShortcut == "Ctrl+G" &&
             IsSearchKey(Keys.Enter, true) && !IsSearchKey(Keys.Enter, false) &&
             IsSearchKey(Keys.Control | Keys.Enter, false) && StreamList.PreviewsStream(Keys.Enter) && !StreamList.OpensMenu(Keys.Enter) &&
             StreamList.OpensMenu(Keys.Apps) && StreamList.OpensMenu(Keys.Shift | Keys.F10) &&
@@ -1133,6 +1152,7 @@ internal sealed partial class MainForm : AppearanceForm
             preferencesCommand.ShortcutKeys == (Keys.Control | Keys.Oemcomma) &&
             browserCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.Enter) &&
             directoryCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.D) &&
+            genresCommand.ShortcutKeys == (Keys.Control | Keys.G) && genresCommand.OwnerItem?.Text == "&Actions" &&
             streamsCommand.ShortcutKeys == (Keys.Alt | Keys.S) && streamsCommand.ShortcutKeyDisplayString == "Alt+S" &&
             detailsCommand.ShortcutKeys == (Keys.Alt | Keys.D) && detailsCommand.ShortcutKeyDisplayString == "Alt+D" &&
             statusCommand.ShortcutKeys == (Keys.Alt | Keys.U) && statusCommand.ShortcutKeyDisplayString == "Alt+U" &&
@@ -1153,6 +1173,47 @@ internal sealed partial class MainForm : AppearanceForm
             () => PlaylistsAndFavouritesFolder, ChangePlaylistsAndFavouritesFolder, parent => SyncSharedFavourites(parent));
         ok &= customPreferences.CheckControls();
         var origin = new Uri("https://example.com/");
+        using (var genres = ResultDialog.GenrePicker("  Afrobeats  ", OpenManual, out var readGenre))
+        {
+            var grid = (TableLayoutPanel)genres.Controls[0];
+            var list = grid.Controls.OfType<ListBox>().Single();
+            var filter = grid.Controls.OfType<TextBox>().Single();
+            var search = (Button)genres.AcceptButton!;
+            _ = list.Handle;
+            var original = readGenre();
+            var rejected = RadioGenres.Names.Where(name => !SearchSequence.CanSearchStation(name)).ToArray();
+            bool inlineSearch = search.Parent == grid && grid.GetRow(search) == grid.GetRow(filter) &&
+                grid.GetColumn(search) == grid.GetColumn(filter) + 1 &&
+                filter.TabIndex < search.TabIndex && search.TabIndex < list.TabIndex;
+            if (!inlineSearch) Console.Error.WriteLine("Genre Search must follow the filter on the same row and precede the list.");
+            bool searchHelp = genres.HelpFor(search).StartsWith("Search for live stations in the selected genre.", StringComparison.Ordinal) &&
+                genres.HelpFor(filter).StartsWith("Type part of a genre name.", StringComparison.Ordinal) &&
+                genres.HelpFor(list).StartsWith("Use the arrow keys to choose a genre.", StringComparison.Ordinal);
+            if (!searchHelp) Console.Error.WriteLine("Genre Search, the filter and the list need separate F1 help.");
+            bool genreControls = genres.Text == "Browse genres" && list.AccessibilityObject.Name == "Radio genres" &&
+                list.AccessibilityObject.Role == AccessibleRole.List && list.Items.Cast<string>().SequenceEqual(RadioGenres.Names) &&
+                filter.AccessibilityObject.Name == "Filter genres" && inlineSearch && searchHelp &&
+                list.TabIndex < grid.Controls.OfType<FlowLayoutPanel>().Single().TabIndex &&
+                genres.AcceptButton is Button { Text: "&Search", DialogResult: DialogResult.OK } &&
+                genres.CancelButton is Button { Text: "&Cancel", DialogResult: DialogResult.Cancel } &&
+                original == "Afrobeats" && rejected.Length == 0;
+            list.SelectedIndex = list.FindStringExact("Afrobeat");
+            genreControls &= readGenre() == "Afrobeat";
+            filter.Text = "AFROBEATS";
+            genreControls &= list.Items.Cast<string>().SequenceEqual(["Afrobeats"]) && readGenre() == "Afrobeats";
+            filter.Text = "forro";
+            genreControls &= list.Items.Cast<string>().SequenceEqual(["Forró"]) && readGenre() == "Forró";
+            filter.Text = "Drum & Bass";
+            genreControls &= list.Items.Cast<string>().SequenceEqual(["Drum and Bass"]);
+            filter.Text = "no matching genre";
+            genreControls &= list.Items.Count == 0 && genres.AcceptButton is Button { Enabled: false };
+            filter.Clear();
+            genreControls &= list.Items.Count == RadioGenres.Names.Count && genres.AcceptButton is Button { Enabled: true };
+            if (!genreControls) Console.Error.WriteLine($"Genre picker role {list.AccessibilityObject.Role}, " +
+                $"name '{list.AccessibilityObject.Name}', count {list.Items.Count}, initial '{original}', " +
+                $"selection '{readGenre()}', rejected genres [{string.Join(", ", rejected)}].");
+            ok &= genreControls;
+        }
         var radioFilter = new Station("Filter fixture", origin, "MP3", 192, origin, false);
         using var filterFixture = ResultDialog.Filter([radioFilter, radioFilter with { Format = "AAC", Listeners = 0 }],
             new ResultView("MP3"), () => { }, out var readFilter);

@@ -12,6 +12,9 @@ internal sealed partial class MainWindow
             !IsEnabled("copy") && !IsEnabled("toggle-favourite") && !IsEnabled("clear-history") && IsEnabled("find"),
             "An empty window offers only search commands.");
         Check(StatusText == "Ready.", "Status starts at Ready.");
+        Check(IsEnabled("browse-genres") && browseGenres.Sensitive && RadioGenres.Names.Count >= 150 &&
+            RadioGenres.Names.Contains("Afrobeats") && RadioGenres.Names.Contains("Drum and Bass"),
+            "The window offers genre discovery from the shared catalogue.");
         Check(toolbar.Visible && !favouriteTool.Focusable && !favouriteTool.Sensitive, "The toolbar follows action state without entering the Tab order.");
         ToggleToolbar();
         Check(!toolbar.Visible && menuSignature.Contains("_Show Toolbar", StringComparison.Ordinal), "The menu can show the hidden toolbar.");

@@ -1001,6 +1001,36 @@ try
     var byFilename = await lookup.FindByNameAsync("W TEST.mp3", CancellationToken.None);
     Require(byFilename.Stations is [{ Name: "WTEST" }], "Match compact names with an optional audio filename suffix.");
 
+    const string jazzQuery = "https://de1.api.radio-browser.info/json/stations/search?tag=jazz&tagExact=true&hidebroken=true&order=votes&reverse=true&limit=24&is_https=true";
+    const string bluesQuery = "https://de1.api.radio-browser.info/json/stations/search?tag=blues&tagExact=true&hidebroken=true&order=votes&reverse=true&limit=24&is_https=true";
+    const string genreStation = "https://radio.example/blue-room-live";
+    handler.Text(jazzQuery, """
+        [
+          {"name":"The Blue Room","homepage":"https://radio.example/","url":"https://radio.example/blue-room-live"},
+          {"name":"Duplicate","homepage":"https://radio.example/","url":"https://radio.example/blue-room-live"},
+          {"name":"Private","homepage":"https://radio.example/","url":"http://127.0.0.1/private"}
+        ]
+        """, "application/json");
+    handler.Text(bluesQuery, "[]", "application/json");
+    handler.Audio(genreStation, mp3);
+    var genreSearch = new SearchSequence(fixtureClient, directoryCache.FullName);
+    Require(RadioGenres.Names.Count >= 150 && RadioGenres.Match("DnB")?.Tag == "drum and bass" &&
+        RadioGenres.Match("World Music")?.Tag == "world music" && RadioGenres.Match("Forro")?.Name == "Forró" &&
+        RadioGenres.Match("Afrobeat")?.Tag == "afrobeat" && RadioGenres.Match("Afrobeats")?.Tag == "afrobeats",
+        "Share the expanded genre list with the Watch and accept common spellings while keeping distinct genres separate.");
+    int beforeGenre = handler.Seen.Count;
+    var jazz = await genreSearch.FindStationAsync("  jAZZ  ", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true);
+    Require(jazz.Method == SearchMethod.Directory && jazz.Result.Stations is [{ Name: "The Blue Room", IsTrack: false }] &&
+        handler.Seen.Skip(beforeGenre).SequenceEqual([jazzQuery, genreStation]),
+        "A typed genre must find verified stations tagged Jazz even when Jazz is absent from their names.");
+    int beforeEmptyGenre = handler.Seen.Count;
+    var blues = await genreSearch.FindStationAsync("Blues", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true);
+    Require(blues.Method == SearchMethod.Directory && blues.Result.Stations.Count == 0 &&
+        handler.Seen.Skip(beforeEmptyGenre).SequenceEqual([bluesQuery]),
+        "An empty genre must not trigger a podcast lookup.");
+
     const string xiphExport = "https://dir.xiph.org/yp.xml";
     const string xiphMount = "https://radio.example/xiph-only";
     handler.Text(xiphExport, """
