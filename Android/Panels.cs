@@ -11,6 +11,7 @@ public sealed partial class MainActivity
 {
     private TextView? panelStatus;
     private Button? panelPrevious, panelPlay, panelNext;
+    private Button? panelFavourite;
     private LinearLayout? seekControls;
     private SeekBar? position;
     private bool trackingPosition;
@@ -146,6 +147,12 @@ public sealed partial class MainActivity
         content.AddView(interval);
         content.AddView(Text("The skip interval controls both skip buttons in Now Playing."));
         AddHeading(content, "Display");
+        content.AddView(Switch("Landscape visualiser", preferences.LandscapeVisualiser, enabled =>
+        {
+            preferences.LandscapeVisualiser = enabled;
+            UpdateHomePresentation();
+        }));
+        content.AddView(Text("Turn your phone sideways while listening to show the audio spectrum."));
         string[] appearanceNames = ["System", "Light", "Dark"];
         var appearance = preferences.Appearance;
         content.AddView(Button($"Appearance, {appearanceNames[(int)appearance]}", () =>
@@ -230,6 +237,8 @@ public sealed partial class MainActivity
         content.AddView(Bar(panelPrevious, panelPlay, panelNext));
         panelStatus = Text("");
         content.AddView(panelStatus);
+        panelFavourite = Button("Add to Favourites", SaveNowPlayingFavourite);
+        content.AddView(panelFavourite);
 
         seekControls = Column();
         position = new SeekBar(this) { ContentDescription = "Playback position" };
@@ -284,6 +293,7 @@ public sealed partial class MainActivity
             if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
             refreshPanel = null;
             panelStatus = null;
+            panelFavourite = null;
             panelSpeed = panelCommentButton = null;
             panelComment = null;
             panelCommentTrack = null;
@@ -313,6 +323,7 @@ public sealed partial class MainActivity
         panelPlay.Enabled = playback.Current != null;
         panelPlay.Text = playback.Active ? "Pause" : "Play";
         panelNext.Enabled = playback.CanNext;
+        UpdateNowPlayingFavourite();
         UpdateTrackOptions();
         int duration = playback.Duration;
         seekControls.Visibility = duration > 0 ? ViewStates.Visible : ViewStates.Gone;
@@ -320,6 +331,28 @@ public sealed partial class MainActivity
         position.Max = duration;
         position.Progress = Math.Min(playback.Position, duration);
         SliderText(position, "Playback position", $"{TimeLabel(position.Progress)} of {TimeLabel(duration)}");
+    }
+
+    private void SaveNowPlayingFavourite()
+    {
+        var entry = playback.Current;
+        if (entry == null || !SessionStore.CanSave(entry) || playback.Store.IsFavourite(entry)) return;
+        if (!playback.SetFavourite(entry, true))
+            Toast.MakeText(this, "Favourites could not be saved.", ToastLength.Short)?.Show();
+        UpdateNowPlayingFavourite();
+    }
+
+    private void UpdateNowPlayingFavourite()
+    {
+        if (panelFavourite == null) return;
+        var entry = playback.Current;
+        bool available = entry != null && SessionStore.CanSave(entry);
+        panelFavourite.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
+        if (entry == null || !available) return;
+        bool saved = playback.Store.IsFavourite(entry);
+        string label = saved ? "In Favourites" : "Add to Favourites";
+        if (panelFavourite.Text != label) panelFavourite.Text = label;
+        if (panelFavourite.Enabled != !saved) panelFavourite.Enabled = !saved;
     }
 
     private void ChooseSpeed()

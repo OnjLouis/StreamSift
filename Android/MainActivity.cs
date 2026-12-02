@@ -33,7 +33,7 @@ public sealed partial class MainActivity : Activity
     private EditText address = null!;
     private TextView status = null!;
     private Button cancel = null!, filter = null!;
-    private ImageButton recent = null!, settings = null!, clearSearch = null!;
+    private ImageButton recent = null!, genres = null!, settings = null!, clearSearch = null!;
     private LinearLayout resultActions = null!;
     private Button previous = null!, playPause = null!, next = null!, nowPlaying = null!;
     private ListView list = null!;
@@ -132,6 +132,8 @@ public sealed partial class MainActivity : Activity
     protected override void OnResume()
     {
         base.OnResume();
+        homeVisible = true;
+        UpdateHomePresentation();
         UpdatePlaybackTools();
         if (FilesPreferences.TakeBackupFailure()) Announce("Could not save a favourites backup. Check your Files folder.");
         _ = ImportFavouriteFolder();
@@ -147,6 +149,8 @@ public sealed partial class MainActivity : Activity
 
     protected override void OnPause()
     {
+        homeVisible = false;
+        RefreshSpectrumCapture();
         startupUpdateOperation?.Cancel();
         updateOperation?.Cancel();
         playback.Checkpoint();
@@ -184,20 +188,30 @@ public sealed partial class MainActivity : Activity
         toolbar.SetGravity(GravityFlags.CenterVertical);
         toolbar.AddView(title, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
         recent = ToolbarButton(Resource.Drawable.toolbar_history, "Recent Searches", ShowHistory);
+        genres = ToolbarButton(Resource.Drawable.toolbar_genres, "Browse Genres", ShowGenres);
         settings = ToolbarButton(Resource.Drawable.toolbar_settings, "Settings", ShowSettings);
         favouritesButton = ToolbarButton(Resource.Drawable.toolbar_favourites, "Favourites", ShowFavourites);
-        foreach (var control in new[] { recent, favouritesButton, BuildTimersButton(), settings })
+        foreach (var control in new[] { recent, favouritesButton, genres, BuildTimersButton(), settings })
             toolbar.AddView(control, new LinearLayout.LayoutParams(Dp(48), Dp(48)));
         root.AddView(toolbar);
+        homeContent = Column();
+        resultColumn = Column();
+        controlsColumn = Column();
+        controlsScroller = new ScrollView(this) { VerticalScrollBarEnabled = false };
+        controlsScroller.AddView(controlsColumn);
+        homeContent.AddView(resultColumn, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
+        homeContent.AddView(controlsScroller, new LinearLayout.LayoutParams(LayoutParams.MatchParent, LayoutParams.WrapContent));
+        root.AddView(homeContent, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
 
         address = new EditText(this)
         {
-            Hint = "Web address, station or podcast",
+            Hint = "Web address, station, genre or podcast",
             InputType = Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationUri,
             ImeOptions = ImeAction.Search,
             Text = preferences.History().FirstOrDefault()
         };
         address.SetSingleLine(true);
+        address.FocusChange += (_, _) => UpdateHomePresentation();
         address.EditorAction += (_, args) =>
         {
             if (args.ActionId != ImeAction.Search && args.Event?.KeyCode != Keycode.Enter) return;
@@ -220,10 +234,10 @@ public sealed partial class MainActivity : Activity
         clearResults.TooltipText = "Clears the displayed and saved results.";
         resultActions = Bar(filter, random, clearResults);
         resultActions.Visibility = ViewStates.Gone;
-        root.AddView(resultActions);
+        resultColumn.AddView(resultActions);
         status = Text("Ready to search");
         status.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
-        root.AddView(status);
+        resultColumn.AddView(status);
         list = new ListView(this) { ContentDescription = "Results", ItemsCanFocus = true };
         list.ScrollStateChanged += (_, args) =>
         {
@@ -239,13 +253,15 @@ public sealed partial class MainActivity : Activity
         refreshLayout = new SwipeRefreshLayout(this) { Enabled = false };
         refreshLayout.AddView(list, new LayoutParams(LayoutParams.MatchParent, LayoutParams.MatchParent));
         refreshLayout.Refresh += (_, _) => _ = RefreshResultsAsync();
-        root.AddView(refreshLayout, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
-        var searchBar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        resultColumn.AddView(refreshLayout, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
+        spectrumPanel = new SpectrumPanel(this) { Visibility = ViewStates.Gone };
+        resultColumn.AddView(spectrumPanel, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
+        searchBar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         searchBar.SetGravity(GravityFlags.CenterVertical);
         searchBar.AddView(address, new LinearLayout.LayoutParams(0, Dp(52), 1));
         searchBar.AddView(clearSearch, new LinearLayout.LayoutParams(Dp(48), Dp(48)));
         searchBar.AddView(cancel);
-        root.AddView(searchBar);
+        controlsColumn.AddView(searchBar);
         previous = Button("Previous", playback.Previous);
         playPause = Button("Play", playback.Toggle);
         playPause.BackgroundTintList = GetColorStateList(Resource.Color.transport_fill);
@@ -257,8 +273,10 @@ public sealed partial class MainActivity : Activity
         nowPlaying = Button("Now Playing", ShowNowPlaying);
         nowPlaying.SetSingleLine(true);
         nowPlaying.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        playerBar.AddView(nowPlaying);
-        root.AddView(playerBar);
+        spectrumSwitch = Button("Show Results", ToggleSpectrumResults);
+        spectrumSwitch.Visibility = ViewStates.Gone;
+        playerBar.AddView(Bar(nowPlaying, spectrumSwitch));
+        controlsColumn.AddView(playerBar);
         root.FocusableInTouchMode = true;
         var surface = new FrameLayout(this);
         surface.SetFitsSystemWindows(true);
@@ -273,6 +291,7 @@ public sealed partial class MainActivity : Activity
         bool searching = search != null;
         clearSearch.Visibility = !searching && address.Text?.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
         cancel.Visibility = searching ? ViewStates.Visible : ViewStates.Gone;
+        genres.Enabled = !searching;
     }
 
     private void ClearSearchText()
@@ -360,6 +379,7 @@ public sealed partial class MainActivity : Activity
         }
 
         if (!keepResults) podcastBrowse = null;
+        if (LandscapeVisualiserAvailable) browseLandscape = true;
         lastSearchInput = input;
         refreshLayout.Enabled = true;
         if (!refreshing)
@@ -371,6 +391,7 @@ public sealed partial class MainActivity : Activity
         search = operation;
         recent.Enabled = filter.Enabled = random.Enabled = false;
         UpdateSearchButtons();
+        UpdateHomePresentation();
         status.Text = refreshing ? "Refreshing results…" : "Searching…";
         Feedback(Resource.Raw.search);
         using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
@@ -454,8 +475,8 @@ public sealed partial class MainActivity : Activity
             search = null;
             recent.Enabled = filter.Enabled = true;
             random.Enabled = rows.Length > 0;
-            resultActions.Visibility = found.Length == 0 && podcastBrowse == null ? ViewStates.Gone : ViewStates.Visible;
             UpdateSearchButtons();
+            UpdateHomePresentation();
         }
     }
 
@@ -476,7 +497,7 @@ public sealed partial class MainActivity : Activity
         rows = nextRows;
         random.Enabled = rows.Length > 0;
         if (changed) adapter.NotifyDataSetChanged();
-        resultActions.Visibility = found.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
+        UpdateResultActions();
         status.Text = rows.Length == found.Length ? summary : $"{rows.Length} of {found.Length} results shown.";
     }
 
@@ -558,6 +579,7 @@ public sealed partial class MainActivity : Activity
         nowPlaying.ContentDescription = title == null ? "Now Playing, nothing playing"
             : playback.State == TransportState.Playing ? $"Now Playing, {title}"
             : $"Now Playing, {title}, {playback.State}";
+        UpdateHomePresentation();
         UpdatePanel();
         var playing = playback.State == TransportState.Playing ? playback.Current : null;
         var key = playing == null ? ((Uri Url, bool IsTrack)?)null : (playing.Url, playing.IsTrack);

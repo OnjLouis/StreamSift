@@ -8,9 +8,16 @@ internal sealed class MobilePreferences(Context context)
 {
     private const string SearchHistory = "SearchHistory";
     private const string UnderscoresKey = "ShowUnderscoresAsSpaces";
+    private const string LandscapeVisualiserKey = "LandscapeVisualiser";
     private readonly ISharedPreferences data = context.GetSharedPreferences("stream_sift", FileCreationMode.Private)!;
 
     internal static int[] SkipIntervals { get; } = [5, 10, 30, 60];
+
+    internal bool LandscapeVisualiser
+    {
+        get => data.GetBoolean(LandscapeVisualiserKey, false);
+        set => data.Edit()!.PutBoolean(LandscapeVisualiserKey, value)!.Apply();
+    }
 
     internal MobileAppearance Appearance
     {

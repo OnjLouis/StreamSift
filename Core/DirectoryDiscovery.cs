@@ -25,6 +25,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
     private static readonly TimeSpan XiphFallbackLimit = TimeSpan.FromSeconds(25);
     private const int QuickMatchLimit = 8, QuickResponseBytes = 256 * 1024;
     private static readonly TimeSpan QuickMirrorHeaderLimit = TimeSpan.FromSeconds(2.5);
+    private static readonly TimeSpan GenreLookupLimit = TimeSpan.FromSeconds(10);
 
     internal Func<CancellationToken, Task<IReadOnlyList<string?>>> FindMirrors { get; init; } = DiscoverMirrorsAsync;
 
@@ -92,6 +93,47 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
                 LimitReached = verified.LimitReached || fallback.IsCancellationRequested
             };
         }
+    }
+
+    internal async Task<SearchResult> FindByGenreAsync(string name, string tag, CancellationToken cancel,
+        bool preferHttpsPlayback)
+    {
+        var endpoint = new Uri(Catalogue, $"/json/stations/search?tag={Uri.EscapeDataString(tag)}" +
+            $"&tagExact=true&hidebroken=true&order=votes&reverse=true&limit={MaxMatches}" +
+            (preferHttpsPlayback ? "&is_https=true" : ""));
+        var candidates = new Dictionary<Uri, Link>();
+        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+        {
+            deadline.CancelAfter(GenreLookupLimit);
+            try
+            {
+                using var response = await OpenMirrorAsync(endpoint, FallbackMirrors, QuickMirrorHeaderLimit, deadline.Token);
+                using var source = await response.Content.ReadAsStreamAsync(deadline.Token);
+                using var bounded = new BoundedInput(source, limit: QuickResponseBytes);
+                await foreach (var entry in ReadRadioBrowserEntries(bounded, deadline.Token))
+                {
+                    if (entry?.Name is not { Length: > 0 } display) continue;
+                    if (!PublicNetwork.TryUrl(entry.Homepage ?? "", null, out var home)) home = ProviderPage;
+                    if (!TryStream(entry.Url, home, out var stream)) continue;
+                    Uri? alternate = TryStream(entry.Resolved, home, out var resolved) && resolved != stream ? resolved : null;
+                    candidates.TryAdd(stream, new Link(stream, ProviderPage, LinkKind.Audio, Extraction.StationName(display),
+                        true, NameOrigin.Directory, alternate));
+                    if (candidates.Count == MaxMatches) break;
+                }
+            }
+            catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error))
+            {
+                return new SearchResult([], 1, 1, deadline.IsCancellationRequested,
+                    ListingNotice: $"The radio directory could not search for {name} right now.");
+            }
+        }
+
+        var verified = await new Discovery(client).VerifyListedAsync(ProviderPage, candidates.Values, cancel,
+            preferHttpsPlayback: preferHttpsPlayback).ConfigureAwait(false);
+        var stations = verified.Stations.Where(station => !station.IsTrack && !station.IsVideo &&
+            (!preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps)).ToArray();
+        return verified with { Stations = stations, Requests = verified.Requests + 1,
+            ListingNotice = stations.Length == 0 ? $"No playable {name} radio stations found." : null };
     }
 
     public async Task<IReadOnlyList<Station>> FindQuickByNameAsync(string name, CancellationToken cancel)

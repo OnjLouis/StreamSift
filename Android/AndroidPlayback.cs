@@ -16,8 +16,7 @@ internal sealed partial class AndroidPlayback
     private Station[] queue = [];
     private int index = -1;
     private bool favouritesQueue;
-    private MediaPlayer? native;
-    private PublicFileSource? nativeInput;
+    private FilePlayer? file;
     private Mp2Output? layer2;
     private LiveRadioPlayer? radio;
     private readonly LiveRetry liveRetry = new();
@@ -42,6 +41,7 @@ internal sealed partial class AndroidPlayback
     internal FavouriteFiles FavouriteFiles { get; }
     internal SavedPlace? Place => savedPlace;
     internal Station? Current => index >= 0 ? queue[index] : null;
+    internal SpectrumInput? Spectrum => layer2?.Spectrum ?? radio?.Spectrum ?? file?.Spectrum;
     internal TransportState State { get; private set; }
     internal bool Active => State is TransportState.Playing or TransportState.Buffering or TransportState.Reconnecting;
     internal string? StreamTitle { get; private set; }
@@ -52,8 +52,8 @@ internal sealed partial class AndroidPlayback
         StreamTitle == null ? StationTitle : $"{StationTitle}, {StreamTitle}";
     internal bool CanPrevious => index > 0 || Current?.IsTrack == true;
     internal bool CanNext => index >= 0 && index + 1 < queue.Length;
-    internal int Position => Current?.IsTrack != true ? 0 : !prepared || seekOnReady ? stagedPosition : native?.CurrentPosition ?? stagedPosition;
-    internal int Duration => Current?.IsTrack == true && prepared && native is { } engine ? Math.Max(0, engine.Duration) : 0;
+    internal int Position => Current?.IsTrack != true ? 0 : !prepared || seekOnReady ? stagedPosition : file?.Position ?? stagedPosition;
+    internal int Duration => Current?.IsTrack == true && prepared ? file?.Duration ?? 0 : 0;
 
     internal AndroidPlayback(Context app)
     {
@@ -83,7 +83,7 @@ internal sealed partial class AndroidPlayback
 
     internal void RestoreQueue(Station[] rows, bool fromFavourites = false)
     {
-        if (favouritesQueue != fromFavourites || Active || native != null || Current is not { } item) return;
+        if (favouritesQueue != fromFavourites || Active || file != null || Current is not { } item) return;
         int match = Array.FindIndex(rows, row => row.Url == item.Url && row.IsTrack == item.IsTrack);
         if (match < 0) return;
         queue = rows;
@@ -212,31 +212,29 @@ internal sealed partial class AndroidPlayback
             StartLive(item);
             return;
         }
-        if (native != null && prepared)
+        if (file != null && prepared)
         {
-            if (!seekOnReady) StartNative();
+            if (!seekOnReady) StartFile();
             return;
         }
 
         try
         {
-            var engine = CreateFilePlayer();
-            var source = new PublicFileSource(item.Url);
-            AttachFilePlayer(engine, item, source);
-            engine.Prepared += (_, _) =>
+            var engine = CreateFilePlayer(item, OutputVolume);
+            AttachFilePlayer(engine, item);
+            engine.Prepared += () =>
             {
-                if (native != engine) return;
+                if (file != engine) return;
                 prepared = true;
                 if (stagedPosition > 0 && Duration > stagedPosition)
                 {
                     seekOnReady = true;
-                    engine.SeekTo(stagedPosition, MediaPlayerSeekMode.Closest);
+                    engine.Seek(stagedPosition);
                 }
                 else
-                    StartNative();
+                    StartFile();
             };
-            engine.SetDataSource(source);
-            engine.PrepareAsync();
+            engine.Prepare();
         }
         catch (Exception error) when (error is Java.Lang.Exception or IOException or ArgumentException)
         {
@@ -263,9 +261,9 @@ internal sealed partial class AndroidPlayback
             return;
         }
         stagedPosition = Position;
-        if (Current?.IsTrack == true && native != null && prepared)
+        if (Current?.IsTrack == true && file != null && prepared)
         {
-            if (native.IsPlaying) native.Pause();
+            if (file.PlayRequested) file.Pause();
         }
         else
             ResetEngine();
@@ -291,8 +289,8 @@ internal sealed partial class AndroidPlayback
     internal void Seek(long milliseconds)
     {
         if (Current?.IsTrack != true || seekOnReady) return;
-        if (native is { } engine && Duration > 0)
-            engine.SeekTo(Math.Clamp(milliseconds, 0, Duration), MediaPlayerSeekMode.Closest);
+        if (file is { } engine && Duration > 0)
+            engine.Seek(Math.Clamp(milliseconds, 0, Duration));
         else if (milliseconds == 0)
         {
             stagedPosition = 0;
@@ -429,13 +427,12 @@ internal sealed partial class AndroidPlayback
         main.PostDelayed(reconnect, (long)delay.TotalMilliseconds);
     }
 
-    private void StartNative()
+    private void StartFile()
     {
-        if (!Active || native is not { } engine) return;
+        if (!Active || file is not { } engine) return;
         float speed = Preferences.Speed;
         if (speed != EffectiveSpeed) ApplySpeed(engine, speed);
         engine.Start();
-        SetState(TransportState.Playing);
     }
 
     internal bool SetSpeed(float speed)
@@ -443,42 +440,25 @@ internal sealed partial class AndroidPlayback
         if (Current?.IsTrack != true) return false;
         speed = PlaybackSpeed.Normalize(speed);
         // Android starts a prepared player when its speed is set. Defer changes while paused.
-        if (State == TransportState.Playing && native is { } engine && !ApplySpeed(engine, speed)) return false;
+        if (Active && file is { PlayRequested: true } engine && !ApplySpeed(engine, speed)) return false;
         Preferences.Speed = speed;
         Changed?.Invoke();
         return true;
     }
 
-    private bool ApplySpeed(MediaPlayer engine, float speed)
+    private bool ApplySpeed(FilePlayer engine, float speed)
     {
-        try
-        {
-            using var parameters = engine.PlaybackParams;
-            if (parameters == null) return false;
-            parameters.SetSpeed(speed);
-            engine.PlaybackParams = parameters;
-            EffectiveSpeed = speed;
-            return true;
-        }
-        catch (Exception error) when (error is Java.Lang.IllegalArgumentException or Java.Lang.IllegalStateException)
-        {
-            return false;
-        }
+        if (!engine.SetSpeed(speed)) return false;
+        EffectiveSpeed = speed;
+        return true;
     }
 
-    private MediaPlayer CreateFilePlayer()
-    {
-        var engine = new MediaPlayer();
-        engine.SetAudioAttributes(focus.AudioAttributes!);
-        engine.SetWakeMode(context, WakeLockFlags.Partial);
-        engine.SetVolume(OutputVolume, OutputVolume);
-        return engine;
-    }
+    private FilePlayer CreateFilePlayer(Station item, float volume) =>
+        new(context, focus.AudioAttributes!, item, volume, Preferences.LandscapeVisualiser);
 
-    private void AttachFilePlayer(MediaPlayer engine, Station item, PublicFileSource source)
+    private void AttachFilePlayer(FilePlayer engine, Station item)
     {
-        native = engine;
-        nativeInput = source;
+        file = engine;
         if (item.Format.Equals("MP3", StringComparison.OrdinalIgnoreCase))
         {
             trackMetadataRead?.Cancel();
@@ -486,13 +466,13 @@ internal sealed partial class AndroidPlayback
             trackMetadataRead = new CancellationTokenSource();
             _ = ReadTrackMetadataAsync(item.Url, trackMetadataRead.Token);
         }
-        engine.SeekComplete += (_, _) =>
+        engine.SeekComplete += () =>
         {
-            if (native != engine) return;
+            if (file != engine) return;
             if (seekOnReady)
             {
                 seekOnReady = false;
-                StartNative();
+                StartFile();
             }
             else
             {
@@ -500,14 +480,21 @@ internal sealed partial class AndroidPlayback
                 Changed?.Invoke();
             }
         };
-        engine.Completion += (_, _) =>
+        engine.Playing += () =>
         {
-            if (native == engine) Complete();
+            if (file == engine && Active) SetState(TransportState.Playing);
         };
-        engine.Error += (_, args) =>
+        engine.Buffering += () =>
         {
-            args.Handled = true;
-            if (native == engine) ReportFailure($"Could not play {Preferences.DisplayName(item.Name)}.");
+            if (file == engine && State == TransportState.Playing) SetState(TransportState.Buffering);
+        };
+        engine.Completed += () =>
+        {
+            if (file == engine) Complete();
+        };
+        engine.Failed += () =>
+        {
+            if (file == engine) ReportFailure($"Could not play {Preferences.DisplayName(item.Name)}.");
         };
     }
 
@@ -540,7 +527,7 @@ internal sealed partial class AndroidPlayback
         if (Current?.IsTrack == true && Preferences.RepeatFile)
         {
             Seek(0);
-            StartNative();
+            StartFile();
             return;
         }
         if (Current?.IsTrack == true && Preferences.AutoAdvance && CanNext && (favouritesQueue || queue[index + 1].IsTrack))
@@ -582,14 +569,9 @@ internal sealed partial class AndroidPlayback
         var previousRadio = radio;
         radio = null;
         previousRadio?.Release();
-        var old = native;
-        native = null;
-        var oldInput = nativeInput;
-        nativeInput = null;
-        oldInput?.Close();
+        var old = file;
+        file = null;
         old?.Release();
-        old?.Dispose();
-        oldInput?.Dispose();
         layer2?.Dispose();
         layer2 = null;
         prepared = seekOnReady = false;

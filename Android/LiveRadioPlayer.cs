@@ -13,14 +13,17 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
     private readonly CancellationTokenSource lifetime = new();
     private readonly PublicRadioSource.Factory sourceFactory;
     private readonly DefaultMediaSourceFactory mediaFactory;
+    private readonly SpectrumRenderers renderers;
     private bool hls;
+    internal SpectrumInput Spectrum { get; } = new();
 
     internal LiveRadioPlayer(Context context, AndroidPlayback owner, float volume)
     {
         this.owner = owner;
         sourceFactory = new PublicRadioSource.Factory(lifetime.Token);
         mediaFactory = new DefaultMediaSourceFactory(sourceFactory);
-        player = new ExoPlayerBuilder(context).SetMediaSourceFactory(mediaFactory)!.Build()
+        renderers = new SpectrumRenderers(context, Spectrum);
+        player = new ExoPlayerBuilder(context, renderers).SetMediaSourceFactory(mediaFactory)!.Build()
             ?? throw new InvalidOperationException("Radio player could not initialize.");
         player.Volume = volume;
         player.SetWakeMode(C.WakeModeLocal);
@@ -41,10 +44,12 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
 
     internal void Release()
     {
+        Spectrum.SetEnabled(false);
         lifetime.Cancel();
         player.RemoveListener(this);
         player.Release();
         player.Dispose();
+        renderers.Dispose();
         mediaFactory.Dispose();
         sourceFactory.Dispose();
         lifetime.Dispose();

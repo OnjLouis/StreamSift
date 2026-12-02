@@ -11,6 +11,7 @@ internal sealed class Mp2Output(Uri address, float volume, AndroidPlayback owner
     private AudioTrack? output;
     private float level = volume;
     private bool disposed;
+    internal SpectrumInput Spectrum { get; } = new();
 
     internal float Volume
     {
@@ -100,6 +101,7 @@ internal sealed class Mp2Output(Uri address, float volume, AndroidPlayback owner
             {
                 int read = source.ReadSamples(samples, 0, samples.Length);
                 if (read == 0) throw new EndOfStreamException();
+                Spectrum.Capture(samples.AsSpan(0, read), source.Channels, rate);
                 int offset = 0;
                 while (offset < read)
                 {

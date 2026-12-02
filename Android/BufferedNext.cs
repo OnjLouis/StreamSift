@@ -1,5 +1,3 @@
-using Android.Media;
-
 namespace StreamSift.Mobile;
 
 internal sealed partial class AndroidPlayback
@@ -47,9 +45,9 @@ internal sealed partial class AndroidPlayback
         {
             if (row.IsTrack)
             {
-                var next = CreateFilePlayer();
+                var next = CreateFilePlayer(row, 0);
                 pending.File = next;
-                next.Prepared += (_, _) =>
+                next.Prepared += () =>
                 {
                     if (nextTransition != pending) return;
                     int position = Milliseconds(Store.TrackPosition(row));
@@ -58,24 +56,21 @@ internal sealed partial class AndroidPlayback
                         // Opening and seeking a remote file each get a bounded wait.
                         main.RemoveCallbacks(pending.Deadline!);
                         main.PostDelayed(pending.Deadline!, BufferNextMilliseconds);
-                        try { next.SeekTo(position, MediaPlayerSeekMode.Closest); }
+                        try { next.Seek(position); }
                         catch (Java.Lang.IllegalStateException) { FailNext(pending); }
                     }
                     else
                         CommitNext(pending);
                 };
-                next.SeekComplete += (_, _) =>
+                next.SeekComplete += () =>
                 {
                     if (nextTransition == pending) CommitNext(pending);
                 };
-                next.Error += (_, args) =>
+                next.Failed += () =>
                 {
-                    args.Handled = true;
                     if (nextTransition == pending) FailNext(pending);
                 };
-                pending.FileInput = new PublicFileSource(row.Url);
-                next.SetDataSource(pending.FileInput);
-                next.PrepareAsync();
+                next.Prepare();
             }
             else if (!row.IsHls && row.Format.Equals("MP2", StringComparison.OrdinalIgnoreCase))
             {
@@ -115,10 +110,10 @@ internal sealed partial class AndroidPlayback
         StreamTitle = pending.Title;
         if (pending.File is { } file)
         {
-            AttachFilePlayer(file, queue[index], pending.FileInput!);
-            file.SetVolume(OutputVolume, OutputVolume);
+            AttachFilePlayer(file, queue[index]);
+            file.Volume = OutputVolume;
             prepared = true;
-            StartNative();
+            StartFile();
         }
         else if (pending.Mp2 is { } mp2)
         {
@@ -148,10 +143,7 @@ internal sealed partial class AndroidPlayback
         if (nextTransition is not { } pending) return;
         nextTransition = null;
         main.RemoveCallbacks(pending.Deadline!);
-        pending.FileInput?.Close();
         pending.File?.Release();
-        pending.File?.Dispose();
-        pending.FileInput?.Dispose();
         pending.Mp2?.Dispose();
         pending.Radio?.Release();
     }
@@ -162,8 +154,7 @@ internal sealed partial class AndroidPlayback
         internal int Index { get; } = index;
         internal bool FromFavourites { get; } = fromFavourites;
         internal Action? Reveal { get; } = reveal;
-        internal MediaPlayer? File;
-        internal PublicFileSource? FileInput;
+        internal FilePlayer? File;
         internal Mp2Output? Mp2;
         internal LiveRadioPlayer? Radio;
         internal Action? Deadline;

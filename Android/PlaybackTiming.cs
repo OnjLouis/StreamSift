@@ -45,7 +45,7 @@ internal sealed partial class AndroidPlayback
     private void ApplyVolume()
     {
         float volume = OutputVolume;
-        native?.SetVolume(volume, volume);
+        if (file != null) file.Volume = volume;
         if (layer2 != null) layer2.Volume = volume;
         if (radio != null) radio.Volume = volume;
     }

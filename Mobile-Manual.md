@@ -4,17 +4,23 @@ StreamSift finds live radio, podcasts and public audio files. It plays results i
 
 ## Find and play audio
 
-1. Enter a station name, call sign, podcast title or public HTTPS address in the search field.
+1. Enter a station name, call sign, music genre, podcast title or public HTTPS address in the search field.
 2. Press **Search** on your phone’s keyboard. Use **Cancel** to end an active search.
 3. Select a result to start playback. Select the playing item again to pause or resume it.
 
 Try typing **StroongeCast** to find its episodes. When there is no playable radio match, StreamSift sends the name to [Podcast Index](https://podcastindex.org/) and lists public episodes from the matching show in feed order.
+
+Use the music-note icon in the main toolbar to **Browse Genres** alphabetically. Type **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to search for that genre directly. A recognised genre searches live radio.
 
 You can search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. For example, paste the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) to find named recordings. You can also paste a filtered or paginated catalogue URL, or a single recording page. Each search scans the catalogue page you asked for.
 
 **Filter and Sort** changes which results are shown and their order. **Play Random** picks from the results you’re viewing. **Recent Searches** lets you rerun a successful search.
 
 Pull down from the top of the results to repeat the last search, or choose **Refresh Results** under **Filter and Sort**. Refresh keeps the format, order and current row where available. Playback continues, and cancelling a refresh keeps the previous results.
+
+On Android, turn on **Landscape visualiser** under **Display** in Settings and rotate your device while listening. The audio spectrum uses decoded audio from radio and supported files. Turn it on before starting a file to use the spectrum with that file. **Show Results** brings the list back alongside the transport in landscape. **Show Visualiser** returns to the playback display. The player continues when an audio format cannot supply spectrum data. Android's system animation setting also applies to the spectrum.
+
+Use **Add to Favourites** in **Now Playing** to save your current audio. **In Favourites** confirms that it has already been saved.
 
 If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
 
