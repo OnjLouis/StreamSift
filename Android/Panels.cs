@@ -80,11 +80,17 @@ public sealed partial class MainActivity
             .SetNegativeButton("Cancel", (_, _) => { })!
             .SetPositiveButton("Apply", (_, _) =>
             {
-                view = new ResultView(formatIndex == 0 ? null : formats[formatIndex], orders[orderIndex]);
+                var order = orders[orderIndex];
+                bool orderChanged = order != view.Order;
+                view = new ResultView(formatIndex == 0 ? null : formats[formatIndex], order);
                 ApplyResults();
-                if (!rows.Any(row => row.Url == focused)) focused = rows.FirstOrDefault(SessionStore.CanSave)?.Url;
+                var first = orderChanged ? rows.FirstOrDefault() : null;
+                if (first != null)
+                    focused = SessionStore.CanSave(first) ? first.Url : null;
+                else if (!rows.Any(row => row.Url == focused))
+                    focused = rows.FirstOrDefault(SessionStore.CanSave)?.Url;
                 SaveBrowse();
-                FocusResult(focused);
+                FocusResult(first?.Url ?? focused);
             })!.Show();
     }
 
