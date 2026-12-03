@@ -10,11 +10,11 @@ StreamSift finds live radio, podcasts and public audio files. It plays results i
 
 Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to find live radio by genre. The **Browse Genres** music-note list icon in the main toolbar opens an alphabetical list. To look for a particular station, enter its name or call sign, such as **Jazz FM**, **FIP**, or **BBC Radio 4**. Enter a podcast title to find a show or paste a public audio link to search that source.
 
-Try typing **StroongeCast** to find its episodes. When there is no playable radio match, StreamSift sends the name to [Podcast Index](https://podcastindex.org/) and lists public episodes from the matching show in feed order.
+Try typing **StroongeCast** to find its episodes. When there is no playable radio match, StreamSift looks for a public podcast feed in [Podcast Index](https://podcastindex.org/) and can also check Apple Podcasts. You can type part of a title, such as **Casefile True Crim**. Episodes open in feed order.
 
 You can search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. For example, paste the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) to find named recordings. You can also paste a filtered or paginated catalogue URL, or a single recording page. Each search scans the catalogue page you asked for.
 
-**Filter and Sort** changes which results are shown and their order. **Play Random** picks from the results you’re viewing. **Recent Searches** lets you rerun a successful search.
+Open **Filter and Sort**, choose a format or sort order, then select **Apply**. Changing the sort order brings you to the first result in that order. **Play Random** picks from the results you’re viewing. **Recent Searches** lets you rerun a successful search.
 
 Pull down from the top of the results to repeat the last search, or choose **Refresh Results** under **Filter and Sort**. Refresh keeps the format, order and current row where available. Playback continues, and cancelling a refresh keeps the previous results.
 

@@ -529,6 +529,24 @@ Require(directPodcast.PreferListedOrder && directPodcast.Stations.Select(track =
     "A direct RSS feed lists the same episode links as its podcast page.");
 Require(podcast.Stations.All(track => track.FoundOn.AbsoluteUri == podcastPage),
     "Episodes retain the public podcast page as their source.");
+
+const string longPodcastFeed = podcastPage + "archive.rss";
+const int episodeCount = 432;
+var firstEpisodeDate = new DateTimeOffset(2016, 1, 9, 9, 8, 7, TimeSpan.Zero);
+string datedEpisodes = string.Concat(Enumerable.Range(1, episodeCount).Reverse().Select(number =>
+    $"""<item><title>Episode {number}</title><pubDate>{firstEpisodeDate.AddDays(number - 1):r}</pubDate><enclosure url="episode-{number}.mp3" type="audio/mpeg"/></item>"""));
+handler.Text(longPodcastFeed, "<rss version='2.0'><channel>" + datedEpisodes +
+    """<item><title>Undated trailer</title><enclosure url="trailer.mp3" type="audio/mpeg"/></item></channel></rss>""", "application/rss+xml");
+var longPodcast = await engine.FindAsync(new Uri(longPodcastFeed), CancellationToken.None);
+var oldestFirst = new ResultView(Order: ResultOrder.DatePublishedAscending).Apply(longPodcast.Stations);
+var newestFirst = new ResultView(Order: ResultOrder.DatePublishedDescending).Apply(longPodcast.Stations);
+Require(!longPodcast.LimitReached && oldestFirst.Length == episodeCount + 1 &&
+    oldestFirst.Take(episodeCount).Select(row => row.DatePublished).SequenceEqual(
+        Enumerable.Range(0, episodeCount).Select(days => (DateTimeOffset?)firstEpisodeDate.AddDays(days))) &&
+    newestFirst.Take(episodeCount).SequenceEqual(oldestFirst.Take(episodeCount).Reverse()) &&
+    oldestFirst[^1].DatePublished == null && newestFirst[^1].DatePublished == null,
+    "The result sorter applies publication date in both directions on an entire long feed and leaves undated episodes last.");
+
 handler.Text(podcastPage + "atom", """
     <feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Field notes</title>
     <link rel="enclosure" href="recording.opus" length="800" type="audio/ogg"/>
@@ -853,6 +871,49 @@ Require(global.Stations is [{ Name: "Global fixture" }] &&
         "https://open.example/fixture-live"}),
     "Follow only the advertised Global Player live route and probe only its public streams.");
 
+const string swedishListing = "https://www.radio-sveriges.se/nrj";
+const string bauerStation = "https://radioplay.se/nrj";
+const string nrjMp3 = "https://live-bauerse-fm.sharp-stream.com/nrj-fixture-mp3?direct=true";
+handler.Text(swedishListing, """
+    <script type="application/json" id="radio-streams-json">[{"cipher":"fixture"}]</script>
+    <script type="application/ld+json">
+    {"@context":"https://schema.org","@graph":[
+      {"@type":"RadioStation","url":"https://www.radio-sveriges.se/nrj","name":"NRJ Sweden",
+       "sameAs":["https://radioplay.se.unrelated.example/nrj","https://radioplay.se/nrj"]}
+    ]}
+    </script>
+    """);
+handler.Text(bauerStation, """
+    <script id="__NEXT_DATA__" type="application/json">
+    {"page":"/[stationId]","props":{"initialState":{"station":{"data":{
+       "stationName":"NRJ","stationStreams":[
+         {"streamUrl":"https://live-bauerse-fm.sharp-stream.com/nrj-fixture-mp3?direct=true","streamType":"mp3","streamPremium":false},
+         {"streamUrl":"https://audio.example/premium.mp3","streamType":"mp3","streamPremium":true},
+         {"streamUrl":"https://audio.example/unclassified.mp3","streamType":"mp3"}
+       ]}},
+       "stationList":{"stationsById":{"other":{"stationStreams":[
+         {"streamUrl":"https://audio.example/unrelated.mp3","streamType":"mp3","streamPremium":false}
+       ]}}}
+    }}}
+    </script>
+    """);
+handler.Audio(nrjMp3, mp3);
+int beforeBauer = handler.Seen.Count;
+var bauer = await engine.FindAsync(new Uri(swedishListing), CancellationToken.None);
+Require(bauer.Stations is [{ Name: "NRJ Sweden", Format: "MP3" }] &&
+    bauer.Stations[0].Url.AbsoluteUri == nrjMp3 && bauer.Stations[0].FoundOn.AbsoluteUri == swedishListing &&
+    handler.Seen.Skip(beforeBauer).SequenceEqual([swedishListing, bauerStation, nrjMp3]),
+    "Find the advertised RadioPlay station, keeping only the selected station's explicitly public audio.");
+
+const string krclPage = "https://www.krcl.org/listen-live";
+const string krclStream = "https://stream.xmission.com/krcl-high";
+handler.Audio(krclStream, mp3);
+int beforeKrcl = handler.Seen.Count;
+var krcl = await engine.FindAsync(new Uri(krclPage), CancellationToken.None);
+Require(krcl.Stations is [{ Name: "KRCL" }] && krcl.Stations[0].FoundOn.AbsoluteUri == krclPage &&
+    handler.Seen.Skip(beforeKrcl).SequenceEqual([krclStream]),
+    "Resolve the KRCL listening page to the station's public HTTPS stream.");
+
 const string secureHome = "https://country-fixture.example/";
 const string securePlayer = "https://streamdb9web.securenetsystems.net/cirruscontent/TESTFM";
 const string secureStable = "https://ice42.securenetsystems.net/TESTFM";
@@ -1133,6 +1194,39 @@ try
             { Title: "Empire: WORLD HISTORY", Publisher: "Goalhanger" }, { Title: "Tales of World—History Today" }] &&
         handler.Seen.Skip(beforePartialPodcast).SequenceEqual([partialPodcastSearch]),
         "Match whole podcast title phrases anywhere, ordering title prefixes ahead of interior matches.");
+
+    const string shortCrime = "https://api.podcastindex.org/search?term=True%20Crim&limit=12";
+    const string appleShortCrime = "https://itunes.apple.com/search?term=True%20Crim&entity=podcast&limit=12";
+    handler.Text(shortCrime, """{"results":[]}""", "application/json");
+    handler.Text(appleShortCrime, """
+        {"results":[
+          {"collectionName":"True Crime Garage","kind":"podcast","feedUrl":"https://podcast.example/garage.xml"},
+          {"collectionName":"Casefile True Crime","kind":"podcast","feedUrl":"https://podcast.example/casefile.xml"},
+          {"collectionName":"True Criminal Justice Reform","kind":"podcast","feedUrl":"https://podcast.example/unrelated-title.xml"},
+          {"collectionName":"True Crime Private","kind":"podcast","feedUrl":"https://127.0.0.1/feed.xml"}
+        ]}
+        """, "application/json");
+    int beforeShortCrime = handler.Seen.Count;
+    var shortCrimeResult = await names.FindStationAsync("True Crim", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true, listPodcastShows: true);
+    Require(shortCrimeResult.Result.PodcastShows is [{ Title: "True Crime Garage" }, { Title: "Casefile True Crime" }] &&
+        handler.Seen.Skip(beforeShortCrime).SequenceEqual([shortCrime, appleShortCrime]),
+        "A four-letter partial word can find public podcast feeds through the fallback directory.");
+
+    const string misspelling = "https://api.podcastindex.org/search?term=True%20Criem&limit=12";
+    const string appleMisspelling = "https://itunes.apple.com/search?term=True%20Criem&entity=podcast&limit=12";
+    handler.Text(misspelling, """{"results":[]}""", "application/json");
+    handler.Text(appleMisspelling, """
+        {"results":[
+          {"collectionName":"True Crime Garage","kind":"podcast","feedUrl":"https://podcast.example/garage.xml"},
+          {"collectionName":"Casefile True Crime","kind":"podcast","feedUrl":"https://podcast.example/casefile.xml"},
+          {"collectionName":"Drew Crime","kind":"podcast","feedUrl":"https://podcast.example/two-errors.xml"}
+        ]}
+        """, "application/json");
+    var spellingResult = await names.FindStationAsync("True Criem", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true, listPodcastShows: true);
+    Require(spellingResult.Result.PodcastShows is [{ Title: "True Crime Garage" }, { Title: "Casefile True Crime" }],
+        "Allow one adjacent transposition in a podcast phrase and keep unrelated titles out.");
 
     int beforeRadioOnly = handler.Seen.Count;
     var radioOnly = await names.FindStationAsync("Stroonge Cast", CancellationToken.None);

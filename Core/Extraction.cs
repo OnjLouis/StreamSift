@@ -42,6 +42,10 @@ internal static class Extraction
     internal static Link? PublicPlayerSource(Uri page)
     {
         if (TuneIn.Source(page) is Link tuneIn) return tuneIn;
+        if (page.IsDefaultPort && page.IdnHost is "krcl.org" or "www.krcl.org" &&
+            page.AbsolutePath.TrimEnd('/') is "" or "/listen-live")
+            return new Link(new Uri("https://stream.xmission.com/krcl-high"), page, LinkKind.Audio,
+                "KRCL", true, NameOrigin.Directory);
         if (page.IdnHost != "radio.garden" || !page.IsDefaultPort) return null;
         string[] path = page.AbsolutePath.Trim('/').Split('/');
         if (path is not ["listen", { Length: > 0 } slug, { Length: 8 } id] ||
@@ -150,6 +154,17 @@ internal static class Extraction
         {
             var document = new HtmlParser().ParseDocument(body);
             if (allowFileIndex && (fileIndex = FileIndex.Read(document, page, token)) != null) return;
+            if (discoverPageMedia && TryRadioSverigesStation(document)) return;
+            if (IsRadioPlayStationPage(page) && document.QuerySelector("script#__NEXT_DATA__") is IElement radioPlay)
+            {
+                using var state = JsonDocument.Parse(radioPlay.TextContent);
+                var route = Property(state.RootElement, "page");
+                if (route.ValueKind == JsonValueKind.String && route.ValueEquals("/[stationId]"))
+                {
+                    ReadRadioPlayStation(state.RootElement);
+                    return;
+                }
+            }
             if (discoverPageMedia)
             {
                 if (SoundsOfChanges.IsPage(page))
@@ -400,6 +415,64 @@ internal static class Extraction
             ScanText(document.Body?.TextContent ?? "", title, playerCode: false);
         }
 
+        bool TryRadioSverigesStation(IDocument document)
+        {
+            if (page.Scheme != "https" || !page.IsDefaultPort ||
+                page.IdnHost is not ("radio-sveriges.se" or "www.radio-sveriges.se")) return false;
+            foreach (var config in document.QuerySelectorAll("script[type='application/ld+json']").Take(4))
+            {
+                try
+                {
+                    using var state = JsonDocument.Parse(config.TextContent);
+                    var graph = Property(state.RootElement, "@graph");
+                    if (graph.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var entry in graph.EnumerateArray().Take(16))
+                    {
+                        if (Property(entry, "@type") is not { ValueKind: JsonValueKind.String } type ||
+                            !type.ValueEquals("RadioStation") ||
+                            Property(entry, "url") is not { ValueKind: JsonValueKind.String } address ||
+                            !PublicNetwork.TryUrl(address.GetString()!, null, out var declared) ||
+                            !SameSite(declared, page) || declared.AbsolutePath.TrimEnd('/') != page.AbsolutePath.TrimEnd('/') ||
+                            Property(entry, "sameAs") is not { ValueKind: JsonValueKind.Array } references)
+                            continue;
+                        foreach (var reference in references.EnumerateArray().Take(8))
+                        {
+                            if (reference.ValueKind != JsonValueKind.String ||
+                                !PublicNetwork.TryUrl(reference.GetString()!, null, out var station) || !IsRadioPlayStationPage(station))
+                                continue;
+                            var name = Property(entry, "name");
+                            Add(station.AbsoluteUri, LinkKind.DedicatedPlayer,
+                                name.ValueKind == JsonValueKind.String ? StationName(name.GetString()) : null);
+                            return true;
+                        }
+                    }
+                }
+                catch (JsonException) { }
+            }
+            return false;
+        }
+
+        void ReadRadioPlayStation(JsonElement state)
+        {
+            // The player also preloads streams for unrelated stations. Use only the current station.
+            var initial = Property(Property(state, "props"), "initialState");
+            var station = Property(Property(initial, "station"), "data");
+            var streams = Property(station, "stationStreams");
+            if (streams.ValueKind != JsonValueKind.Array) return;
+            var title = Property(station, "stationName");
+            var name = source.Name ?? (title.ValueKind == JsonValueKind.String ? StationName(title.GetString()) : null);
+            foreach (var stream in streams.EnumerateArray().Take(12))
+            {
+                token.ThrowIfCancellationRequested();
+                if (Property(stream, "streamPremium").ValueKind != JsonValueKind.False ||
+                    Property(stream, "streamUrl") is not { ValueKind: JsonValueKind.String } address ||
+                    !PublicNetwork.TryUrl(address.GetString()!, null, out var media) || media.Scheme != "https" ||
+                    !media.IsDefaultPort || !seen.Add(media.AbsoluteUri)) continue;
+                links.Add(new Link(media, source.FoundOn, Playlist(media) ? LinkKind.Playlist : LinkKind.Audio,
+                    name, true, NameOrigin.Directory));
+            }
+        }
+
         void TritonMounts(string body)
         {
             using var reader = XmlReader.Create(new StringReader(body), new XmlReaderSettings
@@ -628,6 +701,8 @@ internal static class Extraction
     }
     private static bool SameOrigin(Uri a, Uri b) => a.Scheme == b.Scheme && a.Port == b.Port && a.IdnHost == b.IdnHost;
     private static bool IsSwedishRadioSite(Uri uri) => uri.IdnHost is "sverigesradio.se" or "www.sverigesradio.se";
+    private static bool IsRadioPlayStationPage(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort &&
+        uri.IdnHost is "radioplay.se" or "www.radioplay.se" && ProviderIdentifier(uri.AbsolutePath.Trim('/'));
     private static bool IsGlobalPlayer(Uri uri) => uri.IsDefaultPort && uri.IdnHost is "globalplayer.com" or "www.globalplayer.com" &&
         uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries) is ["live", _, ..];
     private static bool IsGlobalRadioplayer(Uri uri) => uri.IsDefaultPort && uri.IdnHost == "radioplayer.musicradio.com" &&
