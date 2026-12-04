@@ -5,6 +5,8 @@ namespace StreamSift;
 
 public static class PublicNetwork
 {
+    private static readonly byte[] WellKnownNat64Prefix = IPAddress.Parse("64:ff9b::").GetAddressBytes()[..12];
+
     public static bool TryUrl(string text, Uri? parent, out Uri uri)
     {
         uri = null!;
@@ -68,6 +70,19 @@ public static class PublicNetwork
             !(b[0] == 0x3f && b[1] == 0xff);
     }
 
+    internal static bool IsPublicDnsAddress(IPAddress address)
+    {
+        // A DNS64 answer can route a public IPv4 destination through the RFC 6052 prefix.
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            Span<byte> bytes = stackalloc byte[16];
+            if (address.TryWriteBytes(bytes, out _) && bytes.StartsWith(WellKnownNat64Prefix))
+                return IsPublic(new IPAddress(bytes[WellKnownNat64Prefix.Length..]));
+        }
+
+        return IsPublic(address);
+    }
+
     public static HttpClient CreateClient() => CreateClient(readStreamTitles: false);
 
     public static HttpClient CreateClient(bool readStreamTitles)
@@ -101,7 +116,7 @@ public static class PublicNetwork
             foreach (string host in hosts)
             {
                 var addresses = await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
-                if (addresses.Length == 0 || addresses.Any(address => !IsPublic(address))) return false;
+                if (addresses.Length == 0 || addresses.Any(address => !IsPublicDnsAddress(address))) return false;
             }
             return true;
         }
@@ -111,7 +126,7 @@ public static class PublicNetwork
     private static async ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken token)
     {
         var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-        if (addresses.Length == 0 || addresses.Any(ip => !IsPublic(ip)))
+        if (addresses.Length == 0 || addresses.Any(ip => !IsPublicDnsAddress(ip)))
             throw new HttpRequestException("The hostname does not resolve exclusively to public addresses.");
         // Connect to the checked address, not the name, so a DNS change cannot redirect this request.
         foreach (var address in addresses.Distinct().Take(6))
