@@ -166,6 +166,15 @@ Require(PublicNetwork.TryInput("station.example/listen#player", out var bare) &&
 Require(PublicNetwork.IsPublic(IPAddress.Parse("1.1.1.1")), "Public IPv4.");
 Require(PublicNetwork.IsPublic(IPAddress.Parse("2606:4700:4700::1111")), "Public IPv6.");
 Require(!PublicNetwork.IsPublic(IPAddress.Parse("::ffff:10.0.0.3")), "Mapped private IPv4.");
+Require(PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::101:101")),
+    "DNS64 can translate a public IPv4 address on an IPv6-only network.");
+Require(!PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::a00:3")) &&
+    !PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::7f00:1")) &&
+    !PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::a9fe:101")) &&
+    !PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b:1::101:101")),
+    "DNS64 must reject private, loopback, link-local and locally scoped translation addresses.");
+Require(!PublicNetwork.TryUrl("https://[64:ff9b::101:101]/stream", null, out _),
+    "A NAT64 address literal is not a public media URL.");
 
 var mp3 = new byte[900];
 foreach (var i in new[] { 0, 417 }) new byte[] { 0xff, 0xfb, 0x90, 0x64 }.CopyTo(mp3, i);
