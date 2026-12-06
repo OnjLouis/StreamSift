@@ -40,6 +40,7 @@ internal sealed class PublicFileSource(Uri address) : MediaDataSource
         {
             try
             {
+                if (Volatile.Read(ref closed) != 0) return -1;
                 if (total.HasValue && position >= total.Value) return -1;
                 long index = position - windowStart;
                 if (index < 0 || index >= windowLength)

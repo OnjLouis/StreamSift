@@ -11,6 +11,8 @@ public sealed record Station(string Name, Uri Url, string Format, int? Bitrate, 
     [System.Text.Json.Serialization.JsonIgnore]
     public string? DateModifiedLabel => DateModified?.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     public bool IsPodcastEpisode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PodcastEpisodeKey { get; init; }
     public DateTimeOffset? DatePublished { get; init; }
     public int? EpisodeDurationSeconds { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -34,6 +36,7 @@ public sealed record SearchResult(IReadOnlyList<Station> Stations, int Requests,
     string? ListingNotice = null)
 {
     public IReadOnlyList<PodcastShow> PodcastShows { get; init; } = [];
+    internal bool ExactPodcastMatch { get; init; }
 }
 
 internal enum LinkKind
@@ -59,11 +62,11 @@ public sealed class Discovery(HttpClient client)
     private static readonly TimeSpan ServerScanLimit = TimeSpan.FromSeconds(65), ServerProbeLimit = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan CompatibilityProbeLimit = TimeSpan.FromSeconds(3);
 
-    public Task<SearchResult> FindAsync(Uri start, CancellationToken cancel, IProgress<int>? progress = null) =>
-        FindCoreAsync(start, null, cancel, progress);
+    public Task<SearchResult> FindAsync(Uri start, CancellationToken cancel, IProgress<int>? progress = null,
+        Action<Station>? verified = null) => FindCoreAsync(start, null, cancel, progress, verified: verified);
 
-    internal Task<SearchResult> FindInferredAsync(Uri start, Uri? plain, CancellationToken cancel) =>
-        FindCoreAsync(start, null, cancel, null, plain);
+    internal Task<SearchResult> FindInferredAsync(Uri start, Uri? plain, CancellationToken cancel, Action<Station>? verified) =>
+        FindCoreAsync(start, null, cancel, null, plain, verified: verified);
 
     internal Task<SearchResult> VerifyObservedAsync(Uri start, IEnumerable<Uri> candidates,
         CancellationToken cancel, IProgress<int>? progress = null) =>
@@ -72,8 +75,9 @@ public sealed class Discovery(HttpClient client)
             cancel, progress);
 
     internal Task<SearchResult> VerifyListedAsync(Uri start, IEnumerable<Link> candidates,
-        CancellationToken cancel, IProgress<int>? progress = null, bool preferHttpsPlayback = false) =>
-        FindCoreAsync(start, candidates, cancel, progress, preferHttpsPlayback: preferHttpsPlayback);
+        CancellationToken cancel, IProgress<int>? progress = null, bool preferHttpsPlayback = false,
+        Action<Station>? verified = null) =>
+        FindCoreAsync(start, candidates, cancel, progress, preferHttpsPlayback: preferHttpsPlayback, verified: verified);
 
     internal async Task<FileIndex?> FindPodcastFeedAsync(Uri address, bool preferHttpsPlayback, Action count,
         CancellationToken cancel)
@@ -122,7 +126,8 @@ public sealed class Discovery(HttpClient client)
     }
 
     private async Task<SearchResult> FindCoreAsync(Uri start, IEnumerable<Link>? observed,
-        CancellationToken cancel, IProgress<int>? progress, Uri? plain = null, bool preferHttpsPlayback = false)
+        CancellationToken cancel, IProgress<int>? progress, Uri? plain = null, bool preferHttpsPlayback = false,
+        Action<Station>? verified = null)
     {
         var todo = new PriorityQueue<(Link Link, int Depth), (int Rank, int Order)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -192,7 +197,7 @@ public sealed class Discovery(HttpClient client)
                 using var requestTime = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 requestTime.CancelAfter(RequestLimit);
                 var token = requestTime.Token;
-                bool verified = false;
+                bool wasVerified = false;
                 try
                 {
                     if (!PublicNetwork.TryUrl(item.Link.Url.AbsoluteUri, null, out var uri)) continue;
@@ -282,7 +287,7 @@ public sealed class Discovery(HttpClient client)
                         if (valid)
                         {
                             Add(final, item.Link, null, kind == "video/mp4" ? "MP4 video" : "WebM video", null, false, video: true);
-                            verified = true;
+                            wasVerified = true;
                         }
                     }
                     else if (IsAudioType(kind) || kind is "application/octet-stream" or "application/ogg" || stationName != null || kind.Length == 0)
@@ -330,7 +335,7 @@ public sealed class Discovery(HttpClient client)
                                     titleBudget -= elapsed.Elapsed;
                                 }
                                 Add(final, item.Link, stationName, codec, bitrate, false, compatible, scanTitle: scanTitle);
-                                verified = true;
+                                wasVerified = true;
                             }
                             else if (observed == null && status == null &&
                                      (item.Link.PageAudio || entry && requests == 1 && final.Query.Length == 0) &&
@@ -342,7 +347,7 @@ public sealed class Discovery(HttpClient client)
                                 Add(final, item.Link, null, codec, null, false, track: true,
                                     fileSize: item.Link.PageAudio ? response.Content.Headers.ContentLength : null);
                                 preferPageTracks |= (entryArticle || entryDemos) && item.Link.PageAudio;
-                                verified = true;
+                                wasVerified = true;
                             }
                             continue;
                         }
@@ -377,7 +382,7 @@ public sealed class Discovery(HttpClient client)
                 finally
                 {
                     // A reverse proxy can serve the directory without exposing the corresponding mount.
-                    if (!verified && item.Link.Wrapper is Uri wrapper)
+                    if (!wasVerified && item.Link.Wrapper is Uri wrapper)
                     {
                         var named = names.GetValueOrDefault(item.Link.Url.AbsoluteUri) ?? item.Link;
                         Queue(named with { Url = wrapper, Kind = LinkKind.Playlist, Wrapper = null }, item.Depth);
@@ -507,7 +512,11 @@ public sealed class Discovery(HttpClient client)
                 var probes = await Task.WhenAll(batch.Select(mount => ProbeMountAsync(mount, listing.Page, CountRequest, deadline.Token)));
                 foreach (var probe in probes)
                 {
-                    if (probe.Station != null) results.TryAdd(probe.Station.Url.AbsoluteUri, probe.Station);
+                    if (probe.Station is { } station)
+                    {
+                        if (results.TryAdd(station.Url.AbsoluteUri, station) && !cancel.IsCancellationRequested)
+                            verified?.Invoke(station);
+                    }
                     else failures++;
                     limited |= probe.RateLimited;
                 }
@@ -539,7 +548,11 @@ public sealed class Discovery(HttpClient client)
                 ? FileIndex.Track(playbackAddress, foundOn, Uri.UnescapeDataString(playbackAddress.Segments[^1]), format, title, fileSize)
                 : new Station(title, compatible ?? playbackAddress, format, bitrate, foundOn, hls,
                     stable?.Listeners ?? source.Listeners, video, track) { ScanTitle = scanTitle };
-            if (!results.TryAdd(key, station) && address.Scheme == "https" && results[key].Url.Scheme == "http") results[key] = station;
+            if (results.TryAdd(key, station))
+            {
+                if (!cancel.IsCancellationRequested) verified?.Invoke(station);
+            }
+            else if (address.Scheme == "https" && results[key].Url.Scheme == "http") results[key] = station;
         }
     }
 

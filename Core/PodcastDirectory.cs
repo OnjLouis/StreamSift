@@ -33,7 +33,11 @@ internal sealed class PodcastDirectory(HttpClient client)
                 .Select(match => match.Show)
                 .DistinctBy(show => show.Feed).ToArray();
             if (listShows && shows.Length > 1)
-                return new([], requests, unavailable, limitReached) { PodcastShows = shows };
+                return new([], requests, unavailable, limitReached)
+                {
+                    PodcastShows = shows,
+                    ExactPodcastMatch = shows.Any(show => SearchSequence.CompactStationKey(show.Title) == key)
+                };
             var discovery = new Discovery(client);
             foreach (var show in shows.Take(FeedLimit))
             {
@@ -48,7 +52,10 @@ internal sealed class PodcastDirectory(HttpClient client)
                     }
                     if (listing.Tracks.Count != 0)
                         return new(listing.Tracks, requests, unavailable, limitReached || listing.Truncated,
-                            EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: listing.PreferListedOrder);
+                            EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: listing.PreferListedOrder)
+                        {
+                            ExactPodcastMatch = SearchSequence.CompactStationKey(show.Title) == key
+                        };
                     limitReached |= listing.Truncated;
                     notice ??= listing.Notice;
                 }

@@ -115,6 +115,18 @@ internal static class MobilePlaybackChecks
                 !history.IsPodcastPlayed(unplayed) && !history.IsPodcastPlayed(track) &&
                 history.TrackPosition(second) == 140 && !File.ReadAllText(Path.Combine(directory, "PlayedPodcasts.json")).Contains("audio.example"),
                 "Playing history uses stable private keys and survives relaunch separately from resume positions.");
+            var keyedEpisode = expiring with { IsPodcastEpisode = true, PodcastEpisodeKey = new string('A', 64) };
+            var refreshedEpisode = keyedEpisode with { Url = new Uri("https://audio.example/episode.mp3?token=replacement") };
+            store.SaveTrackPosition(keyedEpisode, 95);
+            Require(new SessionStore(directory).TrackPosition(refreshedEpisode) == 95,
+                "A podcast with a stable feed identity resumes after its enclosure URL changes.");
+            Require(store.MarkPodcastPlayed(keyedEpisode) && new SessionStore(directory).IsPodcastPlayed(refreshedEpisode) &&
+                !File.ReadAllText(Path.Combine(directory, "TrackPositions.json")).Contains("token=") &&
+                !File.ReadAllText(Path.Combine(directory, "PlayedPodcasts.json")).Contains("token="),
+                "Played follows the episode without retaining an expiring enclosure URL.");
+            var migratedEpisode = episode with { PodcastEpisodeKey = new string('B', 64) };
+            Require(new SessionStore(directory).IsPodcastPlayed(migratedEpisode),
+                "The new feed identity still recognizes existing Played history.");
             Require(ResultView.AvailableOrders([episode, unplayed], podcastHistory: true).Contains(ResultOrder.UnplayedFirst) &&
                 !ResultView.AvailableOrders([episode, unplayed]).Contains(ResultOrder.PlayedFirst) &&
                 !ResultView.AvailableOrders([track], podcastHistory: true).Contains(ResultOrder.PlayedFirst),

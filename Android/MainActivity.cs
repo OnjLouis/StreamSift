@@ -32,6 +32,7 @@ public sealed partial class MainActivity : Activity
     private MobilePreferences preferences = null!;
     private EditText address = null!;
     private TextView status = null!;
+    private ProgressBar searchIndicator = null!;
     private Button cancel = null!, filter = null!;
     private ImageButton recent = null!, genres = null!, settings = null!, clearSearch = null!;
     private LinearLayout resultActions = null!;
@@ -239,7 +240,17 @@ public sealed partial class MainActivity : Activity
         resultColumn.AddView(resultActions);
         status = Text("Ready to search");
         status.AccessibilityLiveRegion = AccessibilityLiveRegion.Polite;
-        resultColumn.AddView(status);
+        searchIndicator = new ProgressBar(this)
+        {
+            Indeterminate = true,
+            ImportantForAccessibility = ImportantForAccessibility.No,
+            Visibility = ViewStates.Gone
+        };
+        var searchStatus = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        searchStatus.SetGravity(GravityFlags.CenterVertical);
+        searchStatus.AddView(searchIndicator, new LinearLayout.LayoutParams(Dp(24), Dp(24)) { MarginEnd = Dp(8) });
+        searchStatus.AddView(status, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
+        resultColumn.AddView(searchStatus);
         list = new ListView(this) { ContentDescription = "Results", ItemsCanFocus = true };
         list.ScrollStateChanged += (_, args) =>
         {
@@ -395,6 +406,7 @@ public sealed partial class MainActivity : Activity
         UpdateSearchButtons();
         UpdateHomePresentation();
         status.Text = refreshing ? "Refreshing results…" : "Searching…";
+        searchIndicator.Visibility = ViewStates.Visible;
         Feedback(Resource.Raw.search);
         using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
         var heartbeatToken = heartbeat.Token;
@@ -403,20 +415,42 @@ public sealed partial class MainActivity : Activity
             if (!heartbeatToken.IsCancellationRequested && HasWindowFocus && preferences.Haptics)
                 Pulse(SearchHeartbeatPulseMilliseconds);
         }), heartbeatToken);
+        bool acceptingResults = true;
+        bool showedResults = false;
+        Action<Station>? verified = keepResults ? null : station => main.Post(() =>
+        {
+            if (!acceptingResults || search != operation || operation.IsCancellationRequested || station.IsVideo ||
+                station.Url.Scheme != Uri.UriSchemeHttps) return;
+            if (showedResults && (list.HasFocus || rows.Any(row => row.Url == station.Url))) return;
+            if (!showedResults)
+            {
+                found = rows = [];
+                focused = null;
+                resultsId = Guid.Empty;
+                fileIndex = false;
+                view = ResultView.ForSearch(false);
+                status.Text = "Results are ready. Still searching…";
+                showedResults = true;
+            }
+            found = rows = [.. rows, station];
+            adapter.NotifyDataSetChanged();
+        });
         try
         {
             using var client = PublicNetwork.CreateClient(readStreamTitles: true);
             var sequence = new SearchSequence(client, Path.Combine(CacheDir!.AbsolutePath, "stations"));
-            var result = selectedPodcast != null
-                ? await sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token, preferHttpsPlayback: true)
+            var result = await Task.Run(async () => selectedPodcast is { } currentShow
+                ? await sequence.FindPodcastEpisodesAsync(currentShow.Feed, operation.Token, preferHttpsPlayback: true)
                 : byName
                     ? (await sequence.FindStationAsync(input, operation.Token, preferHttpsPlayback: true,
-                        includePodcasts: true, listPodcastShows: true)).Result
-                    : await new Discovery(client).FindAsync(url, operation.Token);
+                        includePodcasts: true, listPodcastShows: true, verified: verified)).Result
+                    : await new Discovery(client).FindAsync(url, operation.Token, verified: verified), operation.Token);
+            acceptingResults = false;
             operation.Token.ThrowIfCancellationRequested();
             if (result.PodcastShows.Count != 0)
             {
                 heartbeat.Cancel();
+                searchIndicator.Visibility = ViewStates.Gone;
                 podcastBrowse = (input, result.PodcastShows, null);
                 selectedPodcast = await PickPodcastAsync(result.PodcastShows, null, operation.Token);
                 operation.Token.ThrowIfCancellationRequested();
@@ -426,7 +460,10 @@ public sealed partial class MainActivity : Activity
                     return;
                 }
                 status.Text = $"Reading episodes for {selectedPodcast.Title}…";
-                result = await sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token, preferHttpsPlayback: true);
+                searchIndicator.Visibility = ViewStates.Visible;
+                var selectedFeed = selectedPodcast.Feed;
+                result = await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedFeed, operation.Token,
+                    preferHttpsPlayback: true), operation.Token);
                 operation.Token.ThrowIfCancellationRequested();
             }
             var audio = result.Stations.Where(row => !row.IsVideo && row.Url.Scheme == Uri.UriSchemeHttps).ToArray();
@@ -449,12 +486,12 @@ public sealed partial class MainActivity : Activity
             var saved = MobilePreferences.CanRemember(input) ? SavedResults.Capture(input, found, fileIndex) : null;
             resultsId = saved != null && playback.Store.WriteResults(saved) ? saved.Id : Guid.Empty;
             if (saved == null) playback.Store.ClearResults();
-            ApplyResults(preserveUnchanged: refreshing);
+            ApplyResults(preserveUnchanged: refreshing || showedResults);
             focused = rows.FirstOrDefault(row => row.Url == keepFocus && SessionStore.CanSave(row))?.Url ??
                 rows.FirstOrDefault(SessionStore.CanSave)?.Url;
             SaveBrowse();
             if (refreshing) status.Text = "Refresh finished. " + status.Text;
-            else FocusResult(rows.FirstOrDefault()?.Url);
+            else if (!showedResults) FocusResult(rows.FirstOrDefault()?.Url);
             Feedback(rows.Length > 0 ? Resource.Raw.done : Resource.Raw.error);
         }
         catch (OperationCanceledException)
@@ -472,7 +509,9 @@ public sealed partial class MainActivity : Activity
         }
         finally
         {
+            acceptingResults = false;
             heartbeat.Cancel();
+            searchIndicator.Visibility = ViewStates.Gone;
             await pulses;
             search = null;
             recent.Enabled = filter.Enabled = true;

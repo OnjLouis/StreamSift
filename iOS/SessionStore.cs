@@ -81,18 +81,25 @@ internal sealed class SessionStore(string directory)
     internal event Action? FavouriteItemsRemoved;
     private Station[]? favourites;
 
-    internal double TrackPosition(Station row) => TrackKey(row) is string key
-        ? ReadTrackPositions().FirstOrDefault(entry => entry.Key == key)?.Seconds ?? 0
-        : 0;
+    internal double TrackPosition(Station row)
+    {
+        var (key, legacy) = TrackKeys(row);
+        if (key == null) return 0;
+        var entries = ReadTrackPositions();
+        return (entries.FirstOrDefault(entry => entry.Key == key) ??
+            entries.FirstOrDefault(entry => entry.Key == legacy))?.Seconds ?? 0;
+    }
 
     internal void SaveTrackPosition(Station? row, double seconds)
     {
-        if (TrackKey(row) is not string key || !double.IsFinite(seconds)) return;
+        var (key, legacy) = TrackKeys(row);
+        if (key == null || !double.IsFinite(seconds)) return;
         var entries = ReadTrackPositions();
         bool keep = seconds >= MinimumTrackPosition;
-        if (keep ? entries.FirstOrDefault() == new TrackPositionEntry(key, seconds) : !entries.Any(entry => entry.Key == key))
+        if (keep ? entries.FirstOrDefault() == new TrackPositionEntry(key, seconds) :
+            !entries.Any(entry => entry.Key == key || entry.Key == legacy))
             return;
-        var remaining = entries.Where(entry => entry.Key != key);
+        var remaining = entries.Where(entry => entry.Key != key && entry.Key != legacy);
         var updated = (keep ? remaining.Prepend(new TrackPositionEntry(key, seconds)) : remaining)
             .Take(MaxTrackPositions).ToArray();
         if (Write(TrackPositionsFile, updated, MaxTrackPositionBytes, SessionJson.Default.TrackPositionEntryArray))
@@ -104,19 +111,33 @@ internal sealed class SessionStore(string directory)
         .Where(entry => entry is { Key.Length: 64 } && double.IsFinite(entry.Seconds) && entry.Seconds >= MinimumTrackPosition)
         .DistinctBy(entry => entry.Key).Take(MaxTrackPositions).ToArray();
 
-    private static string? TrackKey(Station? row) => row is { IsTrack: true } && CanSave(row)
-        ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri)))
-        : null;
+    private static (string? Key, string? Legacy) TrackKeys(Station? row)
+    {
+        if (row is not { IsTrack: true, IsVideo: false, IsHls: false }) return default;
+        string? urlKey = CanSave(row) ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri))) : null;
+        // Existing history used a hash of the enclosure URL. Keep it readable as episodes gain a feed identity.
+        return row is { IsPodcastEpisode: true, PodcastEpisodeKey: { Length: 64 } key } && key.All(Uri.IsHexDigit)
+            ? (key, urlKey) : (urlKey, null);
+    }
 
-    internal bool IsPodcastPlayed(Station row) => row.IsPodcastEpisode && TrackKey(row) is string key &&
-        ReadPlayedPodcasts().Contains(key);
+    internal bool IsPodcastPlayed(Station row)
+    {
+        if (!row.IsPodcastEpisode) return false;
+        var (key, legacy) = TrackKeys(row);
+        if (key == null) return false;
+        var played = ReadPlayedPodcasts();
+        return played.Contains(key) || legacy != null && played.Contains(legacy);
+    }
 
     internal bool MarkPodcastPlayed(Station? row)
     {
-        if (row is not { IsPodcastEpisode: true } || TrackKey(row) is not string key) return false;
+        if (row is not { IsPodcastEpisode: true }) return false;
+        var (key, legacy) = TrackKeys(row);
+        if (key == null) return false;
         var played = ReadPlayedPodcasts();
         if (!played.Add(key)) return false;
-        if (Write(PlayedPodcastsFile, played, MaxResultsBytes, SessionJson.Default.HashSetString)) return true;
+        if (Write(PlayedPodcastsFile, played, MaxResultsBytes, SessionJson.Default.HashSetString))
+            return legacy == null || !played.Contains(legacy);
         played.Remove(key);
         return false;
     }

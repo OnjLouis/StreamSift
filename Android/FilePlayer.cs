@@ -217,7 +217,9 @@ internal sealed class FilePlayer(Context context, Android.Media.AudioAttributes 
         nativeInput?.Close();
         native?.Release();
         native?.Dispose();
-        nativeInput?.Dispose();
+        native = null;
+        // MediaPlayer can call Close on a Binder thread after Release returns.
+        nativeInput = null;
         Dispose();
     }
 

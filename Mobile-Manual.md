@@ -6,9 +6,9 @@ StreamSift finds live radio, podcasts and public audio files. It plays results i
 
 1. Enter a station name, call sign, music genre, podcast title or public HTTPS address in the search field.
 2. Press **Search** on your phone’s keyboard. Use **Cancel** to end an active search.
-3. Select a result to start playback. Select the playing item again to pause or resume it.
+3. The spinner and **Searching…** show that a search is running. You can select verified results while StreamSift keeps checking. Select the playing item again to pause or resume it.
 
-Try typing **StroongeCast** to find its episodes. When there is no playable radio match, StreamSift sends the name to [Podcast Index](https://podcastindex.org/) and lists public episodes from the matching show in feed order.
+T
 
 Use the music-note icon in the main toolbar to **Browse Genres** alphabetically. Type a few letters in **Filter genres** to narrow the list as you type. Type **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to search for that genre directly. A recognised genre searches live radio.
 
