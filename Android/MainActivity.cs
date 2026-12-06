@@ -92,6 +92,7 @@ public sealed partial class MainActivity : Activity
         }
         else RestoreResults();
         playback.Changed += UpdatePlayback;
+        playback.PodcastCompleted += UpdatePlayedEpisode;
         playback.FavouritesChanged += RefreshOpenedFavourites;
         playback.RevealRelativeItem += ScrollToPlayingRow;
         playback.Failed += Announce;
@@ -168,6 +169,7 @@ public sealed partial class MainActivity : Activity
         if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
         refreshPanel = null;
         playback.Changed -= UpdatePlayback;
+        playback.PodcastCompleted -= UpdatePlayedEpisode;
         playback.FavouritesChanged -= RefreshOpenedFavourites;
         playback.RevealRelativeItem -= ScrollToPlayingRow;
         playback.Failed -= Announce;
@@ -338,7 +340,7 @@ public sealed partial class MainActivity : Activity
         found = saved.Stations;
         fileIndex = saved.FileIndex;
         var place = playback.Place;
-        view = place?.ResultsId == saved.Id ? place.View.RetainAvailable(found, fileIndex) : ResultView.ForSearch(fileIndex);
+        view = place?.ResultsId == saved.Id ? place.View.RetainAvailable(found, fileIndex, podcastHistory: true) : ResultView.ForSearch(fileIndex);
         focused = place?.ResultsId == saved.Id ? place.Focus : null;
         summary = ResultSummary();
         ApplyResults();
@@ -434,7 +436,7 @@ public sealed partial class MainActivity : Activity
                 podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
             found = audio;
             fileIndex = result.EntryWasFileIndex;
-            view = refreshing ? view.RetainAvailable(found, fileIndex) : ResultView.ForSearch(fileIndex, result.PreferListedOrder);
+            view = refreshing ? view.RetainAvailable(found, fileIndex, podcastHistory: true) : ResultView.ForSearch(fileIndex, result.PreferListedOrder);
             var keepFocus = refreshing ? focused : null;
             summary = found.Length == 0
                 ? result.Stations.Any(row => !row.IsVideo) ? "The audio results only use HTTP. StreamSift needs HTTPS on Android."
@@ -492,7 +494,7 @@ public sealed partial class MainActivity : Activity
 
     private void ApplyResults(bool preserveUnchanged = false)
     {
-        var nextRows = view.Apply(found);
+        var nextRows = view.Apply(found, isPlayed: playback.Store.IsPodcastPlayed);
         bool changed = !preserveUnchanged || !rows.SequenceEqual(nextRows);
         rows = nextRows;
         random.Enabled = rows.Length > 0;
@@ -587,6 +589,20 @@ public sealed partial class MainActivity : Activity
         playingResult = key;
         RefreshPlayingRows(list);
         if (favouritesList != null) RefreshPlayingRows(favouritesList);
+    }
+
+    private void UpdatePlayedEpisode(Station episode)
+    {
+        if (view.Order is ResultOrder.PlayedFirst or ResultOrder.UnplayedFirst)
+            ApplyResults(preserveUnchanged: true);
+        RefreshPlayedRows(list, episode.Url);
+        if (favouritesList != null) RefreshPlayedRows(favouritesList, episode.Url);
+    }
+
+    private static void RefreshPlayedRows(ListView target, Uri episode)
+    {
+        for (int i = 0; i < target.ChildCount; i++)
+            if (target.GetChildAt(i) is ResultRow row && row.Matches(episode)) row.RefreshPlayed();
     }
 
     private static void RefreshPlayingRows(ListView target)

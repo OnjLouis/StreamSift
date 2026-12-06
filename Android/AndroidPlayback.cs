@@ -34,6 +34,7 @@ internal sealed partial class AndroidPlayback
     private SavedPlace? savedPlace;
 
     internal event Action? Changed;
+    internal event Action<Station>? PodcastCompleted;
     internal event Action<Station>? RevealRelativeItem;
     internal event Action<string>? Failed;
     internal MobilePreferences Preferences { get; }
@@ -284,6 +285,26 @@ internal sealed partial class AndroidPlayback
 
     internal void Next() => PlayRelative(1);
 
+    internal bool PodcastRemoteSkip => Current?.IsPodcastEpisode == true && Preferences.PodcastRemoteSkip;
+
+    internal void SetPodcastRemoteSkip(bool enabled)
+    {
+        Preferences.PodcastRemoteSkip = enabled;
+        Changed?.Invoke();
+    }
+
+    internal void RemotePrevious()
+    {
+        if (PodcastRemoteSkip) Skip(-Preferences.SkipBackwardSeconds);
+        else Previous();
+    }
+
+    internal void RemoteNext()
+    {
+        if (PodcastRemoteSkip) Skip(Preferences.SkipForwardSeconds);
+        else Next();
+    }
+
     internal void Skip(int seconds) => Seek(Math.Clamp((long)Position + seconds * 1000L, 0, int.MaxValue));
 
     internal void Seek(long milliseconds)
@@ -512,7 +533,9 @@ internal sealed partial class AndroidPlayback
 
     private void Complete()
     {
-        Store.SaveTrackPosition(Current, 0);
+        var row = Current;
+        Store.SaveTrackPosition(row, 0);
+        if (row != null && Store.MarkPodcastPlayed(row)) PodcastCompleted?.Invoke(row);
         if (timers.SleepRemaining == TimeSpan.Zero)
         {
             UpdateFades();

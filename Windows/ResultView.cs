@@ -6,7 +6,7 @@ internal enum ResultOrder
 {
     Search, NameAscending, NameDescending, BitrateDescending, BitrateAscending, ListenersDescending, ListenersAscending,
     DateModifiedDescending, DateModifiedAscending, FileSizeDescending, FileSizeAscending,
-    DatePublishedDescending, DatePublishedAscending, DurationDescending, DurationAscending
+    DatePublishedDescending, DatePublishedAscending, DurationDescending, DurationAscending, PlayedFirst, UnplayedFirst
 }
 
 internal readonly record struct ResultView(string? Format = null, ResultOrder Order = ResultOrder.Search)
@@ -28,11 +28,12 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
     internal static string[] Formats(IReadOnlyList<Station> stations) =>
         stations.Select(s => s.Format).Distinct(Names).OrderBy(format => format, Names).ToArray();
 
-    internal static ResultOrder[] AvailableOrders(IReadOnlyList<Station> stations)
+    internal static ResultOrder[] AvailableOrders(IReadOnlyList<Station> stations, bool podcastHistory = false)
     {
         var orders = new List<ResultOrder> { ResultOrder.Search, ResultOrder.NameAscending, ResultOrder.NameDescending };
         if (stations.Any(s => s.IsTrack))
         {
+            if (podcastHistory && stations.Any(s => s.IsPodcastEpisode)) orders.AddRange([ResultOrder.UnplayedFirst, ResultOrder.PlayedFirst]);
             if (stations.Any(s => s.DatePublished.HasValue)) orders.AddRange([ResultOrder.DatePublishedDescending, ResultOrder.DatePublishedAscending]);
             if (stations.Any(s => s.EpisodeDurationSeconds.HasValue)) orders.AddRange([ResultOrder.DurationDescending, ResultOrder.DurationAscending]);
             if (stations.Any(s => s.DateModified.HasValue)) orders.AddRange([ResultOrder.DateModifiedDescending, ResultOrder.DateModifiedAscending]);
@@ -46,12 +47,12 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         return orders.ToArray();
     }
 
-    internal ResultView RetainAvailable(IReadOnlyList<Station> stations, bool fileIndex = false)
+    internal ResultView RetainAvailable(IReadOnlyList<Station> stations, bool fileIndex = false, bool podcastHistory = false)
     {
         var format = Format;
         var order = Order;
         if (format != null && !stations.Any(s => Names.Equals(s.Format, format))) format = null;
-        if (!AvailableOrders(stations).Contains(order)) order = ForSearch(fileIndex).Order;
+        if (!AvailableOrders(stations, podcastHistory).Contains(order)) order = ForSearch(fileIndex).Order;
         return new(format, order);
     }
 
@@ -68,6 +69,8 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         ResultOrder.DatePublishedAscending => "Date published, oldest first",
         ResultOrder.DurationDescending => "Duration, longest first",
         ResultOrder.DurationAscending => "Duration, shortest first",
+        ResultOrder.UnplayedFirst => "Unplayed first",
+        ResultOrder.PlayedFirst => "Played first",
         ResultOrder.DateModifiedDescending => "Date modified, newest first",
         ResultOrder.DateModifiedAscending => "Date modified, oldest first",
         ResultOrder.FileSizeDescending => "File size, largest first",
@@ -75,7 +78,8 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         _ => throw new ArgumentOutOfRangeException(nameof(order))
     };
 
-    internal Station[] Apply(IReadOnlyList<Station> stations, IComparer<string>? fileNames = null)
+    internal Station[] Apply(IReadOnlyList<Station> stations, IComparer<string>? fileNames = null,
+        Func<Station, bool>? isPlayed = null)
     {
         var format = Format;
         var visible = stations.Where(s => format == null || Names.Equals(s.Format, format));
@@ -96,6 +100,8 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
             ResultOrder.DateModifiedAscending => visible.OrderBy(s => !s.DateModified.HasValue).ThenBy(s => s.DateModified),
             ResultOrder.FileSizeDescending => visible.OrderBy(s => !s.FileSizeBytes.HasValue).ThenByDescending(s => s.FileSizeBytes),
             ResultOrder.FileSizeAscending => visible.OrderBy(s => !s.FileSizeBytes.HasValue).ThenBy(s => s.FileSizeBytes),
+            ResultOrder.PlayedFirst when isPlayed != null => visible.OrderBy(s => !s.IsPodcastEpisode).ThenByDescending(isPlayed),
+            ResultOrder.UnplayedFirst when isPlayed != null => visible.OrderBy(s => !s.IsPodcastEpisode).ThenBy(isPlayed),
             _ => visible
         }).ToArray();
     }

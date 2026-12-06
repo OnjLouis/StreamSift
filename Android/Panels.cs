@@ -49,7 +49,7 @@ public sealed partial class MainActivity
     {
         var content = PanelContent();
         var formats = ResultView.Formats(found).Prepend("All formats").ToArray();
-        var orders = ResultView.AvailableOrders(found);
+        var orders = ResultView.AvailableOrders(found, podcastHistory: true);
         bool hasFiles = found.Any(row => row.IsTrack);
         string[] orderNames = orders.Select(order => ResultView.OrderLabel(order, hasFiles)).ToArray();
         int formatIndex = Math.Max(0, Array.IndexOf(formats, view.Format));
@@ -129,29 +129,10 @@ public sealed partial class MainActivity
         content.AddView(Text("Resume picks up a file at its saved position or rejoins a live stream."));
         content.AddView(Switch("Buffer next item", preferences.BufferNext, value => preferences.BufferNext = value));
         content.AddView(Text("Keeps current audio playing while Previous, Next, or Play Random prepares another item."));
-        var intervalLabel = Text("");
-        intervalLabel.ImportantForAccessibility = ImportantForAccessibility.No;
-        var interval = new SeekBar(this)
-        {
-            Max = MobilePreferences.SkipIntervals.Length - 1,
-            Progress = Array.IndexOf(MobilePreferences.SkipIntervals, preferences.SkipSeconds),
-            KeyProgressIncrement = 1
-        };
-        void LabelInterval()
-        {
-            string value = $"{MobilePreferences.SkipIntervals[interval.Progress]} seconds";
-            intervalLabel.Text = $"Skip interval, {value}";
-            SliderText(interval, "Skip interval", value);
-        }
-        LabelInterval();
-        interval.ProgressChanged += (_, args) =>
-        {
-            if (args.FromUser) preferences.SkipSeconds = MobilePreferences.SkipIntervals[args.Progress];
-            LabelInterval();
-        };
-        content.AddView(intervalLabel);
-        content.AddView(interval);
-        content.AddView(Text("The skip interval controls both skip buttons in Now Playing."));
+        content.AddView(Switch("Headphone skip for podcasts", preferences.PodcastRemoteSkip, playback.SetPodcastRemoteSkip));
+        content.AddView(Text("Makes headphone and system Previous and Next controls seek within the episode."));
+        AddSkipInterval(content, "Skip forward", preferences.SkipForwardSeconds, value => preferences.SkipForwardSeconds = value);
+        AddSkipInterval(content, "Skip back", preferences.SkipBackwardSeconds, value => preferences.SkipBackwardSeconds = value);
         AddHeading(content, "Display");
         content.AddView(Switch("Landscape visualiser", preferences.LandscapeVisualiser, enabled =>
         {
@@ -231,6 +212,32 @@ public sealed partial class MainActivity
         content.AddView(details);
     }
 
+    private void AddSkipInterval(LinearLayout content, string name, int seconds, Action<int> select)
+    {
+        var label = Text("");
+        label.ImportantForAccessibility = ImportantForAccessibility.No;
+        var slider = new SeekBar(this)
+        {
+            Max = MobilePreferences.SkipIntervals.Length - 1,
+            Progress = Array.IndexOf(MobilePreferences.SkipIntervals, seconds),
+            KeyProgressIncrement = 1
+        };
+        void UpdateLabel()
+        {
+            string value = $"{MobilePreferences.SkipIntervals[slider.Progress]} seconds";
+            label.Text = $"{name}, {value}";
+            SliderText(slider, name, value);
+        }
+        UpdateLabel();
+        slider.ProgressChanged += (_, args) =>
+        {
+            if (args.FromUser) select(MobilePreferences.SkipIntervals[args.Progress]);
+            UpdateLabel();
+        };
+        content.AddView(label);
+        content.AddView(slider);
+    }
+
     private void ShowNowPlaying() => ShowNowPlaying(nowPlaying);
 
     private void ShowNowPlaying(View returnFocus)
@@ -259,11 +266,12 @@ public sealed partial class MainActivity
             if (args.FromUser && !trackingPosition) playback.Seek(args.Progress);
         };
         seekControls.AddView(position);
-        int seconds = preferences.SkipSeconds;
-        var back = Button($"Back {seconds}s", () => playback.Skip(-seconds));
-        back.ContentDescription = $"Skip back {seconds} seconds";
-        var forward = Button($"Forward {seconds}s", () => playback.Skip(seconds));
-        forward.ContentDescription = $"Skip forward {seconds} seconds";
+        int backward = preferences.SkipBackwardSeconds;
+        int forwardSeconds = preferences.SkipForwardSeconds;
+        var back = Button($"Back {backward}s", () => playback.Skip(-backward));
+        back.ContentDescription = $"Skip back {backward} seconds";
+        var forward = Button($"Forward {forwardSeconds}s", () => playback.Skip(forwardSeconds));
+        forward.ContentDescription = $"Skip forward {forwardSeconds} seconds";
         seekControls.AddView(Bar(back, forward));
         content.AddView(seekControls);
         panelSpeed = Button("Playback Speed", ChooseSpeed);

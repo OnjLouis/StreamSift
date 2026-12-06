@@ -10,7 +10,7 @@ StreamSift finds live radio, podcasts and public audio files. It plays results i
 
 Try typing **StroongeCast** to find its episodes. When there is no playable radio match, StreamSift sends the name to [Podcast Index](https://podcastindex.org/) and lists public episodes from the matching show in feed order.
 
-Use the music-note icon in the main toolbar to **Browse Genres** alphabetically. Type **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to search for that genre directly. A recognised genre searches live radio.
+Use the music-note icon in the main toolbar to **Browse Genres** alphabetically. Type a few letters in **Filter genres** to narrow the list as you type. Type **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to search for that genre directly. A recognised genre searches live radio.
 
 You can search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. For example, paste the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) to find named recordings. You can also paste a filtered or paginated catalogue URL, or a single recording page. Each search scans the catalogue page you asked for.
 
@@ -22,11 +22,11 @@ On Android, turn on **Landscape visualiser** under **Display** in Settings and r
 
 Use **Add to Favourites** in **Now Playing** to save your current audio. **In Favourites** confirms that it has already been saved.
 
-If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
+If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. Finished episodes show a checkmark and TalkBack says **Played**. Use **Played first** or **Unplayed first** to group episodes by listening status. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
 
 ## Playback and timers
 
-Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. **Now Playing** provides more controls for the current item. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, set the skip interval, choose whether playback resumes on launch and choose whether the next item buffers before switching.
+Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. **Now Playing** provides more controls for the current item. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, set separate **Skip forward** and **Skip back** amounts of 5, 10, 15, 30 or 60 seconds. The amounts apply in Now Playing and to headphone and system controls when **Headphone skip for podcasts** is enabled. In-app Previous and Next still navigate episodes. You can also choose whether playback resumes on launch and whether the next item buffers before switching.
 
 StreamSift remembers where you stopped in up to 100 unfinished audio files and podcast episodes on this device. Select one again to resume it. Finishing an item clears its saved position. Live radio starts at the current broadcast.
 

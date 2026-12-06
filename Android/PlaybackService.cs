@@ -53,9 +53,9 @@ public sealed class PlaybackService : Service
                     playback.StartAlarm(alarm.Station);
                 }
                 break;
-            case PreviousAction: playback.Previous(); break;
+            case PreviousAction: playback.RemotePrevious(); break;
             case ToggleAction: playback.Toggle(); break;
-            case NextAction: playback.Next(); break;
+            case NextAction: playback.RemoteNext(); break;
             case AddFavouriteAction: playback.SetCurrentFavourite(saved: true); break;
             case RemoveFavouriteAction: playback.SetCurrentFavourite(saved: false); break;
         }
@@ -98,8 +98,11 @@ public sealed class PlaybackService : Service
         };
         var actions = PlaybackState.ActionPlay | PlaybackState.ActionPause | PlaybackState.ActionPlayPause |
             PlaybackState.ActionPlayFromSearch;
-        if (playback.CanPrevious) actions |= PlaybackState.ActionSkipToPrevious;
-        if (playback.CanNext) actions |= PlaybackState.ActionSkipToNext;
+        bool podcastSkip = playback.PodcastRemoteSkip;
+        bool canPrevious = podcastSkip ? playback.Duration > 0 : playback.CanPrevious;
+        bool canNext = podcastSkip ? playback.Duration > 0 : playback.CanNext;
+        if (canPrevious) actions |= PlaybackState.ActionSkipToPrevious;
+        if (canNext) actions |= PlaybackState.ActionSkipToNext;
         if (playback.Duration > 0) actions |= PlaybackState.ActionSeekTo;
         var favourite = playback.FavouriteStation;
         if (favourite != null) actions |= PlaybackState.ActionSetRating;
@@ -130,17 +133,19 @@ public sealed class PlaybackService : Service
             .SetContentTitle(title)!.SetContentText(subtitle)!
             .SetContentIntent(open)!.SetOnlyAlertOnce(true)!.SetOngoing(playback.Active)!.SetStyle(style)!;
         int count = 0;
-        if (playback.CanPrevious)
+        if (canPrevious)
         {
-            notice.AddAction(Action(PreviousAction, "Previous", Android.Resource.Drawable.IcMediaPrevious, 1));
+            notice.AddAction(Action(PreviousAction, podcastSkip ? "Skip back" : "Previous",
+                Android.Resource.Drawable.IcMediaPrevious, 1));
             count++;
         }
         notice.AddAction(Action(ToggleAction, playback.Active ? "Pause" : "Play",
             playback.Active ? Android.Resource.Drawable.IcMediaPause : Android.Resource.Drawable.IcMediaPlay, 2));
         count++;
-        if (playback.CanNext)
+        if (canNext)
         {
-            notice.AddAction(Action(NextAction, "Next", Android.Resource.Drawable.IcMediaNext, 3));
+            notice.AddAction(Action(NextAction, podcastSkip ? "Skip forward" : "Next",
+                Android.Resource.Drawable.IcMediaNext, 3));
             count++;
         }
         if (favourite != null) notice.AddAction(Action(favouriteAction, favouriteTitle, favouriteIcon, saved ? 5 : 4));
@@ -161,8 +166,8 @@ public sealed class PlaybackService : Service
         public override void OnPlay() => player.Play();
         public override void OnPause() => player.Pause();
         public override void OnStop() => player.Pause();
-        public override void OnSkipToPrevious() => player.Previous();
-        public override void OnSkipToNext() => player.Next();
+        public override void OnSkipToPrevious() => player.RemotePrevious();
+        public override void OnSkipToNext() => player.RemoteNext();
         public override void OnSeekTo(long pos) => player.Seek(pos);
         public override void OnPlayFromSearch(string? query, Bundle? extras) => player.PlayFromVoice(query);
         public override void OnSetRating(Rating? rating)

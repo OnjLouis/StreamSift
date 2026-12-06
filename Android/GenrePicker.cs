@@ -10,7 +10,26 @@ public sealed partial class MainActivity
         if (search != null) return;
         var choices = new GenreAdapter(this);
         var picker = new ListView(this) { Adapter = choices, FastScrollEnabled = true };
-        var dialog = OpenPanel("Browse Genres", picker, genres, scroll: false);
+        var filter = new EditText(this) { Hint = "Filter genres" };
+        filter.SetSingleLine(true);
+        filter.TextChanged += (_, _) =>
+        {
+            choices.Filter(filter.Text ?? "");
+            picker.SetSelection(0);
+        };
+        var empty = Text("No matching genres");
+        empty.Gravity = GravityFlags.Center;
+        var panel = PanelContent();
+        panel.AddView(filter);
+        panel.AddView(empty);
+        panel.AddView(picker, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+        picker.EmptyView = empty;
+        var dialog = OpenPanel("Browse Genres", panel, genres, scroll: false);
+        if (dialog.Window is { } window)
+        {
+            window.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);
+            window.SetLayout(ViewGroup.LayoutParams.MatchParent, (int)(Resources!.DisplayMetrics!.HeightPixels * 0.85));
+        }
         picker.ItemClick += (_, args) =>
         {
             if (choices.Entries[args.Position] is not { Heading: false } entry) return;
@@ -22,10 +41,10 @@ public sealed partial class MainActivity
     private sealed class GenreAdapter : BaseAdapter, ISectionIndexer
     {
         private readonly MainActivity activity;
-        private readonly Java.Lang.Object[] sections;
-        private readonly int[] positions;
+        private Java.Lang.Object[] sections = [];
+        private int[] positions = [];
 
-        internal (string Name, bool Heading)[] Entries { get; }
+        internal (string Name, bool Heading)[] Entries { get; private set; } = [];
         public override int Count => Entries.Length;
         public override bool AreAllItemsEnabled() => false;
         public override bool IsEnabled(int position) => !Entries[position].Heading;
@@ -37,7 +56,12 @@ public sealed partial class MainActivity
         internal GenreAdapter(MainActivity activity)
         {
             this.activity = activity;
-            var groups = RadioGenres.Names.GroupBy(name => name[..1]).ToArray();
+            Filter("");
+        }
+
+        internal void Filter(string query)
+        {
+            var groups = RadioGenres.FilterNames(query).GroupBy(name => name[..1]).ToArray();
             sections = new Java.Lang.Object[groups.Length];
             positions = new int[groups.Length];
             var entries = new List<(string Name, bool Heading)>();
@@ -50,10 +74,11 @@ public sealed partial class MainActivity
                 entries.AddRange(group.Select(name => (name, false)));
             }
             Entries = entries.ToArray();
+            NotifyDataSetChanged();
         }
 
         public Java.Lang.Object[] GetSections() => sections;
-        public int GetPositionForSection(int sectionIndex) => positions[Math.Clamp(sectionIndex, 0, positions.Length - 1)];
+        public int GetPositionForSection(int sectionIndex) => positions.Length == 0 ? 0 : positions[Math.Clamp(sectionIndex, 0, positions.Length - 1)];
         public int GetSectionForPosition(int position)
         {
             int found = Array.BinarySearch(positions, position);

@@ -9,6 +9,15 @@ public static class RadioGenres
 
     public static IReadOnlyList<string> Names { get; } = Array.AsReadOnly(Genres.Select(genre => genre.Name).ToArray());
 
+    public static string[] FilterNames(string input)
+    {
+        string query = input.Trim();
+        var compare = System.Globalization.CultureInfo.InvariantCulture.CompareInfo;
+        const System.Globalization.CompareOptions options =
+            System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace;
+        return Names.Where(name => compare.IndexOf(name, query, options) >= 0).ToArray();
+    }
+
     internal static (string Name, string Tag)? Match(string input)
     {
         var key = GenreKey(input) switch

@@ -371,12 +371,18 @@ public sealed partial class MainActivity
             UpdateTitle(station);
         }
 
+        internal void RefreshPlayed()
+        {
+            if (item is { } station) UpdateTitle(station);
+        }
+
         private void UpdateTitle(Station station)
         {
             string nameText = activity.preferences.DisplayName(station.Name);
             string title = markedPlaying ? $"Playing {nameText}" : nameText;
-            name.Text = title;
-            ContentDescription = $"{title}, {info.Text}";
+            bool played = activity.playback.Store.IsPodcastPlayed(station);
+            name.Text = played ? $"✓  {title}" : title;
+            ContentDescription = played ? $"{title}, Played, {info.Text}" : $"{title}, {info.Text}";
         }
 
         public override void OnInitializeAccessibilityNodeInfo(AccessibilityNodeInfo? node)

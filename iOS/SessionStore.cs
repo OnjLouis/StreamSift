@@ -69,9 +69,11 @@ internal sealed class SessionStore(string directory)
     private const string AlarmFile = "Alarm.json";
     private const int MaxFavourites = FavouritePlaylist.MaxEntries;
     private const string TrackPositionsFile = "TrackPositions.json";
+    private const string PlayedPodcastsFile = "PlayedPodcasts.json";
     private const int MaxTrackPositions = 100, MaxTrackPositionBytes = 16 * 1024;
     private const double MinimumTrackPosition = 1;
     private TrackPositionEntry[]? trackPositions;
+    private HashSet<string>? playedPodcasts;
     private SavedPlace? writtenPlace;
     private FavouriteGroup[]? favouriteGroups;
     private bool favouriteLibraryUnreadable;
@@ -105,6 +107,23 @@ internal sealed class SessionStore(string directory)
     private static string? TrackKey(Station? row) => row is { IsTrack: true } && CanSave(row)
         ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri)))
         : null;
+
+    internal bool IsPodcastPlayed(Station row) => row.IsPodcastEpisode && TrackKey(row) is string key &&
+        ReadPlayedPodcasts().Contains(key);
+
+    internal bool MarkPodcastPlayed(Station? row)
+    {
+        if (row is not { IsPodcastEpisode: true } || TrackKey(row) is not string key) return false;
+        var played = ReadPlayedPodcasts();
+        if (!played.Add(key)) return false;
+        if (Write(PlayedPodcastsFile, played, MaxResultsBytes, SessionJson.Default.HashSetString)) return true;
+        played.Remove(key);
+        return false;
+    }
+
+    private HashSet<string> ReadPlayedPodcasts() => playedPodcasts ??=
+        (Read(PlayedPodcastsFile, MaxResultsBytes, SessionJson.Default.HashSetString) ?? [])
+        .Where(key => key is { Length: 64 }).ToHashSet(StringComparer.Ordinal);
 
     internal RadioAlarm? ReadAlarm()
     {
@@ -468,6 +487,7 @@ internal sealed class SessionStore(string directory)
 [JsonSerializable(typeof(SavedResults))]
 [JsonSerializable(typeof(SavedPlace))]
 [JsonSerializable(typeof(TrackPositionEntry[]))]
+[JsonSerializable(typeof(HashSet<string>))]
 [JsonSerializable(typeof(Station[]))]
 [JsonSerializable(typeof(FavouriteGroup[]))]
 [JsonSerializable(typeof(FavouriteBackup))]

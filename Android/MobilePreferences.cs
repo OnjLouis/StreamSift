@@ -11,7 +11,12 @@ internal sealed class MobilePreferences(Context context)
     private const string LandscapeVisualiserKey = "LandscapeVisualiser";
     private readonly ISharedPreferences data = context.GetSharedPreferences("stream_sift", FileCreationMode.Private)!;
 
-    internal static int[] SkipIntervals { get; } = [5, 10, 30, 60];
+    private const string SkipKey = "PlaybackSkipSeconds";
+    private const string ForwardKey = "PlaybackSkipForwardSeconds";
+    private const string BackwardKey = "PlaybackSkipBackwardSeconds";
+    private const string PodcastRemoteSkipKey = "PodcastRemoteSkip";
+    private const int DefaultSkipSeconds = 10;
+    internal static int[] SkipIntervals { get; } = [5, 10, 15, 30, 60];
 
     internal bool LandscapeVisualiser
     {
@@ -92,17 +97,35 @@ internal sealed class MobilePreferences(Context context)
         set => data.Edit()!.PutFloat("PlaybackSpeed", PlaybackSpeed.Normalize(value))!.Apply();
     }
 
-    internal int SkipSeconds
+    internal int SkipForwardSeconds
     {
-        get
-        {
-            int value = data.GetInt("PlaybackSkipSeconds", 10);
-            return SkipIntervals.Contains(value) ? value : 10;
-        }
-        set
-        {
-            if (SkipIntervals.Contains(value)) data.Edit()!.PutInt("PlaybackSkipSeconds", value)!.Apply();
-        }
+        get => ReadSkipSeconds(ForwardKey);
+        set => SaveSkipSeconds(ForwardKey, value);
+    }
+
+    internal int SkipBackwardSeconds
+    {
+        get => ReadSkipSeconds(BackwardKey);
+        set => SaveSkipSeconds(BackwardKey, value);
+    }
+
+    internal bool PodcastRemoteSkip
+    {
+        get => data.GetBoolean(PodcastRemoteSkipKey, false);
+        set => data.Edit()!.PutBoolean(PodcastRemoteSkipKey, value)!.Apply();
+    }
+
+    private int ReadSkipSeconds(string key)
+    {
+        int selected = data.GetInt(key, 0);
+        if (SkipIntervals.Contains(selected)) return selected;
+        int legacy = data.GetInt(SkipKey, DefaultSkipSeconds);
+        return SkipIntervals.Contains(legacy) ? legacy : DefaultSkipSeconds;
+    }
+
+    private void SaveSkipSeconds(string key, int value)
+    {
+        if (SkipIntervals.Contains(value)) data.Edit()!.PutInt(key, value)!.Apply();
     }
 
     internal string[] History() => (data.GetString(SearchHistory, "") ?? "")
