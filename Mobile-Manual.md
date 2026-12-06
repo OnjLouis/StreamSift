@@ -6,11 +6,11 @@ StreamSift finds live radio, podcasts and public audio files. It plays results i
 
 1. Enter a station name, call sign, podcast title or public HTTPS address in the search field.
 2. Press **Search** on your phone’s keyboard. **Cancel** ends an active search. On iPhone, it appears below the search field. While editing, it restores the previous search text and closes the keyboard.
-3. Select a result to start playback. Select the playing item again to pause or resume it.
+3. The spinner and **Searching…** show that a search is running. You can select verified results while StreamSift keeps checking. Select the playing item again to pause or resume it.
 
-Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to find live radio by genre. The **Browse Genres** music-note list icon in the main toolbar opens an alphabetical list. To look for a particular station, enter its name or call sign, such as **Jazz FM**, **FIP**, or **BBC Radio 4**. Enter a podcast title to find a show or paste a public audio link to search that source.
+Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to find live radio by genre. The **Browse Genres** music-note list icon in the main toolbar opens an alphabetical list. Type a few letters in **Filter genres** to narrow the list as you type, then choose a genre to search for stations. To look for a particular station, enter its name or call sign, such as **Jazz FM**, **FIP**, or **BBC Radio 4**. Enter a podcast title to find a show or paste a public audio link to search that source.
 
-Try typing **StroongeCast** to find its episodes. When there is no playable radio match, StreamSift looks for a public podcast feed in [Podcast Index](https://podcastindex.org/) and can also check Apple Podcasts. You can type part of a title, such as **Casefile True Crim**. Episodes open in feed order.
+Try typing **StroongeCast** to find its episodes. A name search can check radio and podcast directories at the same time. StreamSift keeps a radio result once it has verified a station, or shows an exact-title podcast match if it arrives first. Podcast sources include [Podcast Index](https://podcastindex.org/) and Apple Podcasts. You can type part of a title, such as **Casefile True Crim**. Episodes open in feed order.
 
 You can search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. For example, paste the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) to find named recordings. You can also paste a filtered or paginated catalogue URL, or a single recording page. Each search scans the catalogue page you asked for.
 
@@ -18,11 +18,13 @@ Open **Filter and Sort**, choose a format or sort order, then select **Apply**. 
 
 Pull down from the top of the results to repeat the last search, or choose **Refresh Results** under **Filter and Sort**. Refresh keeps the format, order and current row where available. Playback continues, and cancelling a refresh keeps the previous results.
 
-If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
+If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. StreamSift records completed episodes on this device and announces **Played** on those rows. A checkmark shows the same status visually. Choose **Played first** or **Unplayed first** in Filter and Sort. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
 
 ## Playback and timers
 
-Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. In **Now Playing**, choose **Add to Favourites** to save the current item, even after moving on to a different search. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, set the skip interval, choose whether playback resumes on launch and choose whether the next item buffers before switching.
+Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. In **Now Playing**, choose **Add to Favourites** to save the current item, even after moving on to a different search. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, choose whether playback resumes on launch and whether the next item buffers before switching. Set **Skip forward** and **Skip back** independently. The amounts apply to Now Playing and, when **Headphone skip for podcasts** is on, to headphone and system controls during podcast episodes.
+
+Turn on **Headphone skip for podcasts** under **Settings → Playback** to stay in the episode when using headphone and system media controls. In either direction, choose 5, 10, 15, 30 or 60 seconds. Previous and Next inside StreamSift still navigate episodes.
 
 StreamSift remembers where you stopped in up to 100 unfinished audio files and podcast episodes on this device. Select one again to resume it. Finishing an item clears its saved position. Live radio starts at the current broadcast.
 
@@ -106,6 +108,12 @@ When you select a different favourite, the current audio continues while the new
 Pausing live radio ends the connection and discards any buffered audio. Press Play to rejoin the live broadcast. Paused files keep their position. Open **Now Playing** and turn the Digital Crown or adjust **Playback volume**. StreamSift remembers the Watch volume in 5 percent steps and leaves VoiceOver and system volume alone.
 
 On the watch, choose **Genres**, scroll to a genre with the Digital Crown, then choose a station from its results. You can also open **Find Stations** and enter a station name or genre with the system keyboard, where available, or dictation. Choose **Search**, then tap a result to play it. Use **Add to Favourites** on a result or in **Now Playing** to save the station to your paired iPhone. If the phone is out of reach, the Watch queues the request for the next connection.
+
+Watch **Settings** has separate **Search sounds** and **Search haptics** switches. The **Searching** indicator and **Cancel Search** are available with both switches off. Open **Device Playback Controls** for Apple's system controls. When the iPhone is the active audio source, you can control it from the Watch.
+
+On iPhone, turn on **Sync recent searches with Apple Watch** under **Settings → Search Feedback**. Open **Recent Searches** on the Watch to play supported results from your iPhone searches. The current search can be shared when you first turn on the setting. New searches are added as they finish. Larger searches and results with temporary links are available on your iPhone. Clearing Recent Searches on your iPhone also clears the shared list when the devices next connect.
+
+On iPhone, turn on **Sync podcast positions with Apple Watch** under **Settings → Playback**. The switch starts off. On the Watch, **Continue Podcast** plays the most recent supported episode from your iPhone. Playback positions for supported podcast favourites sync in both directions when the devices reconnect. Open the episode again to use its latest position. The Watch needs a public HTTPS episode link it can keep. Some feeds supply changing links and those episodes continue to work on the iPhone. If both devices are playing the same episode, pause playback on the first device before continuing on the other.
 
 From Siri on the watch, say **Play radio in StreamSift**, then give the station name when asked. This searches saved stations and the public radio directory. You can also use **Play a favourite with StreamSift**, **Play a random favourite in StreamSift** or **Resume StreamSift**.
 
