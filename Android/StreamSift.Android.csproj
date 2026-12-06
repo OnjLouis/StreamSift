@@ -7,7 +7,7 @@
     <AssemblyName>StreamSift</AssemblyName>
     <ApplicationTitle>StreamSift</ApplicationTitle>
     <ApplicationId>me.onj.streamsift</ApplicationId>
-    <ApplicationDisplayVersion>1.4.4</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>1.4.5</ApplicationDisplayVersion>
     <ApplicationVersion>33</ApplicationVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>

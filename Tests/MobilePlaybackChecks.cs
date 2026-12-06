@@ -102,6 +102,34 @@ internal static class MobilePlaybackChecks
             Require(new SessionStore(directory).TrackPosition(track) == 0 &&
                 new SessionStore(directory).TrackPosition(second) == 140,
                 "Restarting or finishing a track clears only that track's saved position.");
+            var episode = track with { IsPodcastEpisode = true };
+            var unplayed = second with { IsPodcastEpisode = true };
+            Require(!reopened.IsPodcastPlayed(episode) && !reopened.IsPodcastPlayed(unplayed),
+                "Existing positions do not imply an episode was played.");
+            Require(store.MarkPodcastPlayed(episode) && !store.MarkPodcastPlayed(episode) &&
+                !store.MarkPodcastPlayed(row) && !store.MarkPodcastPlayed(track) &&
+                !store.MarkPodcastPlayed(expiring with { IsPodcastEpisode = true }),
+                "Completing a podcast is recorded once, and never records live, ordinary or expiring tracks.");
+            var history = new SessionStore(directory);
+            Require(history.IsPodcastPlayed(episode with { Name = "Renamed episode" }) &&
+                !history.IsPodcastPlayed(unplayed) && !history.IsPodcastPlayed(track) &&
+                history.TrackPosition(second) == 140 && !File.ReadAllText(Path.Combine(directory, "PlayedPodcasts.json")).Contains("audio.example"),
+                "Playing history uses stable private keys and survives relaunch separately from resume positions.");
+            Require(ResultView.AvailableOrders([episode, unplayed], podcastHistory: true).Contains(ResultOrder.UnplayedFirst) &&
+                !ResultView.AvailableOrders([episode, unplayed]).Contains(ResultOrder.PlayedFirst) &&
+                !ResultView.AvailableOrders([track], podcastHistory: true).Contains(ResultOrder.PlayedFirst),
+                "Played sorting is offered only on mobile episode results.");
+            var mixed = new[] { row, unplayed, episode, track };
+            Require(new ResultView(Order: ResultOrder.PlayedFirst).Apply(mixed, isPlayed: history.IsPodcastPlayed)
+                .SequenceEqual([episode, unplayed, row, track]) &&
+                new ResultView(Order: ResultOrder.UnplayedFirst).Apply(mixed, isPlayed: history.IsPodcastPlayed)
+                .SequenceEqual([unplayed, episode, row, track]),
+                "Played and unplayed sorts keep unrelated rows last and preserve order within each group.");
+            Require(RadioGenres.FilterNames("jAz").Contains("Jazz") &&
+                RadioGenres.FilterNames("bass").Contains("Drum and Bass") &&
+                RadioGenres.FilterNames("notagenre123").Length == 0 &&
+                RadioGenres.FilterNames(" ").SequenceEqual(RadioGenres.Names),
+                "Genre filtering matches partial text immediately and clearing restores the catalogue.");
             for (int i = 0; i < 100; i++)
                 store.SaveTrackPosition(track with { Url = new Uri($"https://audio.example/{i}.mp2") }, i + 10);
             var bounded = new SessionStore(directory);
@@ -151,9 +179,10 @@ internal static class MobilePlaybackChecks
             File.Delete(Path.Combine(directory, "Place.json"));
             File.Delete(Path.Combine(directory, "Alarm.json"));
             File.Delete(Path.Combine(directory, "TrackPositions.json"));
+            File.Delete(Path.Combine(directory, "PlayedPodcasts.json"));
             if (Directory.Exists(directory)) Directory.Delete(directory);
         }
-        return 26;
+        return 32;
 
         void WriteAudio(string value) => response.Write(System.Text.Encoding.ASCII.GetBytes(value));
 
