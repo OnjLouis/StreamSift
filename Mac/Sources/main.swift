@@ -637,9 +637,19 @@ import UniformTypeIdentifiers
         let input = refreshInput ?? newInput ?? address.currentEditor()?.string ?? address.stringValue
         let running = ScanJob()
         rememberLastResults()
+        let onVerified: ((Station) -> Void)? = refreshing || podcast != nil ? nil : { [weak self, weak running] row in
+            guard let self, job === running, !isCancelling, !showingFavourites,
+                  window.focusedView !== table, window.focusedView !== details,
+                  !allStations.contains(where: { $0.url == row.url }) else { return }
+            let firstResult = allStations.isEmpty
+            allStations.append(row)
+            render(resultView.apply(allStations), preserving: Set(selectedStations.map(\.url)))
+            if firstResult { setStatus("Results are ready. Still searching...") }
+        }
         do {
             try running.start(podcast?.feed ?? input, mode: podcast == nil ? mode : .podcast,
                               fallback: podcast == nil && preferences.automaticFallback, recentSearches: history.entries,
+                              onVerified: onVerified,
                               onFallback: { [weak self, weak running] next in
                 guard let self, job === running, !isCancelling else { return }
                 setStatus("Trying another method. " + next.starting)
@@ -734,6 +744,11 @@ import UniformTypeIdentifiers
                     fileIndexResults = found.entryWasFileIndex == true
                     resultView = sameResultType ? resultView.retainingAvailable(in: allStations, fileIndex: fileIndexResults)
                         : ResultView.forSearch(fileIndex: fileIndexResults, preferListedOrder: found.preferListedOrder == true)
+                    render(resultView.apply(allStations), preserving: Set(selectedStations.map(\.url)))
+                } else if !stations.isEmpty && podcast == nil {
+                    allStations = found.stations
+                    fileIndexResults = found.entryWasFileIndex == true
+                    resultView = ResultView.forSearch(fileIndex: fileIndexResults, preferListedOrder: found.preferListedOrder == true)
                     render(resultView.apply(allStations), preserving: Set(selectedStations.map(\.url)))
                 } else {
                     load(found.stations, fileIndex: found.entryWasFileIndex == true, preferListedOrder: found.preferListedOrder == true)

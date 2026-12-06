@@ -29,7 +29,8 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 
     internal Func<CancellationToken, Task<IReadOnlyList<string?>>> FindMirrors { get; init; } = DiscoverMirrorsAsync;
 
-    public async Task<SearchResult> FindAsync(Uri start, CancellationToken cancel, IProgress<int>? progress = null)
+    public async Task<SearchResult> FindAsync(Uri start, CancellationToken cancel, IProgress<int>? progress = null,
+        Action<Station>? verified = null)
     {
         if (!PublicNetwork.TryUrl(start.AbsoluteUri, null, out start)) throw new ArgumentException("Invalid public address.");
         var startHost = HostKey(start);
@@ -38,10 +39,12 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         var matches = await FindLinksAsync(ProviderPage, (_, home) => HostKey(home) == startHost &&
             (start.IsDefaultPort ? home.IsDefaultPort : home.Scheme == start.Scheme && home.Port == start.Port) &&
             (startPath.Length == 0 || home.AbsolutePath.TrimEnd('/') == startPath) ? 2 : 0, cancel);
-        return await new Discovery(client).VerifyListedAsync(start, matches.Select(match => match.Link), cancel, progress);
+        return await new Discovery(client).VerifyListedAsync(start, matches.Select(match => match.Link), cancel, progress,
+            verified: verified);
     }
 
-    internal async Task<SearchResult> FindByNameAsync(string name, CancellationToken cancel, bool preferHttpsPlayback = false)
+    internal async Task<SearchResult> FindByNameAsync(string name, CancellationToken cancel, bool preferHttpsPlayback = false,
+        Action<Station>? onVerified = null)
     {
         string query = SearchSequence.StationWords(SearchSequence.StationText(name));
         if (query.Length == 0) return new SearchResult([], 0, 0, false);
@@ -54,20 +57,15 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
             return (" " + key + " ").Contains(" " + query + " ", StringComparison.Ordinal) ? 1 : 0;
         }
 
-        var results = new List<Ranked>();
-        int failed = 0;
-        foreach (var provider in new[] { ProviderPage, IprdPage })
-        {
-            try { results.AddRange(await FindLinksAsync(provider, Score, cancel)); }
-            catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error))
-            { failed++; }
-        }
+        var sources = await Task.WhenAll(MatchProvider(ProviderPage), MatchProvider(IprdPage)).ConfigureAwait(false);
+        int failed = sources.Count(matches => matches == null);
         cancel.ThrowIfCancellationRequested();
-        var candidates = results.OrderByDescending(match => match.Score).Select(match => match.Link)
+        var candidates = sources.OfType<List<Ranked>>().SelectMany(matches => matches)
+            .OrderByDescending(match => match.Score).Select(match => match.Link)
             .DistinctBy(link => link.Url.AbsoluteUri, StringComparer.Ordinal).Take(MaxMatches).ToArray();
         var discovery = new Discovery(client);
         var verified = await discovery.VerifyListedAsync(ProviderPage, candidates, cancel,
-            preferHttpsPlayback: preferHttpsPlayback);
+            preferHttpsPlayback: preferHttpsPlayback, verified: onVerified);
         if (verified.Stations.Any(station => !preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps))
             return verified with { Unreachable = verified.Unreachable + failed };
 
@@ -79,7 +77,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
             var matches = await FindLinksAsync(XiphPage, Score, fallback.Token);
             var xiph = await discovery.VerifyListedAsync(XiphPage,
                 matches.Select(match => match.Link).Where(link => !attempted.Contains(link.Url)),
-                fallback.Token, preferHttpsPlayback: preferHttpsPlayback);
+                fallback.Token, preferHttpsPlayback: preferHttpsPlayback, verified: onVerified);
             return new SearchResult(xiph.Stations.Concat(verified.Stations).DistinctBy(station => station.Url).Take(MaxMatches).ToArray(),
                 verified.Requests + xiph.Requests, verified.Unreachable + xiph.Unreachable + failed,
                 verified.LimitReached || xiph.LimitReached);
@@ -93,10 +91,16 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
                 LimitReached = verified.LimitReached || fallback.IsCancellationRequested
             };
         }
+
+        async Task<List<Ranked>?> MatchProvider(Uri provider)
+        {
+            try { return await FindLinksAsync(provider, Score, cancel).ConfigureAwait(false); }
+            catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error)) { return null; }
+        }
     }
 
     internal async Task<SearchResult> FindByGenreAsync(string name, string tag, CancellationToken cancel,
-        bool preferHttpsPlayback)
+        bool preferHttpsPlayback, Action<Station>? onVerified = null)
     {
         var endpoint = new Uri(Catalogue, $"/json/stations/search?tag={Uri.EscapeDataString(tag)}" +
             $"&tagExact=true&hidebroken=true&order=votes&reverse=true&limit={MaxMatches}" +
@@ -129,7 +133,11 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         }
 
         var verified = await new Discovery(client).VerifyListedAsync(ProviderPage, candidates.Values, cancel,
-            preferHttpsPlayback: preferHttpsPlayback).ConfigureAwait(false);
+            preferHttpsPlayback: preferHttpsPlayback, verified: onVerified == null ? null : station =>
+            {
+                if (!station.IsTrack && !station.IsVideo &&
+                    (!preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps)) onVerified(station);
+            }).ConfigureAwait(false);
         var stations = verified.Stations.Where(station => !station.IsTrack && !station.IsVideo &&
             (!preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps)).ToArray();
         return verified with { Stations = stations, Requests = verified.Requests + 1,

@@ -1,6 +1,8 @@
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -64,6 +66,7 @@ internal static class PodcastFeed
                 token.ThrowIfCancellationRequested();
                 var links = atom ? episode.Elements(Atom + "link").Where(link => (string?)link.Attribute("rel") == "enclosure") :
                     episode.Elements("enclosure");
+                var episodeKey = EpisodeKey(episode, atom, address);
                 (DateTimeOffset? Published, int? Duration, string? Comment)? metadata = null;
                 foreach (var link in links)
                 {
@@ -87,7 +90,7 @@ internal static class PodcastFeed
                     metadata = details;
                     tracks.Add(FileIndex.Track(media, foundOn, file, format, title, size) with
                     {
-                        IsPodcastEpisode = true, DatePublished = details.Item1,
+                        IsPodcastEpisode = true, PodcastEpisodeKey = episodeKey, DatePublished = details.Item1,
                         EpisodeDurationSeconds = details.Item2, PodcastComment = details.Item3
                     });
                 }
@@ -95,6 +98,14 @@ internal static class PodcastFeed
             return new(tracks, false, PreferListedOrder: true, Notice: tracks.Count == 0 ? EmptyNotice : null);
         }
         catch (XmlException) { return null; }
+    }
+
+    private static string? EpisodeKey(XElement episode, bool atom, Uri feed)
+    {
+        var id = episode.Element(atom ? Atom + "id" : "guid")?.Value.Trim();
+        if (id is not { Length: > 0 and <= 2048 } || id.Any(char.IsControl)) return null;
+        // Keep RSS identity stable across enclosure redirects and token changes without persisting either URL.
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"podcast\n{feed.AbsoluteUri}\n{id}")));
     }
 
     private static DateTimeOffset? Published(XElement episode, bool atom) =>

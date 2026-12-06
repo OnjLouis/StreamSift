@@ -442,6 +442,13 @@ func selfTest() throws {
                 "Read split fallback progress without losing the final scanner reply")
     _ = output.receive(Data("\n".utf8))
     try require(output.invalid, "Reject an unexpected third progress line")
+    var progressive = ScannerOutput(fallback: true, progressive: true)
+    var preview: [Station] = []
+    let progressiveRow = #"{"name":"First row","url":"https://radio.example/one","format":"MP3","foundOn":"https://radio.example/"}"#
+    _ = progressive.receive(Data("ro".utf8)) { preview.append($0) }
+    let next = progressive.receive(Data(("w:" + progressiveRow + "\n--directory-json\n" + response).utf8)) { preview.append($0) }
+    try require(preview.map(\.name) == ["First row"] && next == [.directory] && !progressive.invalid &&
+                progressive.payload == Data(response.utf8), "Read a verified row before the final scanner reply")
     let fallbackReply = #"{"stations":[],"requests":3,"unreachable":0,"limitReached":false,"method":"--directory-json","attempts":3,"failedMethods":1}"#
     let result = try JSONDecoder().decode(SearchResult.self, from: Data(fallbackReply.utf8))
     try require(result.method == .directory && result.summary.hasSuffix("Tried 3 methods. Methods that could not finish: 1."),

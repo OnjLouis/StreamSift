@@ -574,6 +574,19 @@ internal sealed partial class MainWindow
                 SetStatus("Trying another method. " + StartingSearch(method));
         });
         var focusResults = keepResults && visibleResults.Length != 0;
+        bool acceptingResults = true;
+        IProgress<Station>? preview = keepResults ? null : new Progress<Station>(station =>
+        {
+            if (!acceptingResults || closing || scan != operation || operation.IsCancellationRequested ||
+                showingFavourites || HasFocus(results) || HasFocus(details) || searchResults.Any(row => row.Url == station.Url)) return;
+            bool firstResult = searchResults.Length == 0;
+            searchResults = [.. searchResults, station];
+            if (firstResult) resultView = ResultView.ForSearch(false);
+            RenderResults(preserveSelection: true);
+            focusResults = visibleResults.Length > 0;
+            if (firstResult) SetStatus("Results are ready. Still searching...");
+        });
+        Action<Station>? verified = preview == null ? null : preview.Report;
         bool focusSearch = false;
         var historyNotSaved = false;
         try
@@ -584,9 +597,10 @@ internal sealed partial class MainWindow
                 ? new SearchRun(await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token)),
                     SearchMethod.Podcast, 1, 0)
                 : await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
-                        includePodcasts: requestedMethod == SearchMethod.Passive, listPodcastShows: true) :
+                        includePodcasts: requestedMethod == SearchMethod.Passive, listPodcastShows: true, verified: verified) :
                     sequence.FindAsync(searchText, mode, fallback, operation.Token,
-                    (method, number) => { if (number > 1) progress.Report(method); }));
+                    (method, number) => { if (number > 1) progress.Report(method); }, verified));
+            acceptingResults = false;
             if (closing) return;
             operation.Token.ThrowIfCancellationRequested();
             var found = run.Result;
@@ -642,7 +656,7 @@ internal sealed partial class MainWindow
             var previousFormat = resultView.Format;
             resultView = refreshing && sameResultType ? resultView.RetainAvailable(searchResults, fileIndexResults)
                 : ResultView.ForSearch(fileIndexResults, found.PreferListedOrder);
-            RenderResults(preserveSelection: refreshing);
+            RenderResults(preserveSelection: refreshing || focusResults);
             RememberLastResults();
             focusResults = visibleResults.Length != 0;
             var sourceLabel = found.Stations.Count == 0 && run.Attempts > 1 ? "Automatic search: " : run.Method switch
@@ -699,6 +713,7 @@ internal sealed partial class MainWindow
         }
         finally
         {
+            acceptingResults = false;
             sounds.SearchStopped();
             scan = null;
             waitForScanOnClose = false;

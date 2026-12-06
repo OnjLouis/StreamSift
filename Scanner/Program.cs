@@ -96,10 +96,12 @@ SearchMethod? selected = args.FirstOrDefault() switch
     "--podcast-json" => SearchMethod.Podcast,
     _ => null
 };
-bool fallback = args is [_, "--fallback"];
-if (selected is not SearchMethod method || (args.Length != 1 && !fallback))
+var options = args.Skip(1).ToArray();
+bool fallback = options.Contains("--fallback");
+bool progressive = options.Contains("--progress");
+if (selected is not SearchMethod method || options.Length != (fallback ? 1 : 0) + (progressive ? 1 : 0))
 {
-    Console.Error.WriteLine("Usage: Scanner (--json | --browser-json | --directory-json | --podcast-json) [--fallback] (one website address on standard input)");
+    Console.Error.WriteLine("Usage: Scanner (--json | --browser-json | --directory-json | --podcast-json) [--fallback] [--progress] (one website address on standard input)");
     return 2;
 }
 
@@ -126,6 +128,11 @@ using var cancellation = new CancellationTokenSource();
 using var termination = OperatingSystem.IsMacOS()
     ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; cancellation.Cancel(); })
     : null;
+Action<Station>? verified = progressive ? row =>
+{
+    Console.Out.WriteLine("row:" + JsonSerializer.Serialize(ScannerRow(row), ScannerJson.Default.ResultRow));
+    Console.Out.Flush();
+} : null;
 SearchRun run;
 try
 {
@@ -133,7 +140,7 @@ try
     run = method == SearchMethod.Podcast
         ? new SearchRun(await sequence.FindPodcastEpisodesAsync(address, cancellation.Token), method, 1, 0)
         : stationSearch ? await sequence.FindStationAsync(searchText, cancellation.Token, recentSites,
-            includePodcasts: includePodcasts, listPodcastShows: true) :
+            includePodcasts: includePodcasts, listPodcastShows: true, verified: verified) :
         await sequence.FindAsync(searchText, method, fallback, cancellation.Token, (next, number) =>
     {
         if (number > 1)
@@ -142,7 +149,7 @@ try
             Console.Out.WriteLine(Argument(next));
             Console.Out.Flush();
         }
-    });
+    }, verified);
 }
 catch (OperationCanceledException)
 {
@@ -179,6 +186,7 @@ internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Reply))]
+[JsonSerializable(typeof(ResultRow))]
 [JsonSerializable(typeof(FavouriteReply))]
 [JsonSerializable(typeof(SharedSyncRequest))]
 [JsonSerializable(typeof(SharedSyncReply))]
