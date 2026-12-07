@@ -166,6 +166,7 @@ internal sealed partial class MainForm : AppearanceForm
                 case StreamAction.SelectAll: SelectAllStreams(); break;
                 case StreamAction.OpenBrowser: OpenInBrowser(); break;
                 case StreamAction.Favourite: ToggleFavourite(); break;
+                case StreamAction.RemoveFavourites: RemoveSelectedFavourites(); break;
                 case StreamAction.Review when results.CurrentLine is string line: ReviewLine(results, line); break;
             }
         };
@@ -211,6 +212,7 @@ internal sealed partial class MainForm : AppearanceForm
                 ApplyLastResults(saved);
             else url.Focus();
             CleanHandoffs();
+            StartFavouriteSync();
             await CheckAtStartupAsync();
         };
         Activated += (_, _) => PresentStartupOffer();
@@ -229,7 +231,7 @@ internal sealed partial class MainForm : AppearanceForm
             scan?.Cancel();
             startupUpdate?.Cancel();
         };
-        Disposed += (_, _) => { sounds.Dispose(); client.Dispose(); handoffs.Dispose(); };
+        Disposed += (_, _) => { sounds.Dispose(); client.Dispose(); handoffs.Dispose(); favouriteSyncTimer.Dispose(); };
         RefreshHistory();
         UpdateSelection();
         SetStatus("Ready.");
@@ -325,7 +327,9 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void RefreshResults()
     {
-        if (lastSearch is { } request)
+        if (showingFavourites && favourites.SharedFolder != null)
+            _ = SyncSharedFavourites(this, FavouriteSyncFeedback.Refresh);
+        else if (!showingFavourites && lastSearch is { } request)
             _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
@@ -839,7 +843,9 @@ internal sealed partial class MainForm : AppearanceForm
         var selected = Selected;
         streamsLabel.Enabled = streamsCommand.Enabled = results.TabStop = results.Items.Count != 0;
         detailsLabel.Enabled = detailsCommand.Enabled = details.TabStop = selected != null;
-        refreshCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && lastSearch.HasValue;
+        refreshCommand.Text = showingFavourites ? "Refresh Favourites" : "Refresh results";
+        refreshCommand.Enabled = scan == null && updateCheck == null &&
+            (showingFavourites ? favourites.SharedFolder != null : lastSearch.HasValue);
         choosePodcastCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && podcastBrowse != null;
         filterCommand.Enabled = scan == null && ActiveResults.Length != 0;
         findResultCommand.Enabled = nextResultCommand.Enabled = previousResultCommand.Enabled = scan == null && visibleResults.Length != 0;
@@ -917,12 +923,12 @@ internal sealed partial class MainForm : AppearanceForm
         SetStatus("Ready.");
     }
 
-    private void SetStatus(string message)
+    private void SetStatus(string message, bool announce = true)
     {
         if (status.Text == message) return;
         status.Text = message;
         status.Select(0, 0);
-        if (ContainsFocus && !status.Focused && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+        if (announce && ContainsFocus && !status.Focused && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
             status.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
                 AutomationNotificationProcessing.MostRecent, message);
     }
@@ -1509,6 +1515,9 @@ internal sealed partial class MainForm : AppearanceForm
             exportFavouritesCommand.Enabled && randomCommand.Enabled &&
             status.Text.EndsWith("Press Escape to return to search results.", StringComparison.Ordinal) &&
             showFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.B);
+        favourites.SetSharedFolder(new(Path.GetTempPath(), null));
+        UpdateSelection();
+        if (!refreshCommand.Enabled || refreshCommand.Text != "Refresh Favourites") return 25;
         var escapeMessage = new Message();
         if (!ProcessCmdKey(ref escapeMessage, Keys.Escape) || results.AccessibleName != "Results" ||
             Selected?.Url != b.Url || ActiveControl != results || EscapeMainWindow()) return 22;
@@ -1518,7 +1527,12 @@ internal sealed partial class MainForm : AppearanceForm
         favourites.Merge([a], "Playlist example");
         favourites.Merge([a, b], "Another playlist");
         RefreshFavourites();
+        string[] playlistLabels = ["All Favourites (2 favourites)", "Playlist example (1 favourite)",
+            "Another playlist (2 favourites)"];
+        if (!favouritePlaylists.Items.Cast<object>().Select(favouritePlaylists.GetItemText).SequenceEqual(playlistLabels))
+            return 26;
         favouritePlaylists.SelectedIndex = 1;
+        if (!removeSelectedFavouritesCommand.Enabled || !results.CanRemoveFavourites) return 27;
         if (!(favouritePlaylists.AccessibilityObject.Role == AccessibleRole.List &&
             TabStopAfter(favouritePlaylists, forward: true) == results &&
             Selected?.Url == a.Url &&
@@ -1549,6 +1563,7 @@ internal sealed partial class MainForm : AppearanceForm
         ResetSearch();
         ok &= url.Text.Length == 0 && results.Items.Count == 0 && !refreshCommand.Enabled;
         ok &= !results.TabStop && !details.TabStop && status.TabStop && !streamsCommand.Enabled && !detailsCommand.Enabled;
+        if (!CheckSharedFavouriteRefresh(b)) return 26;
         return ok ? 0 : 1;
     }
 }

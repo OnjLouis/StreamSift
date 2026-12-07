@@ -15,10 +15,10 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.4.5</p>
+<p id="current-version">Version 1.4.6</p>
 <nav aria-label="Contents">
 <ul>
-<li><a href="#changes">New in 1.4.0</a></li>
+<li><a href="#changes">Version history</a></li>
 <li><a href="#install">Install</a></li>
 <li><a href="#updates">Updates</a></li>
 <li><a href="#find">Find streams and files</a></li>
@@ -32,6 +32,12 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </nav>
 
 <h2 id="changes">Version history</h2>
+<h3>1.4.6</h3>
+<ul>
+<li>Select several favourites and remove them together. StreamSift confirms which playlist the removal will affect.</li>
+<li>Shared favourites refresh automatically while StreamSift is open. Press F5 in Favourites to check immediately.</li>
+<li>A device joining a shared library keeps the existing playlist placement of favourites it already has.</li>
+</ul>
 <h3>1.4.5</h3>
 <p>See verified audio results as they are found. StreamSift checks radio directories in parallel and can begin looking for a podcast while station checks continue. Refresh keeps your existing results visible. Includes updated artwork by Alice Louis.</p>
 <h3>1.4.4</h3>
@@ -80,8 +86,9 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <p>Press Ctrl+L for <strong>Filter and Sort</strong>. Choose a format, or sort by name, bitrate, listener count when reported, or the original order. Folder and podcast results can also sort by date, size and duration. Press Ctrl+F to find text in the visible rows, then F3 or Shift+F3 to continue forward or backward. F5 repeats the last search and keeps the selection, filter and sort order where possible.</p>
 <h3>Favourites and random playback</h3>
 <p>Press Ctrl+D to add the selected station or track to Favourites, or to remove it. Ctrl+Shift+B switches between Favourites and search results, and Escape also returns from Favourites. Ctrl+Shift+R plays a random visible entry. Use Ctrl+Shift+E to export Favourites as an M3U8 playlist and Ctrl+Shift+I to import M3U, M3U8 or PLS. An imported playlist has its own group. Importing a StreamSift export adds missing entries to Saved in StreamSift.</p>
-<p>In Favourites, press Alt+P to reach the Favourite playlists list. Use Up and Down to choose a playlist, then Tab to reach its entries. All Favourites shows the entire library. On a specific playlist, press Delete or choose Delete Playlist from the Shift+F10 menu. StreamSift asks for confirmation and preserves any copies of its entries that belong to other playlists.</p>
-<p>Open Preferences and select Playlists and Favourites. Use Choose Playlists and Favourites Folder to select one folder for playlist saves and favourites sync. To sync with another device, choose the same synced folder there. The first sync combines both libraries. Use Sync Favourites Now on the device you edited, then on the other device once your folder provider has transferred the changes. StreamSift asks before merging conflicting edits. HTTP favourites stay on this computer.</p>
+<p>Select favourites with Shift or Ctrl, or use Ctrl+A to select all visible rows. Press Delete or choose Remove Selected Favourites in Favourites or the context menu. In a specific playlist, copies in other playlists stay there. In All Favourites, removal applies to every playlist. A confirmation names the scope.</p>
+<p>In Favourites, press Alt+P to reach the Favourite playlists list. Use Up and Down to choose a playlist, then Tab to reach its entries. All Favourites shows the entire library. With focus on a playlist name, press Delete or choose Delete Playlist from the Shift+F10 menu. StreamSift asks for confirmation and preserves any copies of its entries that belong to other playlists.</p>
+<p>Open Preferences and select Playlists and Favourites. Choose the same synced folder on each device and use Sync Favourites Now to join the libraries. After the first successful sync, StreamSift checks every 30 seconds while open. Press F5 in Favourites to sync immediately. If more than one device has pending edits, refresh Favourites to review the merge. HTTP favourites stay on this computer.</p>
 <p>In Options, use Show Toolbar or Hide Toolbar to control the row of mouse shortcuts. The keyboard order through Results and Details stays the same.</p>
 
 <h2 id="preferences">Preferences</h2>
@@ -110,7 +117,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <tr><td>Ctrl+G</td><td>Browse Genres</td></tr>
 <tr><td>Ctrl+Shift+Enter</td><td>Find with browser</td></tr>
 <tr><td>Escape</td><td>Cancel the search, leave Favourites, or return to the podcast picker</td></tr>
-<tr><td>F5</td><td>Refresh results</td></tr>
+<tr><td>F5</td><td>Refresh the last search, or sync the shared folder when viewing Favourites</td></tr>
 <tr><td>Alt+W, Alt+S, Alt+D, Alt+U</td><td>Go to the address field, Results, Details or Status</td></tr>
 <tr><td>Enter</td><td>Play the selected result or tracks</td></tr>
 <tr><td>Shift+Enter</td><td>Save and open in default player; in Details, scan the stream server</td></tr>

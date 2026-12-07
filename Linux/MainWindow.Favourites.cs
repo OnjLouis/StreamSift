@@ -29,6 +29,7 @@ internal sealed partial class MainWindow
         Enable("export-favourites", idle && favourites.Items.Length > 0);
         Enable("go-playlists", idle && showingFavourites);
         Enable("delete-favourite-playlist", idle && showingFavourites && favouritePlaylist != null);
+        Enable("remove-selected-favourites", CanRemoveSelectedFavourites);
         Enable("random", idle && visibleResults.Length > 0);
         Enable("toggle-favourite", idle && selected != null);
     }
@@ -113,6 +114,30 @@ internal sealed partial class MainWindow
         finally { rebuildingPlaylists = false; }
     }
 
+    private bool CanRemoveSelectedFavourites => showingFavourites && scan == null && !syncingFavourites &&
+        SelectedStreams().Length > 0;
+
+    private void RemoveSelectedFavourites() => _ = Modal(async () =>
+    {
+        if (!CanRemoveSelectedFavourites) return;
+        var selected = SelectedStreams();
+        var group = favouritePlaylist;
+        var name = favourites.Groups.FirstOrDefault(playlist => playlist.Key == group)?.DisplayName;
+        string scope = group == null ? "from all playlists" : $"from “{name}”";
+        string count = $"{selected.Length} {(selected.Length == 1 ? "favourite" : "favourites")}";
+        if (!await Dialogs.TextAsync(Window, "Remove Selected Favourites", $"Remove {count} {scope}?" +
+            (group == null ? "" : " Copies in other playlists will stay there."),
+            primaryAction: "_Remove", cancelByDefault: true)) return;
+        await SafeActionAsync(() =>
+        {
+            if (!favourites.Remove(selected.Select(station => station.Url), group)) return;
+            RefreshFavourites();
+            if (visibleResults.Length == 0) FocusFavouritePlaylists();
+            else FocusResults();
+            SetStatus($"Removed {count} {scope}.");
+        });
+    });
+
     private void DeleteFavouritePlaylist() => _ = Modal(async () =>
     {
         if (!showingFavourites || scan != null || favouritePlaylist is not string key) return;
@@ -189,6 +214,26 @@ internal sealed partial class MainWindow
 
     private string PlaylistsAndFavouritesFolder => favourites.FolderForPlaylistsAndFavourites(preferences.ExportFolder);
 
+    private const uint FavouriteSyncIntervalSeconds = 30;
+    private uint favouriteSyncTimer;
+    private enum FavouriteSyncFeedback { Automatic, Refresh, Settings }
+
+    private void StartFavouriteSync()
+    {
+        favouriteSyncTimer = GLib.Functions.TimeoutAddSeconds(GLib.Constants.PRIORITY_DEFAULT_IDLE, FavouriteSyncIntervalSeconds, () =>
+        {
+            CheckSharedFavourites();
+            return true;
+        });
+        CheckSharedFavourites();
+    }
+
+    private void CheckSharedFavourites()
+    {
+        if (!closing && !syncingFavourites && favourites.SharedFolder?.Checkpoint != null)
+            _ = SyncSharedFavourites(Window, FavouriteSyncFeedback.Automatic);
+    }
+
     private async Task ChangePlaylistsAndFavouritesFolder(Gtk.Window parent, bool useDefault)
     {
         if (syncingFavourites) return;
@@ -198,7 +243,10 @@ internal sealed partial class MainWindow
             var folder = useDefault ? LinuxPaths.DefaultPlaylistFolder :
                 await Files.FolderAsync(parent, "Choose Playlists and Favourites Folder", PlaylistsAndFavouritesFolder);
             if (folder != null && !closing && folder != favourites.SharedFolder?.Folder)
+            {
                 favourites.SetSharedFolder(new(folder, null));
+                if (showingFavourites) UpdateSelection();
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -207,21 +255,36 @@ internal sealed partial class MainWindow
         finally { syncingFavourites = false; }
     }
 
-    private async Task SyncSharedFavourites(Gtk.Window parent)
+    private async Task SyncSharedFavourites(Gtk.Window parent, FavouriteSyncFeedback feedback = FavouriteSyncFeedback.Settings)
     {
-        if (syncingFavourites) return;
+        if (closing) return;
+        if (syncingFavourites)
+        {
+            if (feedback == FavouriteSyncFeedback.Refresh) SetStatus("Favourites are already syncing.");
+            return;
+        }
         syncingFavourites = true;
+        if (feedback != FavouriteSyncFeedback.Automatic) SetStatus("Syncing favourites.");
         try
         {
-            var location = favourites.SharedFolder ?? new SharedFolderSettings(PlaylistsAndFavouritesFolder, null);
-            if (location.Folder == LinuxPaths.DefaultPlaylistFolder) Directory.CreateDirectory(location.Folder);
+            var previous = favourites.SharedFolder;
+            var location = previous ?? new SharedFolderSettings(PlaylistsAndFavouritesFolder, null);
             var groups = favourites.Groups;
-            Task<SharedFavouriteResult> Sync(bool merge) =>
-                Task.Run(() => SharedFavouriteFolder.Sync(location.Folder, groups, location.Checkpoint, merge));
+            Task<SharedFavouriteResult> Sync(bool merge) => Task.Run(() =>
+            {
+                if (location.Folder == LinuxPaths.DefaultPlaylistFolder) Directory.CreateDirectory(location.Folder);
+                return SharedFavouriteFolder.Sync(location.Folder, groups, location.Checkpoint, merge);
+            });
             SharedFavouriteResult synced;
             try { synced = await Sync(false); }
             catch (SharedFavouriteConflictException)
             {
+                if (feedback == FavouriteSyncFeedback.Automatic)
+                {
+                    const string notice = "Favourites changed on more than one device. Press F5 to review.";
+                    if (!closing && showingFavourites && StatusText != notice) SetStatus(notice);
+                    return;
+                }
                 if (closing || !await Dialogs.TextAsync(parent.Visible ? parent : Window,
                         "Favourites Changed on More Than One Device",
                         "Merge the copies to keep entries from each device. Where an entry is in both copies, this device’s name and order take priority. A deleted entry may return.",
@@ -230,23 +293,35 @@ internal sealed partial class MainWindow
                     throw new IOException("Favourites changed during sync. Run sync again.");
                 synced = await Sync(true);
             }
-            if (closing) return;
-            if (!ReferenceEquals(groups, favourites.Groups))
+            if (closing || favourites.SharedFolder != previous) return;
+            bool imported = !SharedFavouriteFolder.Matches(groups, synced.Checkpoint);
+            if (imported && !ReferenceEquals(groups, favourites.Groups))
                 throw new IOException("Favourites changed during sync. Run sync again to reconcile both copies.");
-            if (!SharedFavouriteFolder.Matches(groups, synced.Checkpoint))
+            if (imported)
             {
                 favourites.ApplyShared(synced.Groups);
                 RefreshFavourites();
             }
-            favourites.SetSharedFolder(location with { Checkpoint = synced.Checkpoint });
-            SetStatus("Favourites synced.");
-            await Dialogs.TextAsync(parent.Visible ? parent : Window, "Shared Favourites", "Favourites synced.");
+            var next = location with { Checkpoint = synced.Checkpoint };
+            if (next != previous) favourites.SetSharedFolder(next);
+            string summary = SharedFavouriteFolder.SyncSummary(favourites.Groups);
+            if (feedback != FavouriteSyncFeedback.Automatic || (imported && showingFavourites))
+                SetStatus(summary);
+            if (feedback == FavouriteSyncFeedback.Settings)
+                await Dialogs.TextAsync(parent.Visible ? parent : Window, "Shared Favourites", summary);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            if (!closing) await Dialogs.TextAsync(parent.Visible ? parent : Window, "Shared Favourites", error.Message);
+            if (closing || feedback == FavouriteSyncFeedback.Automatic) return;
+            SetStatus(error.Message);
+            if (feedback == FavouriteSyncFeedback.Settings)
+                await Dialogs.TextAsync(parent.Visible ? parent : Window, "Shared Favourites", error.Message);
         }
-        finally { syncingFavourites = false; }
+        finally
+        {
+            syncingFavourites = false;
+            if (!closing) UpdateSelection();
+        }
     }
 
     private void PlayRandom()

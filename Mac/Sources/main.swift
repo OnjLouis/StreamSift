@@ -49,6 +49,9 @@ import UniformTypeIdentifiers
     private var lastPlayed: String?
     private var transferringFavourites = false
     private var syncingFavourites = false
+    private enum FavouriteSyncFeedback { case automatic, refresh, settings }
+    private let favouriteSyncInterval: TimeInterval = 30
+    private var favouriteSyncTimer: Timer?
     private let sharedFolderBookmarkKey = "SharedFavouritesFolderBookmark"
     private let sharedFolderPathKey = "SharedFavouritesFolderPath"
     private let sharedFolderCheckpointKey = "SharedFavouritesFolderCheckpoint"
@@ -74,12 +77,16 @@ import UniformTypeIdentifiers
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(restored ? table : address)
+        favouriteSyncTimer = Timer.scheduledTimer(timeInterval: favouriteSyncInterval, target: self,
+            selector: #selector(checkSharedFavourites), userInfo: nil, repeats: true)
+        checkSharedFavourites()
         if preferences.startupUpdates { checkForUpdates(automatic: true) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
         stopSearchPulse()
+        favouriteSyncTimer?.invalidate()
         rememberLastResults()
         job?.cancel()
     }
@@ -108,6 +115,7 @@ import UniformTypeIdentifiers
         window.help = { [weak self] in self?.focusedHelp() }
         window.updates = { [weak self] in self?.checkUpdates() }
         window.project = { [weak self] in self?.openProject() }
+        window.refresh = { [weak self] in self?.refreshResults() }
         window.findResult = { [weak self] backwards in
             guard let self, job == nil, !stations.isEmpty, window.attachedSheet == nil else { return false }
             findResult(backwards: backwards)
@@ -165,6 +173,11 @@ import UniformTypeIdentifiers
         table.previewStream = { [weak self] in self?.previewStream() }
         table.openBrowser = { [weak self] in self?.openStreamInBrowser() }
         table.reviewLine = { [weak self] in self?.reviewStreamLine() }
+        table.removeFavourites = { [weak self] in
+            guard let self, canRemoveSelectedFavourites else { return false }
+            removeSelectedFavourites()
+            return true
+        }
         table.didSelectAll = { [weak self] in
             guard let self else { return }
             let count = table.selectedRowIndexes.count
@@ -178,7 +191,7 @@ import UniformTypeIdentifiers
               hint: "Use Up and Down to choose a playlist. Press Tab for its entries, or Delete to remove the playlist.")
         let playlistColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Playlist"))
         playlistColumn.title = "Playlists"
-        playlistColumn.width = 164
+        playlistColumn.width = 208
         playlistTable.addTableColumn(playlistColumn)
         playlistTable.allowsEmptySelection = false
         playlistTable.usesAlternatingRowBackgroundColors = true
@@ -194,7 +207,7 @@ import UniformTypeIdentifiers
         let listView = scroll(table)
         playlistScroll = scroll(playlistTable)
         playlistScroll.isHidden = true
-        playlistScroll.widthAnchor.constraint(equalToConstant: 176).isActive = true
+        playlistScroll.widthAnchor.constraint(equalToConstant: 220).isActive = true
         let lists = NSStackView(views: [playlistScroll, listView])
         lists.alignment = .top
         let detailView = scroll(details)
@@ -298,6 +311,7 @@ import UniformTypeIdentifiers
         _ = section("Favourites", [
             item("Show Favourites", #selector(toggleFavourites), "b", modifiers: [.command, .shift]),
             item("Add to Favourites", #selector(toggleFavourite), "d"),
+            item("Remove Selected Favourites...", #selector(removeSelectedFavourites)),
             .separator(),
             item("Import Favourites...", #selector(importFavourites), "i", modifiers: [.command, .shift]),
             item("Export Favourites...", #selector(exportFavourites), "e", modifiers: [.command, .shift]),
@@ -377,13 +391,16 @@ import UniformTypeIdentifiers
         case #selector(showGenres):
             return browseGenres.isEnabled && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(refreshResults):
-            return !showingFavourites && job == nil && lastSearch != nil && !historyOpen && window.isKeyWindow && window.attachedSheet == nil
+            menuItem.title = showingFavourites ? "Refresh Favourites" : "Refresh Results"
+            return canRefresh
         case #selector(importFavourites):
             return favouritesCommandsAvailable && !transferringFavourites && !syncingFavourites
         case #selector(exportFavourites):
             return favouritesCommandsAvailable && !transferringFavourites && !favourites.isEmpty
         case #selector(focusFavouritePlaylists):
             return favouritesCommandsAvailable && showingFavourites
+        case #selector(removeSelectedFavourites):
+            return canRemoveSelectedFavourites
         case #selector(deleteFavouritePlaylist):
             return favouritesCommandsAvailable && !syncingFavourites && showingFavourites && favouritePlaylist != nil
         case #selector(openPlaylistFolder):
@@ -423,7 +440,13 @@ import UniformTypeIdentifiers
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         if tableView === playlistTable {
-            return NSTextField(labelWithString: row == 0 ? "All Favourites" : favouriteGroups[row - 1].name)
+            let name = row == 0 ? "All Favourites" : favouriteGroups[row - 1].name
+            let count = row == 0 ? favourites.count : favouriteGroups[row - 1].stations.count
+            let text = "\(name), \(count) \(count == 1 ? "favourite" : "favourites")"
+            let cell = NSTextField(labelWithString: text)
+            cell.lineBreakMode = .byTruncatingMiddle
+            cell.toolTip = text
+            return cell
         }
         guard stations.indices.contains(row) else { return nil }
         let column = tableColumn.flatMap { FileResultColumn(rawValue: $0.identifier.rawValue) }
@@ -606,9 +629,19 @@ import UniformTypeIdentifiers
         sheet.present(on: window) { [weak self] genre in self?.startSearch(mode: .directory, newInput: genre) }
     }
 
+    private var canRefresh: Bool {
+        guard job == nil, !historyOpen, window.isKeyWindow, window.attachedSheet == nil else { return false }
+        return showingFavourites ? defaults.string(forKey: sharedFolderPathKey) != nil && !transferringFavourites
+            : lastSearch != nil
+    }
+
     @objc private func refreshResults() {
-        guard let lastSearch, !historyOpen, !showingFavourites else { return }
-        startSearch(mode: lastSearch.mode, refreshInput: lastSearch.input, podcast: podcastBrowse?.selected)
+        guard canRefresh else { return }
+        if showingFavourites {
+            syncSharedFavourites(on: window, feedback: .refresh)
+        } else if let lastSearch {
+            startSearch(mode: lastSearch.mode, refreshInput: lastSearch.input, podcast: podcastBrowse?.selected)
+        }
     }
 
     @objc private func chooseAnotherPodcast() {
@@ -817,6 +850,9 @@ import UniformTypeIdentifiers
         menu.addItem(item("Save and Open in Default Player", #selector(openDefaultPlayer), "\r", modifiers: .shift))
         if table.selectedRowIndexes.count == 1 {
             menu.addItem(item(favouriteActionTitle, #selector(toggleFavourite), "d"))
+        }
+        if canRemoveSelectedFavourites {
+            menu.addItem(item("Remove Selected Favourites...", #selector(removeSelectedFavourites)))
         }
         return menu
     }
@@ -1382,18 +1418,28 @@ extension StreamSiftApp {
 
     private func syncSharedFavouritesNow(on parent: NSWindow) {
         guard parent.attachedSheet == nil, !transferringFavourites, !syncingFavourites else { return }
-        syncSharedFavourites(on: parent, merge: false)
+        syncSharedFavourites(on: parent, feedback: .settings)
     }
 
-    private func syncSharedFavourites(on parent: NSWindow, merge: Bool) {
-        guard !syncingFavourites else { return }
+    @objc private func checkSharedFavourites() {
+        guard !transferringFavourites, !syncingFavourites, window.attachedSheet == nil,
+              settings?.window.attachedSheet == nil, defaults.string(forKey: sharedFolderCheckpointKey) != nil else { return }
+        syncSharedFavourites(on: window, feedback: .automatic)
+    }
+
+    private func syncSharedFavourites(on parent: NSWindow, feedback: FavouriteSyncFeedback, merge: Bool = false) {
+        guard !syncingFavourites else {
+            if feedback == .refresh { setStatus("Favourites are already syncing.") }
+            return
+        }
         let bookmark = defaults.data(forKey: sharedFolderBookmarkKey)
+        let savedPath = defaults.string(forKey: sharedFolderPathKey)
         let folder = playlistsAndFavouritesFolder
         syncingFavourites = true
         let local = favouriteGroups
         let checkpoint = defaults.string(forKey: sharedFolderCheckpointKey)
-        setStatus("Syncing favourites.")
-        DispatchQueue.global(qos: .userInitiated).async {
+        if feedback != .automatic { setStatus("Syncing favourites.") }
+        DispatchQueue.global(qos: feedback == .automatic ? .utility : .userInitiated).async {
             let result = Result {
                 if let bookmark {
                     var stale = false
@@ -1408,16 +1454,26 @@ extension StreamSiftApp {
             }
             DispatchQueue.main.async {
                 self.syncingFavourites = false
+                guard savedPath == self.defaults.string(forKey: self.sharedFolderPathKey),
+                      bookmark == self.defaults.data(forKey: self.sharedFolderBookmarkKey) else { return }
                 do {
                     let synced = try result.get()
-                    guard local == self.favouriteGroups, let savedCheckpoint = synced.checkpoint else {
+                    guard let savedCheckpoint = synced.checkpoint, synced.groups == nil || local == self.favouriteGroups else {
                         throw SharedFavouritesError.unavailable("Favourites could not be saved. Run sync again.")
                     }
                     if let groups = synced.groups { try self.saveFavourites(groups) }
-                    self.defaults.set(savedCheckpoint, forKey: self.sharedFolderCheckpointKey)
-                    self.setStatus("Favourites synced.")
-                    self.reportSharedFavourites("Favourites synced.", on: parent)
+                    if savedCheckpoint != checkpoint { self.defaults.set(savedCheckpoint, forKey: self.sharedFolderCheckpointKey) }
+                    let summary = synced.summary ?? "Favourites synced."
+                    if feedback != .automatic || (synced.groups != nil && self.showingFavourites) {
+                        self.setStatus(summary)
+                    }
+                    if feedback == .settings { self.reportSharedFavourites(summary, on: parent) }
                 } catch SharedFavouritesError.conflict {
+                    if feedback == .automatic {
+                        let notice = "Favourites changed on more than one device. Press Command+R to review."
+                        if self.showingFavourites && self.status.string != notice { self.setStatus(notice) }
+                        return
+                    }
                     self.setStatus("Favourites changed on more than one device.")
                     let alert = NSAlert()
                     alert.messageText = "Favourites Changed on More Than One Device"
@@ -1425,11 +1481,13 @@ extension StreamSiftApp {
                     alert.addButton(withTitle: "Cancel")
                     alert.addButton(withTitle: "Merge and Sync")
                     alert.beginSheetModal(for: parent.isVisible ? parent : self.window) { response in
-                        if response == .alertSecondButtonReturn { self.syncSharedFavourites(on: parent, merge: true) }
+                        if response == .alertSecondButtonReturn {
+                            self.syncSharedFavourites(on: parent, feedback: feedback, merge: true)
+                        }
                     }
                 } catch {
-                    self.setStatus("Could not sync favourites.")
-                    self.reportSharedFavourites(error.localizedDescription, on: parent)
+                    if feedback != .automatic { self.setStatus(error.localizedDescription) }
+                    if feedback == .settings { self.reportSharedFavourites(error.localizedDescription, on: parent) }
                 }
             }
         }
@@ -1439,6 +1497,32 @@ extension StreamSiftApp {
         let target = parent.isVisible ? parent : window
         guard target.attachedSheet == nil else { setStatus(message); return }
         HelpPanel(title: "Shared Favourites", text: message).present(on: target)
+    }
+
+    private var canRemoveSelectedFavourites: Bool {
+        favouritesCommandsAvailable && !syncingFavourites && showingFavourites && !selectedStations.isEmpty
+    }
+
+    @objc private func removeSelectedFavourites() {
+        guard canRemoveSelectedFavourites else { return }
+        let addresses = Set(selectedStations.map(\.url))
+        let group = favouritePlaylist
+        let name = favouriteGroups.first(where: { $0.key == group })?.name ?? ""
+        let scope = group == nil ? "from all playlists" : "from “\(name)”"
+        let count = "\(addresses.count) \(addresses.count == 1 ? "favourite" : "favourites")"
+        let alert = NSAlert()
+        alert.messageText = "Remove Selected Favourites"
+        alert.informativeText = "Remove \(count) \(scope)?" + (group == nil ? "" : " Copies in other playlists will stay there.")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard let self, answer == .alertSecondButtonReturn else { return }
+            do {
+                try saveFavourites(Favourites.removing(addresses, from: favouriteGroups, key: group))
+                window.makeFirstResponder(stations.isEmpty ? playlistTable : table)
+                setStatus("Removed \(count) \(scope).")
+            } catch { showMessage("Remove Selected Favourites", error.localizedDescription) }
+        }
     }
 
     @objc private func deleteFavouritePlaylist() {
@@ -1470,11 +1554,7 @@ extension StreamSiftApp {
         let remove = selectedIsFavourite
         let next: [FavouriteGroup]
         if remove {
-            next = favouriteGroups.compactMap { playlist in
-                guard group == nil || group == playlist.key else { return playlist }
-                let rows = playlist.stations.filter { $0.url != row.url }
-                return rows.isEmpty ? nil : FavouriteGroup(key: playlist.key, stations: rows)
-            }
+            next = Favourites.removing([row.url], from: favouriteGroups, key: group)
         } else {
             let addition = Favourites.adding([row], to: favouriteGroups, key: group ?? "")
             guard addition.added > 0 else { showMessage("Favourites", FavouriteError.full.localizedDescription); return }
@@ -1488,9 +1568,18 @@ extension StreamSiftApp {
 
     private func saveFavourites(_ next: [FavouriteGroup]) throws {
         try Favourites.saveGroups(next, to: defaults)
-        let groupsChanged = favouriteGroups.map(\.key) != next.map(\.key)
+        let previous = favouriteGroups
+        let previousTotal = showingFavourites ? favourites.count : 0
         favouriteGroups = next
-        if groupsChanged { refreshFavouritePlaylists() }
+        if previous.map(\.key) != next.map(\.key) {
+            refreshFavouritePlaylists()
+        } else if showingFavourites {
+            var changedCounts = IndexSet(next.indices.filter { previous[$0].stations.count != next[$0].stations.count }.map { $0 + 1 })
+            if previousTotal != favourites.count { changedCounts.insert(0) }
+            if !changedCounts.isEmpty {
+                playlistTable.reloadData(forRowIndexes: changedCounts, columnIndexes: IndexSet(integer: 0))
+            }
+        }
         favouriteView = favouriteView.retainingAvailable(in: playlistEntries)
         if showingFavourites {
             let hadFocus = window.focusedView === table || window.focusedView === details

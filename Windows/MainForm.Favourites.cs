@@ -7,13 +7,16 @@ internal sealed partial class MainForm
     private readonly FavouriteStore favourites;
     private ToolStripMenuItem showFavouritesCommand = null!, toggleFavouriteCommand = null!, randomCommand = null!;
     private ToolStripMenuItem importFavouritesCommand = null!, exportFavouritesCommand = null!;
-    private ToolStripMenuItem deleteFavouritePlaylistCommand = null!;
+    private ToolStripMenuItem deleteFavouritePlaylistCommand = null!, removeSelectedFavouritesCommand = null!;
     private bool showingFavourites;
     private bool syncingFavourites;
+    private const int FavouriteSyncIntervalMilliseconds = 30_000;
+    private readonly System.Windows.Forms.Timer favouriteSyncTimer = new() { Interval = FavouriteSyncIntervalMilliseconds };
+    private enum FavouriteSyncFeedback { Automatic, Refresh, Settings }
     private readonly ListBox favouritePlaylists = new()
     {
         AccessibleName = "Favourite playlists", AccessibleRole = AccessibleRole.List,
-        Dock = DockStyle.Fill, IntegralHeight = false, Visible = false, TabIndex = 2,
+        Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true, Visible = false, TabIndex = 2,
         DisplayMember = nameof(PlaylistChoice.Label)
     };
     private readonly Label favouritePlaylistsLabel = new()
@@ -22,7 +25,11 @@ internal sealed partial class MainForm
     };
     private bool settingPlaylist;
     private string? favouritePlaylist;
-    private sealed record PlaylistChoice(string? Key, string Label);
+    private sealed record PlaylistChoice(string? Key, string Name, int Count)
+    {
+        internal string CountText => $"{Count} {(Count == 1 ? "favourite" : "favourites")}";
+        public string Label => $"{Name} ({CountText})";
+    }
     private ResultView favouriteView;
     private Uri? searchSelection, favouriteSelection, lastPlayed;
     private string searchStatus = "Ready.";
@@ -42,7 +49,9 @@ internal sealed partial class MainForm
             Keys.Control | Keys.Shift | Keys.I);
         exportFavouritesCommand = MenuCommand.Create("Export Favourites...", ExportFavourites, Keys.Control | Keys.Shift | Keys.E);
         deleteFavouritePlaylistCommand = MenuCommand.Create("Delete Playlist...", DeleteFavouritePlaylist);
-        menu.DropDownItems.AddRange([showFavouritesCommand, toggleFavouriteCommand,
+        removeSelectedFavouritesCommand = MenuCommand.Create("Remove Selected Favourites...", RemoveSelectedFavourites,
+            display: "Delete");
+        menu.DropDownItems.AddRange([showFavouritesCommand, toggleFavouriteCommand, removeSelectedFavouritesCommand,
             new ToolStripSeparator(), importFavouritesCommand, exportFavouritesCommand, deleteFavouritePlaylistCommand]);
         return menu;
     }
@@ -93,7 +102,10 @@ internal sealed partial class MainForm
             favouritePlaylist = choice.Key;
             favouriteView = favouriteView.RetainAvailable(ActiveResults);
             RenderResults(preserveSelection: false);
-            SetStatus($"{choice.Label}. {visibleResults.Length} favourites.");
+            var message = visibleResults.Length == choice.Count
+                ? $"{choice.CountText}."
+                : $"Showing {visibleResults.Length} of {choice.CountText}.";
+            SetStatus(message, announce: !favouritePlaylists.Focused);
         };
         help[favouritePlaylists] = "Use Up and Down to choose a playlist, then press Tab for its favourites. " +
             "Press Shift+F10 for the playlist menu or Delete to remove the selected playlist after confirmation.";
@@ -108,10 +120,10 @@ internal sealed partial class MainForm
             layout.SetColumn(streamsLabel, showingFavourites ? 1 : 0);
             if (!showingFavourites) layout.SetColumnSpan(streamsLabel, 2);
         }
-        if (results.Parent is TableLayoutPanel grid) grid.ColumnStyles[0].Width = showingFavourites ? 185 : 0;
+        if (results.Parent is TableLayoutPanel grid) grid.ColumnStyles[0].Width = showingFavourites ? 240 : 0;
         if (!showingFavourites) return;
-        PlaylistChoice[] choices = [new(null, "All Favourites"),
-            .. favourites.Groups.Select(group => new PlaylistChoice(group.Key, group.DisplayName))];
+        PlaylistChoice[] choices = [new(null, "All Favourites", favourites.Items.Length),
+            .. favourites.Groups.Select(group => new PlaylistChoice(group.Key, group.DisplayName, group.Stations.Length))];
         if (favouritePlaylists.Items.Cast<PlaylistChoice>().SequenceEqual(choices)) return;
         int index = Array.FindIndex(choices, choice => choice.Key == favouritePlaylist);
         if (index < 0) index = 0;
@@ -137,12 +149,39 @@ internal sealed partial class MainForm
         showFavouritesCommand.Enabled = importFavouritesCommand.Enabled = idle;
         exportFavouritesCommand.Enabled = idle && favourites.Items.Length > 0;
         deleteFavouritePlaylistCommand.Enabled = CanDeleteFavouritePlaylist;
+        results.CanRemoveFavourites = removeSelectedFavouritesCommand.Enabled = CanRemoveSelectedFavourites;
         randomCommand.Enabled = idle && visibleResults.Length > 0;
         toggleFavouriteCommand.Enabled = idle && selected != null;
         toggleFavouriteCommand.Text = selected != null && favourites.Contains(selected, showingFavourites ? favouritePlaylist : null)
             ? "Remove from Favourites" : "Add to Favourites";
         results.FavouriteCaption = toggleFavouriteCommand.Enabled
             ? toggleFavouriteCommand.Text.Replace("Favourites", "&Favourites", StringComparison.Ordinal) : null;
+    }
+
+    private bool CanRemoveSelectedFavourites => showingFavourites && results.SelectedItems.Count > 0 &&
+        scan == null && updateCheck == null && !syncingFavourites;
+
+    private void RemoveSelectedFavourites()
+    {
+        if (!CanRemoveSelectedFavourites) return;
+        var selected = SelectedStreams();
+        var group = favouritePlaylist;
+        var name = favourites.Groups.FirstOrDefault(playlist => playlist.Key == group)?.DisplayName;
+        string scope = group == null ? "from all playlists" : $"from “{name}”";
+        string count = $"{selected.Length} {(selected.Length == 1 ? "favourite" : "favourites")}";
+        using var dialog = new TextDialog("Remove Selected Favourites", $"Remove {count} {scope}?" +
+            (group == null ? "" : " Copies in other playlists will stay there."),
+            primaryAction: "&Remove", closeCaption: "&Cancel");
+        dialog.AcceptButton = dialog.CancelButton;
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        SafeAction(() =>
+        {
+            if (!favourites.Remove(selected.Select(station => station.Url), group)) return;
+            RefreshFavourites();
+            if (visibleResults.Length == 0) favouritePlaylists.Focus();
+            else results.Focus();
+            SetStatus($"Removed {count} {scope}.");
+        });
     }
 
     private bool CanDeleteFavouritePlaylist => showingFavourites && favouritePlaylist != null &&
@@ -161,14 +200,14 @@ internal sealed partial class MainForm
     {
         if (!CanDeleteFavouritePlaylist || favouritePlaylists.SelectedItem is not PlaylistChoice { Key: { } key } choice)
             return;
-        using var dialog = PlaylistDeletionConfirmation(choice.Label, favourites.InGroup(key).Length);
+        using var dialog = PlaylistDeletionConfirmation(choice.Name, choice.Count);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         SafeAction(() =>
         {
             if (!favourites.RemoveGroup(key)) return;
             RefreshFavourites();
             favouritePlaylists.Focus();
-            SetStatus($"Deleted playlist “{choice.Label}”.");
+            SetStatus($"Deleted playlist “{choice.Name}”.");
         });
     }
 
@@ -266,6 +305,20 @@ internal sealed partial class MainForm
 
     private string PlaylistsAndFavouritesFolder => favourites.FolderForPlaylistsAndFavourites(preferences.ExportFolder);
 
+    private void StartFavouriteSync()
+    {
+        favouriteSyncTimer.Tick += (_, _) => CheckSharedFavourites();
+        favouriteSyncTimer.Start();
+        CheckSharedFavourites();
+    }
+
+    private void CheckSharedFavourites()
+    {
+        // Establish the first checkpoint explicitly before exchanging changes in the background.
+        if (!closing && !syncingFavourites && favourites.SharedFolder?.Checkpoint != null)
+            _ = SyncSharedFavourites(this, FavouriteSyncFeedback.Automatic);
+    }
+
     private void ChangePlaylistsAndFavouritesFolder(Form parent, bool useDefault)
     {
         if (syncingFavourites) return;
@@ -284,7 +337,10 @@ internal sealed partial class MainForm
         try
         {
             if (!string.Equals(favourites.SharedFolder?.Folder, folder, StringComparison.OrdinalIgnoreCase))
+            {
                 favourites.SetSharedFolder(new(folder, null));
+                if (showingFavourites) UpdateSelection();
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -292,45 +348,72 @@ internal sealed partial class MainForm
         }
     }
 
-    private async Task SyncSharedFavourites(Form parent, bool merge = false)
+    private async Task SyncSharedFavourites(Form parent, FavouriteSyncFeedback feedback = FavouriteSyncFeedback.Settings,
+        bool merge = false)
     {
-        if (syncingFavourites) return;
-        var settings = favourites.SharedFolder ?? new SharedFolderSettings(PlaylistsAndFavouritesFolder, null);
+        if (closing || IsDisposed) return;
+        if (syncingFavourites)
+        {
+            if (feedback == FavouriteSyncFeedback.Refresh) SetStatus("Favourites are already syncing.");
+            return;
+        }
+        var previous = favourites.SharedFolder;
+        var settings = previous ?? new SharedFolderSettings(PlaylistsAndFavouritesFolder, null);
         syncingFavourites = true;
+        if (feedback != FavouriteSyncFeedback.Automatic) SetStatus("Syncing favourites.");
         try
         {
             var groups = favourites.Groups;
-            if (settings.Folder == Preferences.DefaultPlaylistFolder) Directory.CreateDirectory(settings.Folder);
-            var synced = await Task.Run(() => SharedFavouriteFolder.Sync(settings.Folder, groups, settings.Checkpoint, merge));
-            if (closing || IsDisposed) return;
-            if (!ReferenceEquals(groups, favourites.Groups))
+            var synced = await Task.Run(() =>
+            {
+                if (settings.Folder == Preferences.DefaultPlaylistFolder) Directory.CreateDirectory(settings.Folder);
+                return SharedFavouriteFolder.Sync(settings.Folder, groups, settings.Checkpoint, merge);
+            });
+            if (closing || IsDisposed || favourites.SharedFolder != previous) return;
+            bool imported = !SharedFavouriteFolder.Matches(groups, synced.Checkpoint);
+            if (imported && !ReferenceEquals(groups, favourites.Groups))
                 throw new IOException("Favourites changed during sync. Run sync again to reconcile both copies.");
-            if (!SharedFavouriteFolder.Matches(groups, synced.Checkpoint))
+            if (imported)
             {
                 favourites.ApplyShared(synced.Groups);
                 RefreshFavourites();
             }
-            favourites.SetSharedFolder(settings with { Checkpoint = synced.Checkpoint });
-            SetStatus("Favourites synced.");
-            ReportSharedFavourites(parent, "Favourites synced.");
+            var next = settings with { Checkpoint = synced.Checkpoint };
+            if (next != previous) favourites.SetSharedFolder(next);
+            string summary = SharedFavouriteFolder.SyncSummary(favourites.Groups);
+            if (feedback != FavouriteSyncFeedback.Automatic || (imported && showingFavourites))
+                SetStatus(summary);
+            if (feedback == FavouriteSyncFeedback.Settings) ReportSharedFavourites(parent, summary);
         }
         catch (SharedFavouriteConflictException)
         {
             if (closing || IsDisposed) return;
+            if (feedback == FavouriteSyncFeedback.Automatic)
+            {
+                const string notice = "Favourites changed on more than one device. Press F5 to review.";
+                if (showingFavourites && status.Text != notice) SetStatus(notice);
+                return;
+            }
             var choice = MessageBox.Show(parent.Visible && !parent.IsDisposed ? parent : this,
                 "Favourites changed on both devices. Merge the copies to keep entries from both? For entries in both copies, this PC’s names and order take priority. An entry deleted on only one device may return.",
                 "Shared Favourites", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             if (choice == DialogResult.Yes)
             {
                 syncingFavourites = false;
-                await SyncSharedFavourites(parent, merge: true);
+                await SyncSharedFavourites(parent, feedback, merge: true);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
-            if (!closing && !IsDisposed) ReportSharedFavourites(parent, error.Message);
+            if (closing || IsDisposed || feedback == FavouriteSyncFeedback.Automatic) return;
+            SetStatus(error.Message);
+            if (feedback == FavouriteSyncFeedback.Settings) ReportSharedFavourites(parent, error.Message);
         }
-        finally { syncingFavourites = false; }
+        finally
+        {
+            syncingFavourites = false;
+            if (!closing && !IsDisposed) UpdateSelection();
+        }
     }
 
     private void ReportSharedFavourites(Form parent, string message)
@@ -350,4 +433,44 @@ internal sealed partial class MainForm
         FavouriteStore.WriteFile(dialog.FileName, FavouritePlaylist.Export(favourites.Items));
         SetStatus("Favourites exported.");
     });
+
+    private bool CheckSharedFavouriteRefresh(Station sample)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "streamsift-favourite-refresh-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var initial = SharedFavouriteFolder.Sync(folder, favourites.Groups, null);
+            favourites.SetSharedFolder(new(folder, initial.Checkpoint));
+            var otherDevice = sample with { Name = "From the other device", Url = new Uri("https://example.org/remote") };
+            var remote = SharedFavouriteFolder.Sync(folder, [.. initial.Groups, new("Remote playlist", [otherDevice])],
+                initial.Checkpoint);
+            showFavouritesCommand.PerformClick();
+            refreshCommand.PerformClick();
+            if (!FinishSync() || !favourites.Contains(otherDevice) || favourites.SharedFolder?.Checkpoint != remote.Checkpoint)
+                return false;
+
+            var local = sample with { Name = "Saved on this device", Url = new Uri("https://example.org/local") };
+            favourites.Merge([local]);
+            CheckSharedFavourites();
+            if (!FinishSync()) return false;
+            var updated = SharedFavouriteFolder.Sync(folder, remote.Groups, remote.Checkpoint);
+            return updated.Groups.SelectMany(group => group.Stations).Any(station => station.Url == local.Url);
+        }
+        finally
+        {
+            if (!syncingFavourites) Directory.Delete(folder, recursive: true);
+        }
+
+        bool FinishSync()
+        {
+            long deadline = Environment.TickCount64 + 5000;
+            while (syncingFavourites && Environment.TickCount64 < deadline)
+            {
+                Application.DoEvents();
+                Thread.Sleep(10);
+            }
+            return !syncingFavourites;
+        }
+    }
 }

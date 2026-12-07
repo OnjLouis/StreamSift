@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Mac</h1>
-<p id="current-version">Version 1.4.5</p>
+<p id="current-version">Version 1.4.6</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -27,6 +27,12 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.6</h3>
+<ul>
+<li>Select several favourites and remove them together. StreamSift confirms which playlist the removal will affect.</li>
+<li>Shared favourites refresh automatically while StreamSift is open. Press F5 in Favourites to check immediately.</li>
+<li>A device joining a shared library keeps the existing playlist placement of favourites it already has.</li>
+</ul>
 <h3>1.4.5</h3>
 <p>See verified audio results as they are found. StreamSift checks radio directories in parallel and can begin looking for a podcast while station checks continue. Refresh keeps your existing results visible. Includes updated artwork by Alice Louis.</p>
 <h3>1.4.4</h3>
@@ -40,7 +46,7 @@ dd { margin-bottom: .5rem; }
 <h3>1.4.0</h3>
 <ul>
 <li>Keep imported playlists together in Favourites. Browse playlist groups, remove a group or import and export common playlist formats.</li>
-<li>Choose one folder for playlist saves and favourites sync. Use Sync Favourites Now to share favourites and their playlist groups with your other devices.</li>
+<li>Choose one folder for playlist saves and favourites sync. Run the first sync from Settings, then press Command+R or F5 in Favourites to sync immediately.</li>
 <li>Find more audio on web pages and read additional information about the result.</li>
 </ul>
 <h3>1.3.11</h3>
@@ -167,8 +173,9 @@ dd { margin-bottom: .5rem; }
 <p>Select a track or station and use Add to Favourites in the Favourites menu or toolbar, or press Command+D. The command changes to Remove from Favourites when the item is saved. Command+Shift+B switches between Favourites and search results. In Favourites, Escape also returns to the search results. Use Play Random in Actions or press Command+Shift+R to send a random visible entry in the current list to your chosen player.</p>
 <p>Use Show Toolbar in the View menu to show or hide the toolbar. Tab moves directly between Results and Details in either layout.</p>
 <p>Use Export Favourites or Command+Shift+E to save an M3U8 playlist. Use Import Favourites or Command+Shift+I to open an M3U, M3U8 or PLS file. An imported playlist has its own group. Importing a StreamSift export adds missing entries to Saved in StreamSift. The import reports skipped entries.</p>
-<p>In Favourites, press Command+5 to move to the Favourite playlists table. Use Up and Down to choose a playlist, then Tab to reach its entries. All Favourites shows the entire library. On a specific playlist, press Delete or use Delete Playlist in the Favourites menu. StreamSift asks for confirmation and preserves any copies of its entries that belong to other playlists.</p>
-<p>In Settings, select Playlists and Favourites. Use Choose Playlists and Favourites Folder to select one folder for playlist saves and favourites sync. To sync with another device, choose the same folder there. The first use of Sync Favourites Now combines both libraries. Make later edits on one device at a time, then use Sync Favourites Now there and on the other device once your cloud provider has caught up. The shared library includes stable HTTPS favourites. HTTP favourites stay on this Mac.</p>
+<p>Select favourites with Shift or Command, or use Command+A to select all visible rows. Press Delete or choose Remove Selected Favourites in Favourites or the context menu. In a specific playlist, copies in other playlists stay there. In All Favourites, removal applies to every playlist. A confirmation names the scope.</p>
+<p>In Favourites, press Command+5 to move to the Favourite playlists table. Use Up and Down to choose a playlist, then Tab to reach its entries. All Favourites shows the entire library. With focus on a playlist name, press Delete or use Delete Playlist in the Favourites menu. StreamSift asks for confirmation and preserves any copies of its entries that belong to other playlists.</p>
+<p>In Settings, select Playlists and Favourites. Choose the same synced folder on each device and use Sync Favourites Now to join the libraries. After the first successful sync, StreamSift checks every 30 seconds while open. Press Command+R or F5 in Favourites to sync immediately. If more than one device has pending edits, refresh Favourites to review the merge. HTTP favourites stay on this Mac.</p>
 <ul>
 <li><strong>Play Result:</strong> Select one result and press Return to open its address in the media player chosen in Settings, without saving a playlist in your playlist folder.</li>
 <li><strong>Open Address in Browser:</strong> Open the selected address in your default browser without saving a playlist. The browser decides whether it can play that format.</li>
@@ -203,7 +210,7 @@ dd { margin-bottom: .5rem; }
 <dt>Command+L</dt><dd>Filter and sort the current results.</dd>
 <dt>Command+F</dt><dd>Find text in the visible results.</dd>
 <dt>Command+G / Command+Shift+G</dt><dd>Find the next or previous match. F3 and Shift+F3 also work when sent as function keys.</dd>
-<dt>Command+R</dt><dd>Refresh the last search and its reported listener counts.</dd>
+<dt>Command+R or F5</dt><dd>Refresh the last search, or sync the shared folder when viewing Favourites.</dd>
 <dt>Right-click or VO+Shift+M on a result</dt><dd>Open the result's context menu.</dd>
 <dt>Command+A in Results</dt><dd>Select all visible results.</dd>
 <dt>Command+C in Results</dt><dd>Copy the selected addresses. In an edit field, Command+C copies selected text as usual.</dd>

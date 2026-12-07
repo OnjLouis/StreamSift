@@ -48,6 +48,7 @@ class KeyboardWindow: NSWindow {
     var project: (() -> Void)?
     var cancel: (() -> Bool)?
     var findResult: ((Bool) -> Bool)?
+    var refresh: (() -> Void)?
     var keyOrder: (() -> [NSView])?
 
     override func sendEvent(_ event: NSEvent) {
@@ -59,6 +60,7 @@ class KeyboardWindow: NSWindow {
             case (kVK_F1, .command), (kVK_F1, .control): if let project { project(); return }
             case (kVK_Escape, []): if cancel?() == true { return }
             case (kVK_F3, []), (kVK_F3, .shift): if findResult?(flags == .shift) == true { return }
+            case (kVK_F5, []): if let refresh { refresh(); return }
             case (kVK_Tab, []), (kVK_Tab, .shift):
                 if let controls = keyOrder?(), !controls.isEmpty {
                     let reverse = flags == .shift
@@ -179,6 +181,7 @@ final class StreamTable: NSTableView {
     var reviewLine: (() -> Void)?
     var actionMenu: (() -> NSMenu?)?
     var didSelectAll: (() -> Void)?
+    var removeFavourites: (() -> Bool)?
     var hasStreams = false
     private(set) var showsFileColumns = false
 
@@ -219,6 +222,9 @@ final class StreamTable: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        if flags.isEmpty, selectedRow >= 0,
+           [kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode)),
+           removeFavourites?() == true { return }
         if flags.isEmpty, event.keyCode == kVK_F4, selectedRow >= 0 {
             reviewLine?()
             return
@@ -433,7 +439,7 @@ final class StreamTable: NSTableView {
             switch tabs.selectedTabViewItem?.identifier as? String {
             case "Updates": return [tabs, updates] + (silentUpdates.isEnabled ? [silentUpdates] : []) + [cancel, ok]
             case "Playlists and Favourites":
-                let controls: [NSView?] = [tabs, folder, browse, reset, sync, cancel, ok]
+                let controls: [NSView?] = [tabs, browse, reset, sync, cancel, ok]
                 return controls.compactMap { $0 }
             default:
                 return [tabs, sounds, fallback, mediaPlayer, choosePlayer, appearance, cancel, ok]

@@ -55,6 +55,7 @@ internal sealed partial class MainWindow
         Add("export-favourites", ExportFavourites);
         Add("go-playlists", FocusFavouritePlaylists);
         Add("delete-favourite-playlist", DeleteFavouritePlaylist);
+        Add("remove-selected-favourites", RemoveSelectedFavourites);
         Add("preferences", ShowPreferences);
         Add("toggle-toolbar", ToggleToolbar);
         Add("help", ShowHelp);
@@ -79,14 +80,15 @@ internal sealed partial class MainWindow
 
     internal bool IsEnabled(string name) => actions[name].GetEnabled();
 
-    private (string Play, string Copy, string Favourite, string Switch, string Go, string Toolbar) MenuLabels(int count, bool tracks) => (
+    private (string Play, string Copy, string Favourite, string Switch, string Go, string Toolbar, string Refresh) MenuLabels(int count, bool tracks) => (
         tracks ? count == 1 ? "_Play track" : "_Play selected tracks" : "_" + PlayLabel,
         count > 1 ? "_Copy addresses" : "_Copy address",
         SelectedStreams() is [var one] && favourites.Contains(one, showingFavourites ? favouritePlaylist : null)
             ? "_Remove from Favourites" : "_Add to Favourites",
         showingFavourites ? "Return to _Search Results" : "_Show Favourites",
         showingFavourites ? "Go to _Favourites" : "Go to _Results",
-        preferences.ShowToolbar ? "_Hide Toolbar" : "_Show Toolbar");
+        preferences.ShowToolbar ? "_Hide Toolbar" : "_Show Toolbar",
+        showingFavourites ? "_Refresh Favourites" : "R_efresh results");
 
     private void RefreshMenu(int count, bool tracks)
     {
@@ -149,7 +151,7 @@ internal sealed partial class MainWindow
         var search = Submenu(
             Section(MenuItem("_Find streams and files", "find", null), MenuItem("_Look up in radio directory", "find-directory", null),
                 MenuItem("Browse _genres...", "browse-genres", null),
-                MenuItem("Find with _browser", "find-browser", null), MenuItem("R_efresh results", "refresh", null),
+                MenuItem("Find with _browser", "find-browser", null), MenuItem(labels.Refresh, "refresh", null),
                 MenuItem("C_hoose another podcast...", "choose-podcast", null)),
             Section(MenuItem(labels.Play, "play", "Return"), MenuItem("Play Ra_ndom", "random", null),
                 MenuItem("Open address in bro_wser", "open-browser", "<Alt>Return"), MenuItem(labels.Copy, "copy", "<Control>c"),
@@ -159,7 +161,8 @@ internal sealed partial class MainWindow
                 MenuItem("Find _in results...", "find-in-results", null), MenuItem("Find ne_xt", "find-next", null),
                 MenuItem("Find pre_vious", "find-previous", null)));
         var favouritesMenu = Submenu(
-            Section(MenuItem(labels.Switch, "show-favourites", null), MenuItem(labels.Favourite, "toggle-favourite", null)),
+            Section(MenuItem(labels.Switch, "show-favourites", null), MenuItem(labels.Favourite, "toggle-favourite", null),
+                MenuItem("Remove _Selected Favourites...", "remove-selected-favourites", "Delete")),
             Section(MenuItem("_Import Favourites...", "import-favourites", null), MenuItem("_Export Favourites...", "export-favourites", null),
                 MenuItem("Go to _Playlists", "go-playlists", null),
                 MenuItem("_Delete Playlist...", "delete-favourite-playlist", null)));

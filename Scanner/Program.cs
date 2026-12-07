@@ -41,7 +41,8 @@ if (args is ["--sync-favourites", var folder])
                     DatePublished = station.DatePublished?.ToString("O")
                 }).ToArray()))
             .Where(group => group.Stations.Length != 0).OrderBy(group => group.Key.Length != 0).ToArray() : null;
-        reply = new(groups, SharedFavouriteFolder.WriteCheckpoint(synced.Checkpoint));
+        reply = new(groups, SharedFavouriteFolder.WriteCheckpoint(synced.Checkpoint),
+            Summary: SharedFavouriteFolder.SyncSummary(request.Groups));
     }
     catch (SharedFavouriteConflictException)
     {
@@ -53,7 +54,7 @@ if (args is ["--sync-favourites", var folder])
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
     {
-        reply = new(null, null, "The shared favourites could not be read or saved. Check the folder and let iCloud finish downloading before trying again.");
+        reply = new(null, null, "The shared favourites could not be read or saved. Check that the folder is available offline and let your cloud provider finish syncing before trying again.");
     }
     await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), reply, ScannerJson.Default.SharedSyncReply);
     return 0;
@@ -180,7 +181,8 @@ internal sealed record ResultRow(string Name, string Url, string Format, int? Bi
 internal sealed record FavouriteReply(ResultRow[] Stations, int Skipped, bool IsStreamSiftExport);
 internal sealed record SharedSyncRequest(SharedFavouriteGroup[] Groups, string? Checkpoint, bool Merge);
 internal sealed record SharedSyncGroup(string Key, ResultRow[] Stations);
-internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkpoint, string? Error = null, bool Conflict = false);
+internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkpoint, string? Error = null,
+    bool Conflict = false, string? Summary = null);
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
     bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
 

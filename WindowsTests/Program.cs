@@ -413,6 +413,16 @@ Check(savedFavourites.Merge([directoryStation], "") == 1 &&
     new FavouriteStore(prefsFolder).Groups is [{ Key: "" }] &&
     new FavouriteStore(prefsFolder).Items.Select(row => row.Url).SequenceEqual([stableStream]),
     "Deleting one playlist persists the removal and leaves shared entries in other playlists.");
+Check(savedFavourites.Merge([directoryStation, desktopOnly], "Imported") == 2 &&
+    savedFavourites.Merge([desktopOnly]) == 1 &&
+    savedFavourites.Remove([stableStream, httpAddress], "") &&
+    new FavouriteStore(prefsFolder).Groups is [{ Key: "Imported" }] &&
+    savedFavourites.InGroup("Imported").Select(row => row.Url).SequenceEqual([stableStream, httpAddress]),
+    "Bulk removal from Saved in StreamSift preserves copies in imported playlists.");
+Check(savedFavourites.Remove([stableStream, httpAddress], null) &&
+    new FavouriteStore(prefsFolder).Items.Length == 0 &&
+    !savedFavourites.Remove([stableStream], null),
+    "Bulk removal from All Favourites persists across playlists and can safely be repeated.");
 var assets = new Dictionary<string, byte[]>
 {
     [asset] = File.ReadAllBytes(zip), [asset + ".json"] = signed.ManifestBytes,

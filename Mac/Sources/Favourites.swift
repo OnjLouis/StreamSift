@@ -53,6 +53,7 @@ struct SharedFavouritesReply: Decodable {
     let checkpoint: String?
     let error: String?
     let conflict: Bool
+    let summary: String?
 }
 
 enum Favourites {
@@ -142,6 +143,14 @@ enum Favourites {
             else { next.append(FavouriteGroup(key: key, stations: additions)) }
         }
         return (next, additions.count)
+    }
+
+    static func removing(_ addresses: Set<String>, from groups: [FavouriteGroup], key: String?) -> [FavouriteGroup] {
+        groups.compactMap { group in
+            guard key == nil || group.key == key else { return group }
+            let remaining = group.stations.filter { !addresses.contains($0.url) }
+            return remaining.isEmpty ? nil : FavouriteGroup(key: group.key, stations: remaining)
+        }
     }
 
     static func random(in stations: [Station], avoiding last: String?) -> Station? {

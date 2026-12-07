@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace StreamSift;
 
-internal enum StreamAction { Copy = 1, Save, Foobar, OpenDefault, Preview, SelectAll, OpenBrowser, Review, Favourite }
+internal enum StreamAction { Copy = 1, Save, Foobar, OpenDefault, Preview, SelectAll, OpenBrowser, Review, Favourite, RemoveFavourites }
 
 internal sealed class StreamList : AppearanceList
 {
@@ -68,6 +68,11 @@ internal sealed class StreamList : AppearanceList
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Delete && CanRemoveFavourites)
+        {
+            Command?.Invoke(StreamAction.RemoveFavourites);
+            return true;
+        }
         if (keyData == Keys.F4 && CurrentLine != null)
         {
             Command?.Invoke(StreamAction.Review);
@@ -156,11 +161,14 @@ internal sealed class StreamList : AppearanceList
         var commands = MenuItems(single, TracksSelected);
         if (single && FavouriteCaption is { } caption)
             commands = [.. commands, ((int)StreamAction.Favourite, caption + "\tCtrl+D", true)];
+        if (CanRemoveFavourites)
+            commands = [.. commands, ((int)StreamAction.RemoveFavourites, "Remove &Selected Favourites...\tDelete", true)];
         var picked = (StreamAction)NativeRowMenu.Show(owner, position, commands);
         if (picked != 0) Command?.Invoke(picked);
     }
 
     internal string? FavouriteCaption;
+    internal bool CanRemoveFavourites;
 
     internal static (int Id, string Caption, bool Enabled)[] MenuItems(bool single, bool tracks = false) =>
     [

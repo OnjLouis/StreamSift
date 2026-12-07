@@ -56,6 +56,33 @@ func selfTest() throws {
     prefs.customFolder = root.path
     prefs.save(to: defaults)
     try require(prefs == Preferences(reading: defaults), "Settings round trip")
+    try MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        let settings = PreferencesWindow(current: prefs, currentFolder: root, manual: {},
+            changeFolder: { _, _, _ in }, syncFavourites: { _ in }, apply: { _ in })
+        let window = settings.window
+        guard let tabs = window.initialFirstResponder as? SettingsTabs else {
+            throw UpdateFailure.invalid("Settings start on the tab control")
+        }
+        func key(_ code: Int, _ character: String, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code))!
+        }
+        try require(window.makeFirstResponder(tabs), "The settings tab control takes keyboard focus")
+        let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        window.sendEvent(key(kVK_RightArrow, right))
+        try require(tabs.selectedTabViewItem?.identifier as? String == "Playlists and Favourites",
+                    "Right arrow selects Playlists and Favourites")
+        window.sendEvent(key(kVK_Tab, "\t"))
+        try require(window.focusedView?.accessibilityLabel() == "Choose Playlists and Favourites Folder",
+                    "Tab enters Playlists and Favourites on the folder chooser")
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        try require(window.focusedView === tabs, "Shift+Tab returns to the tabs")
+        window.sendEvent(key(kVK_RightArrow, right))
+        try require(tabs.selectedTabViewItem?.identifier as? String == "Updates",
+                    "The tab strip retains arrow navigation after returning to it")
+    }
     var history = SearchHistory(reading: defaults)
     try require(history.entries.isEmpty, "No default history")
     let failed = history.remember("radio.example/no-stream", verifiedStreams: 0, in: defaults)
@@ -110,6 +137,12 @@ func selfTest() throws {
     try "[playlist]\nFile1=\(savedRadio.url)\nTitle1=Radio Example\nLength1=-1\nFile2=\(savedTrack.url)\nLength2=42\n".write(to: pls, atomically: true, encoding: .utf8)
     let radioMix = try Favourites.importPlaylist(pls)
     let legacy = Favourites.readGroups(from: defaults)
+    let memberships = [FavouriteGroup(key: "", stations: [savedRadio, savedTrack]),
+                       FavouriteGroup(key: "Imported", stations: [savedRadio, savedTrack])]
+    let removed = Favourites.removing([savedRadio.url, savedTrack.url], from: memberships, key: "")
+    try require(removed == [memberships[1]], "Bulk removal keeps copies in the other playlist")
+    try require(Favourites.removing([savedRadio.url, savedTrack.url], from: memberships, key: nil).isEmpty,
+                "Bulk removal from All Favourites applies to every playlist")
     let added = Favourites.adding(radioMix.stations, to: legacy, key: Favourites.playlistKey(for: pls))
     try require(!radioMix.isStreamSiftExport && radioMix.stations.first?.name == "Radio Example" &&
                 radioMix.stations.last?.isTrack == true && legacy.first?.key == "" &&

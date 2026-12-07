@@ -45,7 +45,7 @@ public static class SharedFavouriteFolder
 
         var shared = heads.OrderBy(revision => revision.Id).SelectMany(revision => revision.Groups);
         var next = diverged ? Merge(local.Concat(shared)) : remote == null || previous == null
-            ? Merge(shared.Concat(local))
+            ? MergeNewDevice(remote?.Groups ?? [], local)
             : localHash == previous!.Digest ? remote.Groups : local;
         string digest = Digest(next);
         if (remote != null && digest == Digest(remote.Groups)) return new(next, new(remote.Id, digest));
@@ -74,6 +74,15 @@ public static class SharedFavouriteFolder
         return new(next, new(written.Id, digest));
     }
 
+    private static SharedFavouriteGroup[] MergeNewDevice(SharedFavouriteGroup[] shared, SharedFavouriteGroup[] local)
+    {
+        // A new device may bring a flat copy of stations already organized in the shared library.
+        var sharedAddresses = shared.SelectMany(group => group.Stations).Select(station => station.Url).ToHashSet();
+        return Merge(shared.Concat(local.Select(group => group.Key.Length == 0
+            ? group with { Stations = group.Stations.Where(station => !sharedAddresses.Contains(station.Url)).ToArray() }
+            : group)));
+    }
+
     private static SharedFavouriteGroup[] Portable(IEnumerable<SharedFavouriteGroup> groups) =>
         Merge(groups.Select(group => group with
         {
@@ -90,6 +99,17 @@ public static class SharedFavouriteFolder
 
     public static bool Matches(SharedFavouriteGroup[] groups, SharedFavouriteCheckpoint checkpoint) =>
         Digest(Portable(groups)) == checkpoint.Digest;
+
+    public static string SyncSummary(IEnumerable<SharedFavouriteGroup> groups)
+    {
+        int localOnly = groups.Sum(group => group.Stations.Count(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)));
+        return localOnly switch
+        {
+            0 => "Favourites synced.",
+            1 => "Favourites synced. One favourite stays on this device because its address cannot be shared.",
+            _ => $"Favourites synced. {localOnly} favourites stay on this device because their addresses cannot be shared."
+        };
+    }
 
     public static SharedFavouriteCheckpoint? ReadCheckpoint(string? value) => value == null ? null :
 #if NET6_0

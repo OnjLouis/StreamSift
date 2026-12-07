@@ -39,14 +39,19 @@ internal sealed class FavouriteStore
         return true;
     }
 
+    internal bool Remove(IEnumerable<Uri> addresses, string? groupKey)
+    {
+        var selection = addresses.ToHashSet();
+        if (!InGroup(groupKey).Any(station => selection.Contains(station.Url))) return false;
+        Save(Groups.Select(group => groupKey == null || group.Key.Equals(groupKey, StringComparison.OrdinalIgnoreCase)
+            ? group with { Stations = group.Stations.Where(station => !selection.Contains(station.Url)).ToArray() }
+            : group));
+        return true;
+    }
+
     internal bool Toggle(Station row, string? groupKey = null)
     {
-        if (Contains(row, groupKey))
-        {
-            Save(Groups.Select(group => groupKey == null || group.Key.Equals(groupKey, StringComparison.OrdinalIgnoreCase)
-                ? group with { Stations = group.Stations.Where(item => item.Url != row.Url).ToArray() } : group));
-            return false;
-        }
+        if (Remove([row.Url], groupKey)) return false;
         if (!FavouritePlaylist.CanSave(row)) throw new InvalidDataException("This address could not be saved to Favourites.");
         if (Merge([row], groupKey) == 0) throw new InvalidDataException("Favourites is full.");
         return true;

@@ -165,6 +165,7 @@ internal sealed partial class MainWindow
         if (persist && LastResults.Load(LinuxPaths.UserDirectory) is LastResults saved) ApplyLastResults(saved);
         else urlEntry.GrabFocus();
         CleanHandoffs();
+        StartFavouriteSync();
     }
 
     private static Gtk.ScrolledWindow Scrolled(Gtk.Widget child, int weight)
@@ -209,6 +210,7 @@ internal sealed partial class MainWindow
         RememberLastResults();
         scan?.Cancel();
         if (handoffTimer != 0) GLib.Functions.SourceRemove(handoffTimer);
+        if (favouriteSyncTimer != 0) GLib.Functions.SourceRemove(favouriteSyncTimer);
         sounds.Dispose();
         client.Dispose();
         return false;
@@ -424,7 +426,7 @@ internal sealed partial class MainWindow
         detailsLabel.Sensitive = details.Sensitive = selected != null;
         Enable("go-results", resultRows.Count != 0);
         Enable("go-details", selected != null);
-        Enable("refresh", !showingFavourites && idle && lastSearch.HasValue);
+        Enable("refresh", idle && (showingFavourites ? favourites.SharedFolder != null : lastSearch.HasValue));
         Enable("choose-podcast", !showingFavourites && idle && podcastBrowse != null);
         Enable("filter", idle && ActiveResults.Length != 0);
         Enable("find-in-results", idle && visibleResults.Length != 0);
@@ -494,7 +496,9 @@ internal sealed partial class MainWindow
 
     private void RefreshResults()
     {
-        if (lastSearch is { } request)
+        if (showingFavourites && favourites.SharedFolder != null)
+            _ = SyncSharedFavourites(Window, FavouriteSyncFeedback.Refresh);
+        else if (!showingFavourites && lastSearch is { } request)
             _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
@@ -876,6 +880,11 @@ internal sealed partial class MainWindow
             return true;
         }
         if (count == 0) return false;
+        if (key == Gdk.Constants.KEY_Delete && modifiers == 0 && CanRemoveSelectedFavourites)
+        {
+            RemoveSelectedFavourites();
+            return true;
+        }
         if (enter && modifiers == 0) { Preview(); return true; }
         if (enter && modifiers == Gdk.ModifierType.ShiftMask) { OpenInDefaultPlayer(); return true; }
         if (enter && modifiers == Gdk.ModifierType.AltMask) { if (count == 1) OpenInBrowser(); return true; }
@@ -906,6 +915,8 @@ internal sealed partial class MainWindow
         menu.AppendItem(MenuItem("Save and open in _default player", "open-default", "<Shift>Return"));
         if (single && actions["toggle-favourite"].GetEnabled())
             menu.AppendItem(MenuItem(favourites.Contains(selection[0]) ? "Remove from _Favourites" : "Add to _Favourites", "toggle-favourite", null));
+        if (CanRemoveSelectedFavourites)
+            menu.AppendItem(MenuItem("Remove _Selected Favourites...", "remove-selected-favourites", "Delete"));
         Popup(results, menu, clicked ?? (FocusedIndex >= 0 ? resultRows[FocusedIndex] : null), x, y);
     }
 
@@ -1126,7 +1137,7 @@ internal sealed partial class MainWindow
     private void ShowPreferences() => _ = Modal(async () =>
     {
         if (await Dialogs.PreferencesAsync(Window, preferences, () => PlaylistsAndFavouritesFolder,
-                ChangePlaylistsAndFavouritesFolder, SyncSharedFavourites) is not Preferences chosen) return;
+                ChangePlaylistsAndFavouritesFolder, parent => SyncSharedFavourites(parent)) is not Preferences chosen) return;
         await SafeActionAsync(() =>
         {
             if (persist) chosen.Save(LinuxPaths.UserDirectory);
