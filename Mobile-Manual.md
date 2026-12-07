@@ -1,128 +1,137 @@
-# StreamSift for iPhone and Android
+# StreamSift mobile manual
 
-StreamSift finds live radio, podcasts and public audio files. It plays results in the app and works with VoiceOver and TalkBack.
+StreamSift finds live radio, podcasts and public audio files and plays them in the app. It works with VoiceOver and TalkBack.
+
+[Open the mobile manual on onj.me](https://onj.me/streamsift/manual.html) to jump to your device guide or any shared topic.
 
 ## Find and play audio
 
-1. Enter a station name, call sign, podcast title or public HTTPS address in the search field.
-2. Press **Search** on your phone’s keyboard. **Cancel** ends an active search. On iPhone, it appears below the search field. While editing, it restores the previous search text and closes the keyboard.
-3. The spinner and **Searching…** show that a search is running. You can select verified results while StreamSift keeps checking. Select the playing item again to pause or resume it.
+1. Enter a station name, call sign, genre, podcast title or public HTTPS address in the search field.
+2. Press **Search** on your phone's keyboard. Use **Cancel** to stop an active search.
+3. Choose a verified result to play it. The spinner and **Searching…** show that StreamSift is still checking for more. Tap the playing item again to pause or resume.
 
-Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to find live radio by genre. The **Browse Genres** music-note list icon in the main toolbar opens an alphabetical list. Type a few letters in **Filter genres** to narrow the list as you type, then choose a genre to search for stations. To look for a particular station, enter its name or call sign, such as **Jazz FM**, **FIP**, or **BBC Radio 4**. Enter a podcast title to find a show or paste a public audio link to search that source.
+Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca** or **Hindustani** to find live radio. Open **Browse Genres** in the toolbar for the alphabetical list. Type in **Filter genres** to narrow the list, then choose a genre. To find a specific station, try its full name or call sign, such as **Jazz FM**, **FIP** or **BBC Radio 4**.
 
-Try typing **StroongeCast** to find its episodes. A name search can check radio and podcast directories at the same time. StreamSift keeps a radio result once it has verified a station, or shows an exact-title podcast match if it arrives first. Podcast sources include [Podcast Index](https://podcastindex.org/) and Apple Podcasts. You can type part of a title, such as **Casefile True Crim**. Episodes open in feed order.
+Try **StroongeCast** for a podcast. StreamSift checks radio directories in parallel and can also look for public podcast feeds using [Podcast Index](https://podcastindex.org/) and Apple Podcasts. An exact podcast title can come back while station checks continue. You can also type part of a title, such as **Casefile True Crim**. If several shows match, **Choose a Podcast** lists their titles and publishers. Choose a show to open its feed. Use **Filter and Sort → Choose Another Podcast** to return to the picker.
 
-You can search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. For example, paste the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) to find named recordings. You can also paste a filtered or paginated catalogue URL, or a single recording page. Each search scans the catalogue page you asked for.
+You can also search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. Try [Global's public radio directory](https://media-ice.musicradio.com/) for a list of live streams, or the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) for named recordings. For Sounds of Changes, you can use a filtered catalogue page or an individual recording page.
 
-Open **Filter and Sort**, choose a format or sort order, then select **Apply**. Changing the sort order brings you to the first result in that order. **Play Random** picks from the results you’re viewing. **Recent Searches** lets you rerun a successful search.
+Use **Filter and Sort** to choose a format or change the order. A new sort brings the first result into view. Podcast episodes show their duration and publication date when the feed provides them. You can sort by either value, or choose **Played first** or **Unplayed first**. Finished episodes get a checkmark and are announced as **Played**. Open **Episode Details** from a result's actions to read a longer episode comment.
 
-Pull down from the top of the results to repeat the last search, or choose **Refresh Results** under **Filter and Sort**. Refresh keeps the format, order and current row where available. Playback continues, and cancelling a refresh keeps the previous results.
-
-If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. StreamSift records completed episodes on this device and announces **Played** on those rows. A checkmark shows the same status visually. Choose **Played first** or **Unplayed first** in Filter and Sort. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
+**Play Random** picks from the results you're viewing. **Recent Searches** lets you repeat a successful search. Pull down from the top of the results, or choose **Refresh Results** in Filter and Sort, to refresh the current search or podcast feed. Refresh keeps the existing list visible while it runs. **Clear Results** removes the displayed and saved list.
 
 ## Playback and timers
 
-Use **Previous**, **Play/Pause** and **Next** in StreamSift or from your phone’s media controls. In **Now Playing**, choose **Add to Favourites** to save the current item, even after moving on to a different search. For audio files you can seek, change playback speed or volume, repeat the current file or turn on auto-advance. In **Settings → Playback**, choose whether playback resumes on launch and whether the next item buffers before switching. Set **Skip forward** and **Skip back** independently. The amounts apply to Now Playing and, when **Headphone skip for podcasts** is on, to headphone and system controls during podcast episodes.
+Use **Previous**, **Play/Pause** and **Next**. Open **Now Playing** for the current item, or choose **Add to Favourites** there to save it while browsing other results. For audio files, you can seek, change speed or volume, repeat the file or turn on auto-advance.
 
-Turn on **Headphone skip for podcasts** under **Settings → Playback** to stay in the episode when using headphone and system media controls. In either direction, choose 5, 10, 15, 30 or 60 seconds. Previous and Next inside StreamSift still navigate episodes.
+Under **Settings → Playback**, you can resume playback on launch or keep the current audio playing while the next item buffers. Set **Skip forward** and **Skip back** separately to 5, 10, 15, 30 or 60 seconds. With **Headphone skip for podcasts** enabled, the headphones and system Previous and Next controls seek by those amounts during a podcast. Previous and Next in StreamSift still change episodes.
 
-StreamSift remembers where you stopped in up to 100 unfinished audio files and podcast episodes on this device. Select one again to resume it. Finishing an item clears its saved position. Live radio starts at the current broadcast.
+StreamSift remembers your position in up to 100 unfinished audio files and podcast episodes on the device. Select the episode again to resume it. Episode progress and Played status can survive changes to the audio link when the podcast feed provides a stable episode ID. Finishing an item clears its saved position. Live radio rejoins the current broadcast.
 
-On iPhone, StreamSift can resume after an audio interruption when iOS returns control. If you pause playback yourself, it stays paused.
+**Now Playing** and your phone's media controls show available title, artist and album tags. StreamSift uses the result name when there is no title tag. Expand **Comment** in Now Playing to read an embedded ID3 comment when available. File playback speed is remembered. Live radio plays at normal speed.
 
-Under **Settings → Display**, turn on **Landscape visualiser** on iPhone. On iPad, choose **Sideways** or **Always** for the visualiser. While listening, the visualiser shows the audio spectrum above the Now Playing banner and playback controls. Choose **Show Results** to return to your search or **Show Visualiser** to open it again. Starting a search from **Recent Searches** opens the results. Rotation keeps the current audio and search. The bars pause with **Reduce Motion**, and the playback controls remain available when audio samples aren't available.
+Set a duration under **Sleep Timer** on iPhone or **Timers** on Android. StreamSift fades the audio out before stopping.
 
-On Android, turn on **Landscape visualiser** under **Settings → Display** and rotate while listening. Enable it before starting a recording to see the spectrum on supported files. **Show Results** puts the list and controls side by side. **Show Visualiser** returns to the spectrum. Android's system animation setting also applies to the bars.
+## Favourites and playlists
 
-When a file supplies title, artist or album tags, StreamSift shows them in **Now Playing** and your phone’s media controls. If a title tag is missing, StreamSift uses the result name. Expand **Comment** in **Now Playing** to read an embedded ID3 comment when available. StreamSift remembers the speed for files and plays live radio at normal speed.
+Use a result's VoiceOver or TalkBack actions to add it to **Favourites**, copy its address, or choose **Open in Browser**. You can also touch and hold a result to open its menu. **Info** shows the source page, playback address and available metadata. Select the **Playing** or **Title** row in Info to copy the title.
 
-Use **Sleep Timer** on iPhone or **Timers** on Android to set a duration. The player fades out before it stops. Android also offers a radio alarm from your live-radio favourites.
+Open **Favourites** from the toolbar. Items you add appear under **Saved in StreamSift**. Imported playlists appear under their file names. Importing a playlist with the same name adds its new entries to that group. Use a group's heading to expand or collapse it.
 
-## Favourites and result actions
+When you play a favourite, Previous and Next use its playlist group. Use **Favourites Actions** to play a random item from the whole library. You can open **Now Playing** while browsing Favourites.
 
-Use a result’s accessibility actions in VoiceOver or TalkBack to add it to **Favourites** or copy its address. **Open in Browser** opens the source page or the audio address. Touch and hold a result to open its menu. Android also offers **Download** for finite audio files.
+Choose **Edit** to expand the groups and select items. Activate a group heading to select its items or clear the selection. For the whole library, choose **Edit Actions → Select All**. Use **Delete Selected** at the bottom to remove the selection after confirming. With one item selected, **Edit Actions** also offers **Rename**. Use **Move to Position** in an item's accessibility actions or long-press menu for a longer move. **Delete Favourite** removes an individual item after confirmation.
 
-Open **Favourites** from the toolbar. Items you add in the app appear under **Saved in StreamSift**. Imported playlists appear under the file name. Importing another playlist with the same name adds its new entries to that group. Activate a group's heading to expand or collapse it.
+Use **Favourites Actions** to import M3U, M3U8 or PLS, or export **StreamSift Favourites.m3u8**. The export includes all groups as one list. StreamSift adds supported HTTPS entries immediately and looks for verified HTTPS replacements for legacy HTTP links in the background. Choose **Import Results** for progress and reasons why entries were skipped. Deleting favourites cancels pending checks.
 
-Choose a favourite to play it within its group, or use **Favourites Actions** to play a random item from the whole library. **Now Playing** opens the player without closing Favourites.
+Reimporting a StreamSift export adds only addresses missing from all your groups to **Saved in StreamSift**. Named playlist imports keep their own membership. An address can appear in more than one group, with duplicates skipped within each group.
 
-Choose **Edit** to select favourites. All playlists expand while you edit. Activate a playlist heading to select all of its favourites, or activate it again to clear that playlist's selection. For the whole library, choose **Edit Actions**, then **Select All**. Use **Delete Selected** and confirm to delete the selection. With one favourite selected, **Edit Actions** also offers **Rename**.
-In Edit mode, drag an iPhone reorder handle to move an item. For a longer move, use **Move to Position** from an item's accessibility actions or Android long-press menu. **Delete Favourite** removes a single item after confirmation. **Delete Selected** appears at the bottom for bulk deletion.
-
-Open **Info** on a result or favourite through its accessibility actions or by touching and holding it. Info includes the source page, playback address and available stream or file metadata. Activate the **Playing** or **Title** row to copy the title to the clipboard. Use **Clear Results** next to the results controls to remove the displayed and saved list.
-
-Use **Favourites Actions** to import M3U, M3U8 or PLS files, or export **StreamSift Favourites.m3u8**. The exported playlist combines the groups into a single list for use on other devices and in other apps.
-
-StreamSift saves supported HTTPS entries immediately. It checks legacy HTTP addresses in the background and adds verified HTTPS replacements to the same playlist. Open **Favourites Actions → Import Results** for progress and reasons why entries were skipped. Deleting favourites cancels pending checks.
-
-When you import a playlist exported by StreamSift, only addresses missing from all your groups are added to **Saved in StreamSift**. Other playlists keep their own membership, so one station can still appear in more than one named playlist.
-
-The mobile apps accept public HTTPS addresses in playlists and skip duplicate addresses within each group.
-
-On iPhone, you can also share a playlist file from Files or another app that offers **Open in StreamSift**. StreamSift asks before adding the entries to Favourites.
-
-On iPhone, open **Files**, then **On My iPhone**, **StreamSift**, and **Import**. Drop M3U, M3U8 or PLS files there. StreamSift checks that folder when it comes to the foreground and imports new or changed playlists. Files stay in Import. To import an unchanged playlist again, use **Import Favourites**.
-
-Turn on **Automatic favourites backups** in **Settings → Playlists and Favourites**. StreamSift keeps the most recent 20 backups in **On My iPhone**, **StreamSift**, **Backups**. The backups keep your playlist groups, names and order. To replace the library from a backup, choose **Restore Favourites Backup** under **Favourites Actions**, select a backup and confirm. Copy a backup to iCloud Drive or another location if you want to keep it after deleting the app.
-
-For manual sync, go to **Settings → Playlists and Favourites** and tap or click **Choose Playlists and Favourites Folder**. Select the same synced folder on each device. StreamSift syncs favourites and their playlist groups there. On Android, use **Import** and **Backups** inside your chosen folder. On iPhone and iPad, those two folders are in the local StreamSift folder in Files. Use **Sync Favourites Now** after editing on one device, then on the other device once the provider has transferred the files. The first sync brings libraries together. Later sync checks for edits on both devices and asks before merging.
+To share favourites between devices, go to **Settings → Playlists and Favourites → Choose Playlists and Favourites Folder** and select the same synced folder on each device. After an edit, choose **Sync Favourites Now** on that device. Once the file provider has transferred the changes, do the same on the other device. The first sync combines the libraries. Later syncs ask before merging edits made on both devices. Automatic backups and playlist import folders are described under each device below.
 
 ## Settings and appearance
 
-**Open Manual** is the first button in Settings on iPhone and Android.
+**Open Manual** is the first button in Settings. Under **Display**, choose **System**, **Light** or **Dark**, and choose whether to display underscores as spaces in result names. **Search Feedback** has separate settings for sounds and haptics.
 
-Under **Display**, choose **System**, **Light**, or **Dark**. **System** follows your phone’s appearance. You can also display underscores as spaces in result names. **Search Feedback** controls sounds and haptics.
+Under **About**, expand **About StreamSift** for the app version, build number and credits. **Privacy** describes the information saved on your device and what gets sent when you search or play audio.
 
-Under **About**, expand **About StreamSift** to find the developer credit, app version and build number. **Privacy** explains what the app stores on your phone and what it sends when you search or play audio.
+## iPhone and iPad
 
-On iPhone, expand **Tip Jar** under **Support StreamSift** to see the optional tips in Settings. Select **Tip Jar** again to collapse it.
+### Using StreamSift with Siri
 
-## External keyboard on iPhone and iPad
+Say **Siri**, then one of the phrases below. Include **StreamSift** to help Siri pick the right app. Replace the sample station with the station you want.
 
-Press **Command+1** to focus Search, **Command+Return** to search, **Command+R** to refresh, and **Command+L** to open Filter and Sort. Press **Command+Option+G** for Genres, **Command+Shift+B** for Favourites, **Command+Shift+R** for Random, and **Command+Comma** for Settings.
+- **Play a station in one request.** “Play Smooth Lounge Global Radio with StreamSift”. For a call sign such as FIP, saying the letters **F I P** separately can help.
+- **Play a station when prompted.** “Play radio in StreamSift” or “Play a radio station in StreamSift”. Give the station name when Siri asks.
+- **Play a random favourite.** “Play a favourite station in StreamSift” or “Pick a favourite station in StreamSift”. StreamSift picks from your saved live radio stations.
+- **Resume the last item.** “Resume StreamSift” or “Keep listening in StreamSift”. Live stations rejoin the broadcast. Files and podcasts resume at the saved position when available.
+- **Save the current station.** “Favourite the current station in StreamSift” or “Save this station in StreamSift”. You can also say “Favourite this stream in StreamSift”. This works while a station is playing or paused. The system Now Playing controls can also offer **Favourite**.
+- **Search for a station, podcast or public audio.** “Search in StreamSift”. Give the name or web address when prompted. StreamSift opens to show the search results. Siri may ask you to unlock the device.
 
-Press **Space** to play or pause from the main screen when you aren't editing the search. **Command+3** opens Now Playing and **Command+D** saves the current item from the main screen or Now Playing. **Command+W** closes Now Playing. **Command+Period** cancels editing or a running search.
+If Siri picks another app or mishears a station, try **Play radio in StreamSift** and give the station name in a separate reply. Open Apple's **Shortcuts** app and find **StreamSift** to see its app shortcuts.
 
-## iPhone shortcuts
+### Home Screen and external keyboard
 
-Touch and hold the StreamSift icon for **Search**, **Resume Last Played**, or **Sleep Timer**.
+Touch and hold the StreamSift Home Screen icon for **Search**, **Resume Last Played** or **Sleep Timer**.
 
-To play a station hands-free, say **“Siri, play Smooth Lounge Global Radio with StreamSift”**, using the name of the station you want. For short names like FIP, say each letter separately. You can also say **“Play radio in StreamSift”** and give the station name when asked.
+- **Command+1** focuses Search. **Command+Return** searches. **Command+R** refreshes. **Command+L** opens Filter and Sort.
+- **Command+Option+G** opens Genres. **Command+Shift+B** opens Favourites. **Command+Shift+R** plays a random result. **Command+Comma** opens Settings.
+- **Space** plays or pauses from the main screen when you aren't editing Search. **Command+3** opens Now Playing. **Command+D** saves the current item. **Command+W** closes Now Playing.
+- **Command+Period** cancels editing or a running search. The on-screen **Cancel** is below the search field. Cancelling an edit restores the previous text and dismisses the keyboard.
 
-Say **“Siri, play a favourite station in StreamSift”** to pick a saved live station at random.
+### Display and playback
 
-Say **“Siri, resume StreamSift”** to return to the last station or resume a file or podcast from its saved position.
+On iPhone, turn on **Landscape visualiser** under **Settings → Display**. On iPad, choose **Sideways** or **Always**. While audio plays, **Show Results** switches back to the list and **Show Visualiser** switches to the spectrum. Starting a search opens its results. Rotation keeps the audio and search in place. **Reduce Motion** turns off the animation.
 
-To save the current station, say **“Siri, favourite this stream”** or **“Save this station in StreamSift.”** You can also use **Favourite** in the system Now Playing controls. The station can be playing or paused. To look for a station, podcast or web address, say **“Search in StreamSift.”**
+After an audio interruption, StreamSift can resume when iOS returns control. A manual pause is preserved. On iPhone and iPad, StreamSift can play live Ogg Opus streams as well as supported MP2, MP3 and AAC radio.
 
-## CarPlay
+### Files, backups and Tip Jar
 
-In a CarPlay-enabled build, open **StreamSift** on the car display to browse your favourite playlists or choose **Resume Last Played**. Choose a station or file to hear it and open the system **Now Playing** controls. Use Next and Previous to move through the selected playlist.
+Share an M3U, M3U8 or PLS playlist from Files or another app using **Open in StreamSift**. StreamSift asks before adding the entries. You can also drop the file into **Files → On My iPhone → StreamSift → Import**. On iPad, use **On My iPad**. StreamSift checks this folder on return to the app and imports new or changed playlists. Use **Import Favourites** to import an unchanged file again.
 
-## Apple Watch
+To reorder a favourite, enter **Edit** and use its drag handle or **Move to Position**. Turn on **Automatic favourites backups** under **Settings → Playlists and Favourites**. The most recent 20 backups are under **StreamSift → Backups** in Files and preserve groups, names and order. Use **Favourites Actions → Restore Favourites Backup** to replace the library from a backup. Copy a backup to iCloud Drive or another location to keep it separately from the app.
 
-With the Watch companion installed, open StreamSift on the paired iPhone to send your favourites to the watch. Open a playlist on the watch and tap an item to listen. watchOS selects the audio output and can use the built-in speaker on supported models.
+Expand **Tip Jar** under **Settings → Support StreamSift** for optional tips.
 
-When you select a different favourite, the current audio continues while the new item buffers. StreamSift plays raw MPEG Layer II radio streams directly on the Watch. Use **Now Playing** in a playlist to see the station and any track title supplied by the stream, or to play or pause. The same title appears in the system media controls.
+### CarPlay
 
-Pausing live radio ends the connection and discards any buffered audio. Press Play to rejoin the live broadcast. Paused files keep their position. Open **Now Playing** and turn the Digital Crown or adjust **Playback volume**. StreamSift remembers the Watch volume in 5 percent steps and leaves VoiceOver and system volume alone.
+In StreamSift 1.4.4, open **StreamSift** on the CarPlay display. Choose **Resume Last Played**, or open a playlist in **Favourites** and pick an item. CarPlay's **Now Playing** screen provides the playback controls. Previous and Next move through the selected playlist.
 
-On the watch, choose **Genres**, scroll to a genre with the Digital Crown, then choose a station from its results. You can also open **Find Stations** and enter a station name or genre with the system keyboard, where available, or dictation. Choose **Search**, then tap a result to play it. Use **Add to Favourites** on a result or in **Now Playing** to save the station to your paired iPhone. If the phone is out of reach, the Watch queues the request for the next connection.
+### Apple Watch
 
-Watch **Settings** has separate **Search sounds** and **Search haptics** switches. The **Searching** indicator and **Cancel Search** are available with both switches off. Open **Device Playback Controls** for Apple's system controls. When the iPhone is the active audio source, you can control it from the Watch.
+The Watch companion is included in StreamSift 1.4.4. With it installed, open StreamSift on the paired iPhone to sync favourites. On the Watch, open a playlist or choose **Find Stations** or **Genres**. Search by typing or dictating. Audio plays directly from the Watch on the output selected by watchOS, including the built-in speaker on supported models.
 
-On iPhone, turn on **Sync recent searches with Apple Watch** under **Settings → Search Feedback**. Open **Recent Searches** on the Watch to play supported results from your iPhone searches. The current search can be shared when you first turn on the setting. New searches are added as they finish. Larger searches and results with temporary links are available on your iPhone. Clearing Recent Searches on your iPhone also clears the shared list when the devices next connect.
+Current audio continues while a new station buffers. The Watch supports live MPEG Layer II radio. Pausing live radio closes the connection so Play rejoins the current broadcast. Paused files keep their position. Open **Now Playing** to see the station and any track title it supplies. Adjust StreamSift volume with the Digital Crown there, or use the **Playback volume** control. Use **Add to Favourites** to save a station to your paired iPhone. The Watch can queue that request until it reconnects.
 
-On iPhone, turn on **Sync podcast positions with Apple Watch** under **Settings → Playback**. The switch starts off. On the Watch, **Continue Podcast** plays the most recent supported episode from your iPhone. Playback positions for supported podcast favourites sync in both directions when the devices reconnect. Open the episode again to use its latest position. The Watch needs a public HTTPS episode link it can keep. Some feeds supply changing links and those episodes continue to work on the iPhone. If both devices are playing the same episode, pause playback on the first device before continuing on the other.
+Watch **Settings** offers **Search sounds** and **Search haptics**. During a search, you can use **Cancel Search**. **Device Playback Controls** opens Apple's controls for the active audio source, including your paired iPhone.
 
-From Siri on the watch, say **Play radio in StreamSift**, then give the station name when asked. This searches saved stations and the public radio directory. You can also use **Play a favourite with StreamSift**, **Play a random favourite in StreamSift** or **Resume StreamSift**.
+On iPhone, turn on **Sync recent searches with Apple Watch** in **Settings → Search Feedback**. Open **Recent Searches**, next to **Find Stations** on the Watch, to see playable results from recent iPhone searches. Your current search can appear when you turn the setting on. New searches are shared after they finish. The Watch shows supported public links. For larger result lists or links that expire, use the iPhone. Clearing Recent Searches on the iPhone or turning the setting off clears the shared list when the devices reconnect.
 
-## Android updates
+In **Settings → Playback**, enable **Sync podcast positions with Apple Watch** if you want to continue supported episodes between devices. **Continue Podcast** opens the most recent eligible episode on the Watch. Saved positions sync when the devices reconnect. Open the episode again to use the latest position. A supported episode needs a public HTTPS playback link the Watch can keep. Pause playback on the first device before continuing on the other.
 
-Turn on **Check for updates at startup** under **Settings → App Updates** to see an update offer when you open StreamSift. The switch starts off. You can also use **Check for Updates** any time.
+On the Watch, you can tell Siri **“Play radio in StreamSift”** or **“Play a radio station in StreamSift”**, then give a station name. Say **“Play a favourite with StreamSift”** to choose a saved item by name, **“Play a random favourite in StreamSift”** to pick one at random, or **“Resume StreamSift”** to return to the last item.
 
-When **Download Update** is offered on Android 10 or later, choose it to save a verified update to Downloads. Choose **Open Downloads**, select the StreamSift APK and confirm the update in Android. **Open Release Page** lets you download it in your browser and also works on Android 8 and 9.
+## Android
+
+### Listening and downloads
+
+Use a result's TalkBack actions or touch-and-hold menu to **Download** a finite audio file. The notification playback controls can offer **Add to Favourites** or **Remove from Favourites** for the current radio station.
+
+An Android assistant that supports sending media search requests to StreamSift can open a named radio station or pick a saved live station. Try asking it to play a named station using StreamSift. Availability depends on your assistant and its Android media support. You can also use keyboard dictation in StreamSift's search field.
+
+Under **Settings → Display**, turn on **Landscape visualiser**, then rotate the phone while listening. For supported files, enable it before starting the file. **Show Results** puts the list and controls side by side. **Show Visualiser** returns to the spectrum. Android's system animation setting applies to the bars. Use **Timers** for the sleep timer or to set a radio alarm from your saved live stations.
+
+### Playlist folders and support
+
+Choose a folder under **Settings → Playlists and Favourites**. Drop playlists into **Import** inside that folder. With **Automatic favourites backups** on, look in **Backups** in the same folder. Use **Favourites Actions → Restore Favourites Backup** to restore a saved library. To reorder a favourite in Edit mode, touch and hold it or use its TalkBack actions and choose **Move to Position**.
+
+**Donate** is under **Settings → Support StreamSift**.
+
+### Android updates
+
+In **Settings → App Updates**, enable **Check for updates at startup** to get an update offer when you open StreamSift. You can also choose **Check for Updates** manually.
+
+On Android 10 or later, choose **Download Update** to save a verified update to Downloads. Choose **Open Downloads**, select the StreamSift APK and confirm the update in Android. **Open Release Page** lets you download it in your browser and also works on Android 8 and 9.
 
 ## Credits
 
-StreamSift was developed by Andre Louis with help from GPT Codex. The [StreamSift repository](https://github.com/OnjLouis/StreamSift) has source code, releases and issue reporting.
+Developed by Andre Louis with help from GPT Codex. Artwork by Alice Louis. The [StreamSift repository](https://github.com/OnjLouis/StreamSift) has the source code, releases and issue tracker.
