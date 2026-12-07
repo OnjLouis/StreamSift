@@ -138,7 +138,7 @@ public sealed partial class MainActivity : Activity
         UpdateHomePresentation();
         UpdatePlaybackTools();
         if (FilesPreferences.TakeBackupFailure()) Announce("Could not save a favourites backup. Check your Files folder.");
-        _ = ImportFavouriteFolder();
+        _ = RefreshFavouriteFiles();
         if (!firstResume) return;
         firstResume = false;
         list.Post(() =>

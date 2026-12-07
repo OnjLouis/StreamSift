@@ -4,18 +4,22 @@ using Android.OS;
 using Android.Views;
 using Android.Views.Accessibility;
 using Android.Widget;
+using AndroidX.SwipeRefreshLayout.Widget;
 using Action = System.Action;
 
 namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
+    private bool editingFavourites;
+
     private void ShowFavourites() => new FavouritesPanel(this).Show();
 
     private sealed class FavouritesPanel
     {
         private readonly MainActivity owner;
         private readonly ListView list;
+        private readonly SwipeRefreshLayout refresh;
         private readonly TextView empty;
         private readonly Button edit;
         private readonly Button actions;
@@ -48,7 +52,14 @@ public sealed partial class MainActivity
             list = new ListView(owner) { ContentDescription = "Favourites", ItemsCanFocus = true };
             adapter = new FavouriteAdapter(this);
             list.Adapter = adapter;
-            content.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+            refresh = new SwipeRefreshLayout(owner);
+            refresh.AddView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+            refresh.Refresh += async (_, _) =>
+            {
+                try { await owner.SyncFavouriteFolder(reportSuccess: false); }
+                finally { refresh.Refreshing = false; }
+            };
+            content.AddView(refresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
             deleteSelected = owner.Button("Delete Selected", () => DeleteSelected());
             deleteSelected.TooltipText = "Asks you to confirm before deleting the selected favourites.";
             content.AddView(deleteSelected);
@@ -64,7 +75,9 @@ public sealed partial class MainActivity
             {
                 owner.favouritesList = null;
                 owner.refreshFavourites = null;
+                owner.editingFavourites = false;
             };
+            _ = owner.SyncFavouriteFolder(automatic: true);
         }
 
         private void Refresh()
@@ -81,6 +94,8 @@ public sealed partial class MainActivity
         private void ToggleEditing()
         {
             editing = !editing;
+            owner.editingFavourites = editing;
+            refresh.Enabled = !editing;
             selected.Clear();
             edit.Text = editing ? "Done" : "Edit";
             edit.ContentDescription = editing ? "Done Editing" : "Edit";
@@ -96,6 +111,7 @@ public sealed partial class MainActivity
                 var entries = Store.ReadFavourites();
                 if (entries.Length != 0)
                     choices.Add(("Play Random", () => owner.playback.PlayRandom(entries, Reveal, fromFavourites: true)));
+                choices.Add(("Sync Favourites Now", () => _ = owner.SyncFavouriteFolder()));
                 choices.Add(("Import Playlists", () => owner.ChooseFavouriteDocument(export: false)));
                 choices.Add(("Import Results", () =>
                     owner.ShowFavouriteImportReport("Import Results", owner.FavouriteImporter.RecentReports)));

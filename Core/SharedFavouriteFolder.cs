@@ -105,6 +105,17 @@ public static class SharedFavouriteFolder
     public static bool Matches(SharedFavouriteGroup[] groups, SharedFavouriteCheckpoint checkpoint) =>
         Digest(Portable(groups)) == checkpoint.Digest;
 
+    public static string SyncSummary(IEnumerable<SharedFavouriteGroup> groups)
+    {
+        int localOnly = groups.Sum(group => group.Stations.Count(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)));
+        return localOnly switch
+        {
+            0 => "Favourites synced.",
+            1 => "Favourites synced. One favourite stays on this device because its address cannot be shared.",
+            _ => $"Favourites synced. {localOnly} favourites stay on this device because their addresses cannot be shared."
+        };
+    }
+
     public static SharedFavouriteCheckpoint? ReadCheckpoint(string? value) => value == null ? null :
 #if NET6_0
         JsonSerializer.Deserialize<SharedFavouriteCheckpoint>(value);

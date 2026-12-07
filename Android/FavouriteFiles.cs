@@ -237,20 +237,32 @@ public sealed partial class MainActivity
         }
     }
 
-    private async Task SyncFavouriteFolder(bool merge = false)
+    private async Task RefreshFavouriteFiles()
     {
-        if (syncingFavouriteFolder) return;
+        await ImportFavouriteFolder();
+        await SyncFavouriteFolder(automatic: true);
+    }
+
+    private async Task SyncFavouriteFolder(bool merge = false, bool automatic = false, bool reportSuccess = true)
+    {
+        if (IsDestroyed || automatic && (!homeVisible || editingFavourites)) return;
+        if (syncingFavouriteFolder)
+        {
+            if (!automatic) Announce("Favourites are already syncing.");
+            return;
+        }
         if (FilesPreferences.SyncLocation is not { } location)
         {
-            ChooseFavouriteFolder(syncAfterChoosing: true);
+            if (!automatic) ChooseFavouriteFolder(syncAfterChoosing: true);
             return;
         }
         syncingFavouriteFolder = true;
         try
         {
-            var groups = playback.Store.ReadFavouriteGroups();
-            var local = groups.Select(group => new SharedFavouriteGroup(group.Key, group.Stations)).ToArray();
             var previous = SharedFavouriteFolder.ReadCheckpoint(FilesPreferences.Checkpoint);
+            if (automatic && previous == null) return;
+            var groups = playback.Store.ReadFavouriteGroupsForSync();
+            var local = groups.Select(group => new SharedFavouriteGroup(group.Key, group.Stations)).ToArray();
             var result = await Task.Run(() =>
             {
                 var tree = FilesPreferences.OpenTree(location);
@@ -259,21 +271,26 @@ public sealed partial class MainActivity
                     .Select(file => (file.Name, (Func<Stream>)(() => tree.Open(file))));
                 return SharedFavouriteFolder.Sync(files, (name, bytes) => tree.Write(folder, name, bytes), local, previous, merge);
             });
-            if (IsDestroyed) return;
-            if (!ReferenceEquals(groups, playback.Store.ReadFavouriteGroups()))
-                throw new IOException("Favourites changed during sync. Run sync again to reconcile the copies.");
+            if (IsDestroyed || location != FilesPreferences.SyncLocation) return;
             if (!SharedFavouriteFolder.Matches(local, result.Checkpoint))
             {
-                var next = new FavouriteBackup(1, result.Groups.Select(group => new FavouriteGroup(group.Key, group.Stations)).ToArray());
-                if (!playback.Store.RestoreFavouriteBackup(next)) throw new IOException("Could not save shared favourites.");
+                if (automatic && editingFavourites) return;
+                if (!ReferenceEquals(groups, playback.Store.ReadFavouriteGroups()))
+                    throw new IOException("Favourites changed during sync. Run sync again to reconcile the copies.");
+                if (!playback.Store.ApplySharedFavourites(result.Groups)) throw new IOException("Could not save shared favourites.");
                 playback.NotifyFavouriteEdits();
             }
-            FilesPreferences.SetCheckpoint(result.Checkpoint);
-            ShowFavouriteImportReport("Shared Favourites", "Favourites synced.");
+            if (result.Checkpoint != previous) FilesPreferences.SetCheckpoint(result.Checkpoint);
+            if (!automatic && homeVisible)
+            {
+                string summary = SharedFavouriteFolder.SyncSummary(local);
+                if (reportSuccess) ShowFavouriteImportReport("Shared Favourites", summary);
+                else Announce(summary);
+            }
         }
         catch (SharedFavouriteConflictException)
         {
-            if (IsDestroyed) return;
+            if (automatic || IsDestroyed || !homeVisible || location != FilesPreferences.SyncLocation) return;
             new AlertDialog.Builder(this).SetTitle("Favourites Changed on Both Devices")!
                 .SetMessage("Merge both copies? This device’s names and order take priority. A favourite deleted on one device may return.")!
                 .SetNegativeButton("Cancel", (_, _) => { })!
@@ -281,6 +298,7 @@ public sealed partial class MainActivity
         }
         catch (Exception error) when (FavouriteFiles.IsFileError(error))
         {
+            if (automatic || IsDestroyed || !homeVisible || location != FilesPreferences.SyncLocation) return;
             ShowFavouriteImportReport("Shared Favourites", error is IOException or InvalidDataException ? error.Message :
                 "Could not access the shared folder. Choose it again to renew access.");
         }

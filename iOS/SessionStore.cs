@@ -392,6 +392,26 @@ internal sealed class SessionStore(string directory)
         backup.Groups.DistinctBy(group => group.Key, StringComparer.OrdinalIgnoreCase).Count() == backup.Groups.Length &&
         backup.Groups.Sum(group => (long)group.Stations.Length) <= MaxFavourites;
 
+    internal FavouriteGroup[] ReadFavouriteGroupsForSync()
+    {
+        var groups = ReadFavouriteGroups();
+        if (favouriteLibraryUnreadable) throw new IOException("Favourites could not be read.");
+        return groups;
+    }
+
+    internal bool ApplySharedFavourites(SharedFavouriteGroup[] shared)
+    {
+        var localOnly = ReadFavouriteGroups().Select(group => group with
+        {
+            Stations = group.Stations.Where(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)).ToArray()
+        });
+        var joined = shared.Select(group => new FavouriteGroup(group.Key, group.Stations)).Concat(localOnly)
+            .GroupBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new FavouriteGroup(group.Key, group.SelectMany(row => row.Stations)
+                .DistinctBy(station => station.Url).ToArray())).Where(group => group.Stations.Length > 0).ToArray();
+        return RestoreFavouriteBackup(new FavouriteBackup(FavouriteBackupVersion, joined));
+    }
+
     internal bool RestoreFavouriteBackup(FavouriteBackup backup) => IsValidFavouriteBackup(backup) &&
         SaveFavouriteGroups(backup.Groups.Select(group => group with
         {

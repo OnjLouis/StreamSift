@@ -72,7 +72,16 @@ internal static class MobileFavouriteChecks
                 "Restoring preserves playlist membership, custom names and order.");
             Check(!damaged.RestoreFavouriteBackup(new FavouriteBackup(999, [])) &&
                 new SessionStore(root).ReadFavouriteGroups().Length == 3, "An unsupported backup leaves the library intact.");
-            return 19;
+            var localAddress = new Uri("https://audio.example/legacy.m3u8");
+            var localOnly = station with { Name = "Local Only", Url = localAddress, FoundOn = localAddress };
+            Check(store.ImportFavourites([localOnly], "Local Playlist") == 1 &&
+                store.ApplySharedFavourites([new SharedFavouriteGroup("Remote Playlist", [next])]) &&
+                new SessionStore(root).ReadFavouriteGroups().Any(group =>
+                    group.Key == "Local Playlist" && group.Stations.Single().Url == localAddress) &&
+                store.ReadFavouriteGroups().Any(group =>
+                    group.Key == "Remote Playlist" && group.Stations.Single().Url == next.Url),
+                "Pulling favourites preserves a local-only address and its playlist.");
+            return 20;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
