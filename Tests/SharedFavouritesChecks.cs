@@ -13,7 +13,7 @@ internal static class SharedFavouritesChecks
             var insecure = Station("Unshared HTTP station", "http://audio.example/live");
             var a = SharedFavouriteFolder.Sync(root, [new("Playlist", [first, second, insecure])], null);
             Check(a.Groups.Single().Stations.SequenceEqual([first, second]), "Shared snapshots contain mobile-compatible favourites.");
-            var b = SharedFavouriteFolder.Sync(root, [new("", [third])], null);
+            var b = SharedFavouriteFolder.Sync(root, [new("", [first, third])], null);
             Check(b.Groups.Select(group => group.Key).SequenceEqual(["", "Playlist"]), "The first sync retains both libraries and groups.");
             a = SharedFavouriteFolder.Sync(root, a.Groups, a.Checkpoint);
             Check(a.Checkpoint == b.Checkpoint && a.Groups[0].Stations.SequenceEqual([third]), "The other device pulls the same revision.");

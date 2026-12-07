@@ -55,7 +55,7 @@ public static class SharedFavouriteFolder
 
         var shared = heads.OrderBy(revision => revision.Id).SelectMany(revision => revision.Groups);
         var next = diverged ? Merge(local.Concat(shared)) : remote == null || previous == null
-            ? Merge(shared.Concat(local))
+            ? MergeNewDevice(remote?.Groups ?? [], local)
             : localHash == previous!.Digest ? remote.Groups : local;
         string digest = Digest(next);
         if (remote != null && digest == Digest(remote.Groups)) return new(next, new(remote.Id, digest));
@@ -86,6 +86,15 @@ public static class SharedFavouriteFolder
         {
             if (File.Exists(stage)) File.Delete(stage);
         }
+    }
+
+    private static SharedFavouriteGroup[] MergeNewDevice(SharedFavouriteGroup[] shared, SharedFavouriteGroup[] local)
+    {
+        // A new device may bring a flat copy of stations already organized in the shared library.
+        var sharedAddresses = shared.SelectMany(group => group.Stations).Select(station => station.Url).ToHashSet();
+        return Merge(shared.Concat(local.Select(group => group.Key.Length == 0
+            ? group with { Stations = group.Stations.Where(station => !sharedAddresses.Contains(station.Url)).ToArray() }
+            : group)));
     }
 
     private static SharedFavouriteGroup[] Portable(IEnumerable<SharedFavouriteGroup> groups) =>
