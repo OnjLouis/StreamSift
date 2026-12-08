@@ -27,11 +27,7 @@ public sealed partial class MainActivity
         picker.EmptyView = empty;
         var dialog = OpenPanel("Genres and FM", panel, genres, scroll: false);
         if (panel.GetChildAt(0) is Button fmReceivers)
-            fmReceivers.Click += (_, _) =>
-            {
-                dialog.Dismiss();
-                ShowFmReceivers();
-            };
+            fmReceivers.Click += (_, _) => ShowFmReceivers(fmReceivers);
         if (dialog.Window is { } window)
         {
             window.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);

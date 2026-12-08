@@ -79,7 +79,57 @@ public sealed partial class MainActivity
     private static bool CanPlayAudio(Station row) => !row.IsVideo &&
         (row.Url.Scheme == Uri.UriSchemeHttps || PublicLiveRadio.CanUseHttp(row));
 
-    private async void ShowFmReceivers()
+    private Dialog OpenFmPage(string title, View body, View returnFocus, out TextView heading, params View[] actions)
+    {
+        var dialog = new Dialog(this);
+        dialog.RequestWindowFeature((int)WindowFeatures.NoTitle);
+        var page = Column();
+        page.FocusableInTouchMode = true;
+        page.ImportantForAccessibility = ImportantForAccessibility.No;
+        var navigation = new LinearLayout(this);
+        navigation.SetGravity(GravityFlags.CenterVertical);
+        var back = ToolbarButton(Resource.Drawable.fm_back, "Back", dialog.Dismiss);
+        navigation.AddView(back, new LinearLayout.LayoutParams(Dp(48), Dp(48)));
+        heading = Text(title, 20);
+        if (actions is [ImageButton]) heading.Gravity = GravityFlags.Center;
+        Heading(heading);
+        heading.SetMaxLines(2);
+        heading.Ellipsize = global::Android.Text.TextUtils.TruncateAt.End;
+        navigation.AddView(heading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        page.AddView(navigation);
+
+        var metrics = Resources!.DisplayMetrics!;
+        var toolbar = navigation;
+        if (actions.Length > 1 && (metrics.WidthPixels / metrics.Density < 360 || Resources.Configuration!.FontScale > 1.25f))
+        {
+            toolbar = new LinearLayout(this);
+            toolbar.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
+            page.AddView(toolbar);
+        }
+        foreach (var action in actions)
+            toolbar.AddView(action, new LinearLayout.LayoutParams(
+                action is ImageButton ? Dp(48) : ViewGroup.LayoutParams.WrapContent, Dp(48)));
+
+        page.AddView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+        dialog.SetContentView(page);
+        dialog.DismissEvent += (_, _) => RestorePanelFocus(returnFocus);
+        dialog.Show();
+        if (dialog.Window is { } window)
+        {
+            using var background = new global::Android.Util.TypedValue();
+            if (Theme!.ResolveAttribute(global::Android.Resource.Attribute.ColorBackground, background, true))
+            {
+                if (background.ResourceId != 0) window.SetBackgroundDrawableResource(background.ResourceId);
+                else window.SetBackgroundDrawable(new global::Android.Graphics.Drawables.ColorDrawable(new global::Android.Graphics.Color(background.Data)));
+            }
+            window.SetLayout(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+            window.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);
+        }
+        page.RequestFocus();
+        return dialog;
+    }
+
+    private async void ShowFmReceivers(View? returnFocus = null)
     {
         if (search != null || IsFinishing || IsDestroyed) return;
         var content = PanelContent();
@@ -87,22 +137,32 @@ public sealed partial class MainActivity
         filter.SetSingleLine(true);
         var state = Text("Loading public FM receivers…");
         var list = new ListView(this);
-        var tune = Button("Tune Receiver", () => { });
-        var options = Button("Filter and Sort Receivers", () => { });
-        var random = Button("Play Random", () => { });
-        var now = Button("Now Playing", () => { });
-        tune.Enabled = false;
+        var options = ToolbarButton(Resource.Drawable.fm_filter, "Filter and Sort Receivers", () => { });
+        var random = ToolbarButton(Resource.Drawable.fm_shuffle, "Play Random", () => { });
+        var now = ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
+        var tune = Button("Tune", () => { });
+        tune.ContentDescription = "Tune Receiver";
+        tune.SetMinWidth(Dp(48));
+        tune.SetMinimumWidth(Dp(48));
+        tune.SetPadding(Dp(8), 0, Dp(8), 0);
+        tune.Enabled = random.Enabled = options.Enabled = false;
+        filter.ImeOptions = ImeAction.Search;
         content.AddView(filter);
-        content.AddView(options);
         content.AddView(state);
         content.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
-        content.AddView(Bar(random, tune, now));
-        var dialog = OpenPanel("FM Receivers", content, genres, scroll: false);
-        if (dialog.Window is { } window)
+        var dialog = OpenFmPage("FM Receivers", content, returnFocus ?? genres, out _, options, random, now, tune);
+        void DismissFilterKeyboard()
         {
-            window.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);
-            window.SetLayout(ViewGroup.LayoutParams.MatchParent, (int)(Resources!.DisplayMetrics!.HeightPixels * 0.85));
+            if (!filter.HasFocus) return;
+            (GetSystemService(InputMethodService) as InputMethodManager)?.HideSoftInputFromWindow(filter.WindowToken, HideSoftInputFlags.None);
+            filter.ClearFocus();
         }
+        filter.EditorAction += (_, args) =>
+        {
+            if (args.ActionId != ImeAction.Search) return;
+            DismissFilterKeyboard();
+            args.Handled = true;
+        };
         using var load = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var lifetime = new CancellationTokenSource();
         FmdxReceiver[] catalogue = [], rows = [];
@@ -137,7 +197,9 @@ public sealed partial class MainActivity
             entries = rows.Select(receiver => receiver.ToStation()).ToArray();
             adapter.NotifyDataSetChanged();
             if (rows.Length > 0) list.SetSelection(Math.Clamp(previous, 0, rows.Length - 1));
-            state.Text = rows.Length == 0 ? "No matching FM receivers" : $"{rows.Length} FM receivers";
+            state.Text = "No matching FM receivers.";
+            state.Visibility = rows.Length == 0 ? ViewStates.Visible : ViewStates.Gone;
+            options.Enabled = catalogue.Length > 0;
             random.Enabled = rows.Length > 0;
             now.Enabled = playback.Current != null;
             UpdateTune();
@@ -172,6 +234,7 @@ public sealed partial class MainActivity
         options.Click += (_, _) =>
         {
             if (catalogue.Length == 0) return;
+            DismissFilterKeyboard();
             ShowReceiverOptions(options, catalogue, async () =>
             {
                 if (checking || !showing) return;
@@ -198,11 +261,21 @@ public sealed partial class MainActivity
         tune.Click += (_, _) =>
         {
             if (FmdxReceiver.FromStation(playback.Current) is { } receiver && CanTune(receiver))
+            {
+                DismissFilterKeyboard();
                 ShowTuneReceiver(receiver, tune);
+            }
         };
-        now.Click += (_, _) => ShowNowPlaying(now);
-        random.Click += (_, _) => playback.PlayRandom(entries,
-            station => Reveal(station.Url, focus: true));
+        now.Click += (_, _) =>
+        {
+            DismissFilterKeyboard();
+            ShowNowPlaying(now);
+        };
+        random.Click += (_, _) =>
+        {
+            DismissFilterKeyboard();
+            playback.PlayRandom(entries, station => Reveal(station.Url, focus: true));
+        };
         UpdatePlaybackRow();
         try
         {
@@ -217,7 +290,7 @@ public sealed partial class MainActivity
         catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or
             OperationCanceledException or System.Text.Json.JsonException)
         {
-            if (showing) state.Text = "Could not load public FM receivers. Close and try again.";
+            if (showing) state.Text = "Could not load public FM receivers. Go back and try again.";
         }
     }
 
@@ -225,38 +298,24 @@ public sealed partial class MainActivity
     {
         var body = PanelContent();
         var countries = FmReceiverView.Countries(catalogue);
-        var country = Button("Country", () => { });
-        var access = Button("Guest tuning", () => { });
-        var sort = Button("Sort by", () => { });
-        string[] accessNames = ["Any", "Tuning allowed", "Tuning unavailable", "Tuning not verified"];
-        FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
-        string[] orders = ["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"];
-        void UpdateLabels()
-        {
-            var selected = countries.FirstOrDefault(item => item.Code == fmView.Country).Name ?? "All countries";
-            country.Text = $"Country · {selected}";
-            access.Text = $"Guest tuning · {accessNames[Array.IndexOf(accessValues, fmView.Access)]}";
-            sort.Text = $"Sort by · {orders[(int)fmView.Order]}";
-            changed();
-        }
+        string CountryName() => countries.FirstOrDefault(item => item.Code == fmView.Country).Name ?? "All countries";
+        AddHeading(body, "Country");
+        var country = Button(CountryName(), () => { });
         country.Click += (_, _) => ShowReceiverCountries(country, countries, selected =>
         {
             fmView = fmView with { Country = selected };
-            UpdateLabels();
-        });
-        access.Click += (_, _) => Choose("Guest Tuning", accessNames, Array.IndexOf(accessValues, fmView.Access), selected =>
-        {
-            fmView = fmView with { Access = accessValues[selected] };
-            UpdateLabels();
-        });
-        sort.Click += (_, _) => Choose("Sort FM Receivers", orders, (int)fmView.Order, selected =>
-        {
-            fmView = fmView with { Order = (FmReceiverOrder)selected };
-            UpdateLabels();
+            country.Text = CountryName();
+            changed();
         });
         body.AddView(country);
-        body.AddView(access);
-        body.AddView(sort);
+        FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
+        AddHeading(body, "Guest Tuning");
+        AddOptions(["Any guest tuning status", "Allows guest tuning", "Does not allow guest tuning", "Tuning access unknown"],
+            Array.IndexOf(accessValues, fmView.Access), selected => fmView = fmView with { Access = accessValues[selected] });
+        AddHeading(body, "Sort");
+        AddOptions(["Name A to Z", "Name Z to A", "Country A to Z", "City A to Z", "Guest tuning allowed first"],
+            (int)fmView.Order, selected => fmView = fmView with { Order = (FmReceiverOrder)selected });
+        AddHeading(body, "Tuning Access");
         var probe = Button("Check Tuning Access", () => { });
         probe.Click += async (_, _) =>
         {
@@ -265,8 +324,30 @@ public sealed partial class MainActivity
             finally { probe.Enabled = true; }
         };
         body.AddView(probe);
-        UpdateLabels();
-        OpenPanel("Filter and Sort Receivers", body, anchor);
+        body.AddView(Text($"Checks up to {GuestCheckBatch} receivers in the selected country and search results. Run again to check more."));
+        var done = Button("Done", () => { });
+        var dialog = OpenFmPage("Filter and Sort Receivers", Scroll(body), anchor, out _, done);
+        done.Click += (_, _) => dialog.Dismiss();
+
+        void AddOptions(string[] labels, int selected, Action<int> apply)
+        {
+            var group = new RadioGroup(this);
+            for (int index = 0; index < labels.Length; index++)
+            {
+                var option = new RadioButton(this) { Id = View.GenerateViewId(), Text = labels[index] };
+                option.SetMinHeight(Dp(48));
+                group.AddView(option);
+                if (index == selected) group.Check(option.Id);
+            }
+            group.CheckedChange += (_, args) =>
+            {
+                int index = group.IndexOfChild(group.FindViewById(args.CheckedId));
+                if (index < 0) return;
+                apply(index);
+                changed();
+            };
+            body.AddView(group);
+        }
     }
 
     private void ShowReceiverCountries(View anchor, (string Code, string Name)[] countries, Action<string?> selected)
@@ -274,13 +355,13 @@ public sealed partial class MainActivity
         var body = PanelContent();
         var filter = new EditText(this) { Hint = "Filter countries" };
         filter.SetSingleLine(true);
+        var all = Button("All countries", () => { });
         var list = new ListView(this);
-        body.AddView(Button("All countries", () => { }));
         body.AddView(filter);
+        body.AddView(all);
         body.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
-        var dialog = OpenPanel("Filter by Country", body, anchor, scroll: false);
-        dialog.Window?.SetLayout(ViewGroup.LayoutParams.MatchParent, (int)(Resources!.DisplayMetrics!.HeightPixels * 0.75));
-        if (body.GetChildAt(0) is Button all) all.Click += (_, _) => { selected(null); dialog.Dismiss(); };
+        var dialog = OpenFmPage("Filter by Country", body, anchor, out _);
+        all.Click += (_, _) => { selected(null); dialog.Dismiss(); };
         var matches = countries;
         void Reload()
         {
@@ -338,18 +419,25 @@ public sealed partial class MainActivity
         field.SetSingleLine(true);
         field.SetSelectAllOnFocus(true);
         var apply = Button("Tune", () => { });
-        var nowPlaying = Button("Now Playing", () => { });
-        content.AddView(nowPlaying);
+        apply.ContentDescription = "Apply Frequency";
+        apply.Visibility = ViewStates.Gone;
+        field.FocusChange += (_, args) => apply.Visibility = args.HasFocus ? ViewStates.Visible : ViewStates.Gone;
+        var nowPlaying = ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
+        var entry = new LinearLayout(this);
+        entry.SetGravity(GravityFlags.CenterVertical);
+        entry.AddView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
+        entry.AddView(apply);
         content.AddView(wheels);
-        content.AddView(field);
-        content.AddView(apply);
+        content.AddView(entry);
+        status.SetPadding(0, Dp(12), 0, Dp(8));
         content.AddView(status);
         content.AddView(rds);
-        content.AddView(Text("Frequency changes affect everyone listening to this receiver."));
+        var notice = Text("Frequency changes affect everyone listening to this receiver.");
+        notice.SetPadding(0, Dp(8), 0, 0);
+        content.AddView(notice);
         View[] controls = [step, frequency, field, apply];
         SetAvailable(false);
-        var dialog = OpenPanel("Tune " + receiver.Name, content, tuneButton);
-        dialog.Window?.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);
+        var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(content), tuneButton, out var heading, nowPlaying);
 
         MobileReceiverTuning? tuning = null;
         FmdxReceiver? activeReceiver = receiver;
@@ -401,7 +489,7 @@ public sealed partial class MainActivity
         }
         void SetAvailable(bool available)
         {
-            wheels.Visibility = field.Visibility = apply.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
+            wheels.Visibility = entry.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
             foreach (var view in controls) view.Enabled = available;
         }
         void ResetFrequencyWheel(decimal selected)
@@ -457,7 +545,7 @@ public sealed partial class MainActivity
             {
                 StopTuning();
                 activeReceiver = current;
-                dialog.SetTitle(current == null ? "Tune FM Receiver" : "Tune " + current.Name);
+                heading.Text = current == null ? "Tune FM Receiver" : "Tune " + current.Name;
             }
             if (current == null || !CanTune(current))
             {
