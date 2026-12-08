@@ -6,6 +6,7 @@ using System.Text.Json;
 namespace StreamSift;
 
 internal enum FmdxGuestAccess { Unknown, Allowed, Denied }
+internal readonly record struct FmdxLiveState(decimal Frequency, string? StationName, bool? ForcedMono);
 
 internal static class FmdxTuner
 {
@@ -16,7 +17,7 @@ internal static class FmdxTuner
 
     internal static TimeSpan FrequencyRefreshInterval { get; } = TimeSpan.FromSeconds(1);
 
-    internal static async Task<(decimal Frequency, string? StationName)?> ReadLiveStateAsync(
+    internal static async Task<FmdxLiveState?> ReadLiveStateAsync(
         HttpClient client, FmdxReceiver receiver, CancellationToken token)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -30,7 +31,7 @@ internal static class FmdxTuner
             string? station = state.TryGetProperty("ps", out var ps) && ps.ValueKind == JsonValueKind.String
                 ? new string(ps.GetString()!.Where(character => !char.IsControl(character)).Take(64).ToArray()).Trim()
                 : null;
-            return (Math.Round(frequency, 3), string.IsNullOrEmpty(station) ? null : station);
+            return new FmdxLiveState(Math.Round(frequency, 3), string.IsNullOrEmpty(station) ? null : station, ReadForcedMono(state));
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException)
@@ -54,6 +55,22 @@ internal static class FmdxTuner
     {
         using var json = await ReadStateAsync(client, receiver, token).ConfigureAwait(false);
         return ReadFrequency(json.RootElement);
+    }
+
+    private static bool? ReadForcedMono(JsonElement state) =>
+        state.ValueKind == JsonValueKind.Object && state.TryGetProperty("stForced", out var mode) ? mode.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String or JsonValueKind.Number when mode.ToString() == "1" => true,
+            JsonValueKind.String or JsonValueKind.Number when mode.ToString() == "0" => false,
+            _ => null
+        } : null;
+
+    private static async Task<bool?> ReadForcedMonoAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)
+    {
+        using var json = await ReadStateAsync(client, receiver, token).ConfigureAwait(false);
+        return ReadForcedMono(json.RootElement);
     }
 
     private static decimal ReadFrequency(JsonElement state)
@@ -91,11 +108,12 @@ internal static class FmdxTuner
         return JsonDocument.Parse(data);
     }
 
-    internal static async Task EnsureTuningAllowedAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)
+    internal static async Task<bool> VerifyGuestControlsAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)
     {
         var page = await FmdxAudio.ReadPlayerPageAsync(client, receiver, token).ConfigureAwait(false);
         if (!AllowsGuestTuning(page))
             throw new InvalidDataException("This receiver does not allow guest tuning.");
+        return page.QuerySelector(".stereo-container[role=button]:not([aria-disabled=true]):not([disabled])") != null;
     }
 
     private static bool AllowsGuestTuning(AngleSharp.Dom.IDocument page) =>
@@ -123,17 +141,47 @@ internal static class FmdxTuner
     {
         if (!isPlaying()) throw new InvalidDataException(PlayToTune);
         // Recheck the published guest controls just before sending a single frequency change.
-        await EnsureTuningAllowedAsync(client, receiver, token).ConfigureAwait(false);
+        await VerifyGuestControlsAsync(client, receiver, token).ConfigureAwait(false);
         if (await CurrentAsync(client, receiver, token).ConfigureAwait(false) == mhz) return true;
+        await SendCommandAsync(receiver, TuneCommand(mhz), isPlaying, token).ConfigureAwait(false);
+        return await WaitForConfirmationAsync(async () =>
+            await CurrentAsync(client, receiver, token).ConfigureAwait(false) == mhz, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<bool> SetForcedMonoAsync(HttpClient client, FmdxReceiver receiver, bool forceMono,
+        Func<bool> isPlaying, CancellationToken token, Func<string, CancellationToken, Task>? send = null)
+    {
+        if (!isPlaying()) throw new InvalidDataException(PlayToTune);
+        if (!await VerifyGuestControlsAsync(client, receiver, token).ConfigureAwait(false) ||
+            await ReadForcedMonoAsync(client, receiver, token).ConfigureAwait(false) is not bool current)
+            throw new InvalidDataException("This receiver does not expose a mono control.");
+        if (current == forceMono) return true;
+
+        // The FM-DX control channel uses B1 for forced mono and B0 for automatic stereo.
+        string command = forceMono ? "B1" : "B0";
+        if (!isPlaying()) throw new InvalidDataException(PlayToTune);
+        token.ThrowIfCancellationRequested();
+        await (send?.Invoke(command, token) ?? SendCommandAsync(receiver, command, isPlaying, token)).ConfigureAwait(false);
+        return await WaitForConfirmationAsync(async () =>
+            await ReadForcedMonoAsync(client, receiver, token).ConfigureAwait(false) == forceMono, token).ConfigureAwait(false);
+    }
+
+    private static async Task SendCommandAsync(FmdxReceiver receiver, string command, Func<bool> isPlaying, CancellationToken token)
+    {
+        if (!isPlaying()) throw new InvalidDataException(PlayToTune);
         using var connection = await FmdxConnection.OpenAsync(receiver, "text", token).ConfigureAwait(false);
         if (!isPlaying()) throw new InvalidDataException(PlayToTune);
         token.ThrowIfCancellationRequested();
-        await connection.Socket.SendAsync(Encoding.ASCII.GetBytes(TuneCommand(mhz)).AsMemory(),
+        await connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(),
             WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> WaitForConfirmationAsync(Func<Task<bool>> confirmed, CancellationToken token)
+    {
         for (int attempt = 0; attempt < AcknowledgementChecks; attempt++)
         {
             await Task.Delay(350, token).ConfigureAwait(false);
-            if (await CurrentAsync(client, receiver, token).ConfigureAwait(false) == mhz) return true;
+            if (await confirmed().ConfigureAwait(false)) return true;
         }
         return false;
     }

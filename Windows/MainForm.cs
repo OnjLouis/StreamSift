@@ -1175,12 +1175,15 @@ internal sealed partial class MainForm : AppearanceForm
             {
                 sentFrequencies.Add(value);
                 return Task.FromResult(("Tuned.", true));
-            }))
+            }, setForcedMono: _ => Task.FromResult(("Forced mono.", true)), initialForcedMono: true))
         {
             var grid = tuning.Controls.OfType<TableLayoutPanel>().Single();
             var step = grid.Controls.OfType<ComboBox>().SingleOrDefault();
             var frequency = grid.Controls.OfType<NumericUpDown>().SingleOrDefault();
+            var mono = grid.Controls.OfType<CheckBox>().SingleOrDefault();
             if (step == null || frequency == null || step.TabIndex >= frequency.TabIndex ||
+                mono == null || !mono.Checked || !mono.Enabled || mono.AutoCheck ||
+                mono.AccessibilityObject.Name != "Force mono" || mono.TabIndex <= frequency.TabIndex ||
                 step.AccessibilityObject.Name != "Frequency step" ||
                 frequency.AccessibilityObject.Name != "Frequency in megahertz" ||
                 frequency.Increment != 0.1m ||

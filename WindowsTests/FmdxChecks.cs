@@ -35,16 +35,19 @@ internal static class FmdxChecks
             !FmdxTuner.TryFrequency("99.9\nwL0", out _),
             "FMDX tuning uses a single bounded FM frequency in integer kilohertz.");
         using var open = new HttpClient(new ReceiverPage(locked: false));
-        await FmdxTuner.EnsureTuningAllowedAsync(open, chosen, CancellationToken.None);
+        check(!await FmdxTuner.VerifyGuestControlsAsync(open, chosen, CancellationToken.None),
+            "An ordinary guest tune control does not imply support for forced mono.");
         using var locked = new HttpClient(new ReceiverPage(locked: true));
         var rejected = false;
-        try { await FmdxTuner.EnsureTuningAllowedAsync(locked, chosen, CancellationToken.None); }
+        try { await FmdxTuner.VerifyGuestControlsAsync(locked, chosen, CancellationToken.None); }
         catch (InvalidDataException) { rejected = true; }
         check(rejected, "FMDX tuning honours a receiver's visible lock.");
         bool inactiveTuneRejected = false;
         try { await FmdxTuner.TuneAsync(locked, chosen, 99.9m, () => false, CancellationToken.None); }
         catch (InvalidDataException error) { inactiveTuneRejected = error.Message == FmdxTuner.PlayToTune; }
         check(inactiveTuneRejected, "FMDX tuning rejects an inactive relay before checking the receiver.");
+
+        await CheckForcedMonoAsync(check, chosen);
 
         int opened = 0;
         byte[] audio = [0xff, 0xfb, 0x90, 0x64];
@@ -94,6 +97,47 @@ internal static class FmdxChecks
             "FMDX enables tuning only between the first audio write and the end of delivery.");
 
         await CheckHttpsUpgradeAsync(check);
+    }
+
+    private static async Task CheckForcedMonoAsync(Action<bool, string> check, FmdxReceiver receiver)
+    {
+        using var handler = new ReceiverPage(locked: false, monoControl: true);
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var sent = new List<string>();
+        Task Set(string command, CancellationToken token)
+        {
+            sent.Add(command);
+            handler.Mode = command == "B1" ? "true" : "0";
+            return Task.CompletedTask;
+        }
+        handler.Mode = "false";
+        bool before = (await FmdxTuner.ReadLiveStateAsync(client, receiver, CancellationToken.None))?.ForcedMono == false;
+        bool mono = await FmdxTuner.SetForcedMonoAsync(client, receiver, true, () => true, CancellationToken.None, Set);
+        bool again = await FmdxTuner.SetForcedMonoAsync(client, receiver, true, () => true, CancellationToken.None, Set);
+        bool stereo = await FmdxTuner.SetForcedMonoAsync(client, receiver, false, () => true, CancellationToken.None, Set);
+        check(before && mono && again && stereo && sent.SequenceEqual(["B1", "B0"]),
+            "Receiver mono acknowledges B1, skips a redundant command and returns to automatic stereo with B0.");
+
+        using var locked = new HttpClient(new ReceiverPage(locked: true, monoControl: true));
+        using var unsupported = new HttpClient(new ReceiverPage(locked: false));
+        sent.Clear();
+        check(await Refuses(locked, playing: true) && await Refuses(unsupported, playing: true) &&
+              await Refuses(client, playing: false),
+            "Locked, unsupported and inactive receivers never receive a mono command.");
+        handler.Mode = "null";
+        check(await Refuses(client, playing: true), "An unknown receiver mode is not guessed.");
+
+        handler.Mode = "false";
+        bool unconfirmed = await FmdxTuner.SetForcedMonoAsync(client, receiver, true, () => true, CancellationToken.None,
+            (command, _) => { sent.Add(command); return Task.CompletedTask; });
+        check(!unconfirmed && sent.SequenceEqual(["B1"]), "An unacknowledged mode change sends one command and reports failure.");
+
+        async Task<bool> Refuses(HttpClient source, bool playing)
+        {
+            try { await FmdxTuner.SetForcedMonoAsync(source, receiver, true, () => playing, CancellationToken.None, Set); }
+            catch (InvalidDataException) { return sent.Count == 0; }
+            return false;
+        }
     }
 
     private static async Task CheckHttpsUpgradeAsync(Action<bool, string> check)
@@ -194,16 +238,21 @@ internal static class FmdxChecks
         if (correctAccept) await tls.WriteAsync(new byte[] { 0x82, 4, (byte)'t', (byte)'e', (byte)'s', (byte)'t' }, token);
     }
 
-    private sealed class ReceiverPage(bool locked) : HttpMessageHandler
+    private sealed class ReceiverPage(bool locked, bool monoControl = false) : HttpMessageHandler
     {
+        internal string Mode { get; set; } = "false";
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("""
+                Content = request.RequestUri!.AbsolutePath.EndsWith("/api", StringComparison.Ordinal) ?
+                    new StringContent($"{{\"freq\":99.9,\"stForced\":{Mode}}}", Encoding.UTF8, "application/json") :
+                    new StringContent("""
                     <script src="js/3las/3las.js"></script>
                     <button class="playbutton">Play</button>
                     <input id="commandinput">
-                    """ + (locked ? """<div class="tuner-status">Locked</div>""" : ""),
+                    """ + (locked ? """<div class="tuner-status">Locked</div>""" : "") +
+                    (monoControl ? """<span class="stereo-container" role="button">Mono</span>""" : ""),
                     System.Text.Encoding.UTF8, "text/html")
             });
     }

@@ -181,11 +181,13 @@ internal sealed partial class MainForm
         tuneFmCommand.Enabled = false;
         try
         {
-            await FmdxTuner.EnsureTuningAllowedAsync(client, receiver, request.Token);
-            decimal frequency = await FmdxTuner.CurrentAsync(client, receiver, request.Token);
+            bool hasMonoControl = await FmdxTuner.VerifyGuestControlsAsync(client, receiver, request.Token);
+            var state = await FmdxTuner.ReadLiveStateAsync(client, receiver, request.Token);
+            decimal frequency = state?.Frequency ?? await FmdxTuner.CurrentAsync(client, receiver, request.Token);
             if (closing || IsDisposed || owner.IsDisposed || !StillPlaying()) return;
 
             request.CancelAfter(Timeout.InfiniteTimeSpan);
+            var commands = new SemaphoreSlim(1);
             async Task<(string Message, bool Confirmed)> Apply(decimal target)
             {
                 using var command = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
@@ -194,7 +196,9 @@ internal sealed partial class MainForm
                 bool confirmed = false;
                 try
                 {
-                    confirmed = await FmdxTuner.TuneAsync(client, receiver, target, () => relay.IsPlaying, command.Token);
+                    await commands.WaitAsync(command.Token);
+                    try { confirmed = await FmdxTuner.TuneAsync(client, receiver, target, StillPlaying, command.Token); }
+                    finally { commands.Release(); }
                     message = confirmed ? $"{receiver.Name} is tuned to {target:0.###} MHz." :
                         $"{receiver.Name} did not confirm the frequency change.";
                 }
@@ -207,8 +211,31 @@ internal sealed partial class MainForm
                 if (!request.IsCancellationRequested && !closing && !IsDisposed && !owner.IsDisposed) report(message);
                 return (message, confirmed);
             }
+            async Task<(string Message, bool Confirmed)> SetMono(bool forceMono)
+            {
+                using var command = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
+                command.CancelAfter(TimeSpan.FromSeconds(8));
+                try
+                {
+                    await commands.WaitAsync(command.Token);
+                    bool confirmed;
+                    try { confirmed = await FmdxTuner.SetForcedMonoAsync(client, receiver, forceMono, StillPlaying, command.Token); }
+                    finally { commands.Release(); }
+                    return confirmed
+                        ? (forceMono ? "Forced mono." : "Automatic stereo.", true)
+                        : ("The receiver did not confirm the audio mode change.", false);
+                }
+                catch (InvalidDataException error) { return (error.Message, false); }
+                catch (Exception error) when (error is OperationCanceledException or HttpRequestException or
+                    IOException or System.Text.Json.JsonException or System.Net.WebSockets.WebSocketException or ObjectDisposedException)
+                {
+                    return ("The receiver did not confirm the audio mode change.", false);
+                }
+            }
+
             using var picker = ResultDialog.TuneFmReceiver(receiver, frequency, OpenManual, fmdxStepKhz,
-                value => fmdxStepKhz = value, Apply, token => FmdxTuner.ReadLiveStateAsync(client, receiver, token));
+                value => fmdxStepKhz = value, Apply, token => FmdxTuner.ReadLiveStateAsync(client, receiver, token),
+                hasMonoControl ? SetMono : null, state?.ForcedMono);
             tuneDialog = picker;
             picker.ShowDialog(owner);
             request.Cancel();

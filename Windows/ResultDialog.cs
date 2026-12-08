@@ -305,7 +305,8 @@ internal sealed class ResultDialog : AppearanceForm
 
     internal static ResultDialog TuneFmReceiver(FmdxReceiver receiver, decimal current, Action openManual,
         int stepKhz, Action<int> setStep, Func<decimal, Task<(string Message, bool Confirmed)>> apply,
-        Func<CancellationToken, Task<(decimal Frequency, string? StationName)?>>? readLive = null)
+        Func<CancellationToken, Task<FmdxLiveState?>>? readLive = null,
+        Func<bool, Task<(string Message, bool Confirmed)>>? setForcedMono = null, bool? initialForcedMono = null)
     {
         int[] steps = [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
         var step = new ComboBox { AccessibleName = "Frequency step", DropDownStyle = ComboBoxStyle.DropDownList };
@@ -321,23 +322,75 @@ internal sealed class ResultDialog : AppearanceForm
             Increment = steps[step.SelectedIndex] / 1000m,
             Value = Math.Clamp(current, FmdxTuner.MinimumFm, FmdxTuner.MaximumFm)
         };
+        var mono = new CheckBox
+        {
+            Text = "Force &mono", AccessibleName = "Force mono", AutoSize = true, AutoCheck = false, ThreeState = true
+        };
         var feedback = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = $"Frequency: {current:0.###} MHz." };
-        var notice = new Label { AutoSize = true, Text = "Changing frequency affects everyone listening to this receiver." };
-        var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320,
+        string sharedWarning = setForcedMono == null ? "Changing frequency affects everyone listening to this receiver." :
+            "Frequency and audio mode changes affect everyone listening.";
+        var notice = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = sharedWarning };
+        var rows = new List<(string Label, Control Input, string Help)>
+        {
             ("Frequency &step:", step, "Choose how far Up or Down moves the frequency. Tab returns to the frequency."),
-            ("&Frequency (MHz):", frequency, "Up and Down tune immediately. To enter a frequency directly, type it and press Enter. Shift+Tab moves to the step. Escape closes this dialog."),
-            ("Status:", feedback, "Shows the reported frequency or tuning result."),
-            ("Shared receiver:", notice, "Tuning changes the frequency for everyone listening."));
+            ("&Frequency (MHz):", frequency, "Up and Down tune immediately. To enter a frequency directly, type it and press Enter. Shift+Tab moves to the step. Escape closes this dialog.")
+        };
+        if (setForcedMono != null)
+            rows.Add(("Audio mode:", mono,
+                "Press Space to switch between forced mono and automatic stereo on the receiver. Forced mono can reduce noise on weak FM signals. The change applies to everyone listening."));
+        else
+            mono.Dispose();
+        rows.Add(("Status:", feedback, "Shows the reported frequency or the result of a receiver command."));
+        rows.Add(("Shared receiver:", notice, sharedWarning));
+        var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320, rows.ToArray());
         ((Button)dialog.CancelButton!).Text = "Close";
         dialog.primary.DialogResult = DialogResult.None;
         dialog.InitialFocus = frequency;
         bool tuning = false;
         int tuneRevision = 0;
+        int audioModeRevision = 0;
+        bool changingMode = false;
+        bool? forcedMono = initialForcedMono;
         decimal displayedFrequency = current;
         string? stationName = null;
         string renderedText = frequency.Text;
         (decimal Frequency, bool AnnounceSuccess)? pendingTune = null;
         void Update() => dialog.primary.Enabled = FmdxTuner.TryFrequency(frequency.Text, out _);
+        void UpdateAudioMode(bool? reported)
+        {
+            forcedMono = reported;
+            mono.CheckState = reported switch
+            {
+                true => CheckState.Checked,
+                false => CheckState.Unchecked,
+                _ => CheckState.Indeterminate
+            };
+            mono.Enabled = reported != null;
+        }
+        if (setForcedMono != null)
+        {
+            UpdateAudioMode(initialForcedMono);
+            mono.Click += async (_, _) =>
+            {
+                if (changingMode || forcedMono is not bool active) return;
+                changingMode = true;
+                audioModeRevision++;
+                bool target = !active;
+                feedback.AccessibleName = null;
+                feedback.Text = target ? "Switching to forced mono…" : "Switching to automatic stereo…";
+                try
+                {
+                    var (message, confirmed) = await setForcedMono(target);
+                    if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None) return;
+                    if (confirmed) UpdateAudioMode(target);
+                    feedback.Text = message;
+                    if (dialog.ContainsFocus && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+                        feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
+                            AutomationNotificationProcessing.MostRecent, message);
+                }
+                finally { changingMode = false; }
+            };
+        }
         async Task TuneAsync(decimal target, bool announceSuccess)
         {
             tuneRevision++;
@@ -380,11 +433,14 @@ internal sealed class ResultDialog : AppearanceForm
                 {
                     while (await timer.WaitForNextTickAsync(lifetime.Token))
                     {
-                        if (tuning) continue;
+                        if (tuning || changingMode) continue;
                         int revision = tuneRevision;
+                        int modeRevision = audioModeRevision;
                         var reported = await readLive(lifetime.Token);
-                        if (lifetime.IsCancellationRequested || dialog.IsDisposed || tuning || revision != tuneRevision ||
-                            reported is not { } value) continue;
+                        if (lifetime.IsCancellationRequested || dialog.IsDisposed || reported is not { } value) continue;
+                        if (setForcedMono != null && !changingMode && modeRevision == audioModeRevision)
+                            UpdateAudioMode(value.ForcedMono);
+                        if (tuning || changingMode || revision != tuneRevision) continue;
                         bool frequencyChanged = value.Frequency != displayedFrequency;
                         if (!frequencyChanged && value.StationName == stationName) continue;
                         displayedFrequency = value.Frequency;
