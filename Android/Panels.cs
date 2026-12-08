@@ -3,6 +3,8 @@ using Android.Content;
 using Android.Views;
 using Android.Widget;
 using AndroidX.Core.Content.PM;
+using RecyclerView = AndroidX.RecyclerView.Widget.RecyclerView;
+using ViewPager2 = AndroidX.ViewPager2.Widget.ViewPager2;
 using static Android.Views.ViewGroup;
 
 namespace StreamSift.Mobile;
@@ -22,15 +24,95 @@ public sealed partial class MainActivity
 
     private void ShowHistory()
     {
-        var entries = preferences.History();
-        var dialog = new AlertDialog.Builder(this).SetTitle("Recent Searches")!
-            .SetNegativeButton("Close", (_, _) => { })!;
-        if (entries.Length == 0)
-            dialog.SetMessage("No recent searches");
-        else
+        var panel = PanelContent();
+        var adapter = new LibraryPageAdapter(this);
+        var tabs = new RadioGroup(this) { Orientation = Orientation.Horizontal };
+        var searches = new RadioButton(this) { Text = "Searches", Id = View.GenerateViewId() };
+        var podcasts = new RadioButton(this) { Text = "Podcasts", Id = View.GenerateViewId() };
+        tabs.AddView(searches);
+        tabs.AddView(podcasts);
+        panel.AddView(tabs);
+        var pager = new ViewPager2(this) { Adapter = adapter, OffscreenPageLimit = 1 };
+        panel.AddView(pager, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
+
+        var searchesPage = adapter.Searches;
+        var podcastsPage = adapter.Podcasts;
+        var addFeed = Button("Add Feed", () => { });
+        podcastsPage.InsertAction(addFeed);
+        var unsubscribe = Button("Unsubscribe", () => { });
+        podcastsPage.InsertAction(unsubscribe);
+        var clear = Button("Clear Recent Searches", () => { });
+        searchesPage.InsertAction(clear);
+
+        string[] entries = [];
+        PodcastShow[] subscribed = [];
+        void Reload()
         {
-            dialog.SetItems(entries, (_, args) => _ = SearchFor(entries[args.Which]));
-            dialog.SetNeutralButton("Clear", (_, _) => new AlertDialog.Builder(this).SetTitle("Clear Recent Searches?")!
+            entries = preferences.History();
+            subscribed = playback.Store.ReadSubscriptions();
+            searchesPage.Load(entries);
+            podcastsPage.Load(subscribed.Select(item =>
+                item.Publisher is { } publisher ? $"{item.Title}, {publisher}" : item.Title).ToArray());
+            clear.Enabled = entries.Length > 0;
+            unsubscribe.Enabled = subscribed.Length > 0;
+        }
+
+        Reload();
+        pager.SetCurrentItem(preferences.ShowPodcasts ? LibraryPageAdapter.PodcastsPage : LibraryPageAdapter.SearchesPage, false);
+        tabs.Check(preferences.ShowPodcasts ? podcasts.Id : searches.Id);
+        var listener = new LibraryPageChangeCallback(page =>
+        {
+            bool showPodcasts = page == LibraryPageAdapter.PodcastsPage;
+            preferences.ShowPodcasts = showPodcasts;
+            tabs.Check(showPodcasts ? podcasts.Id : searches.Id);
+        });
+        pager.RegisterOnPageChangeCallback(listener);
+        tabs.CheckedChange += (_, _) =>
+        {
+            int page = tabs.CheckedRadioButtonId == podcasts.Id ? LibraryPageAdapter.PodcastsPage : LibraryPageAdapter.SearchesPage;
+            if (pager.CurrentItem != page) pager.SetCurrentItem(page, true);
+        };
+
+        var dialog = OpenPanel("Searches and Podcasts", panel, recent, scroll: false);
+        if (dialog.Window is { } window)
+            window.SetLayout(LayoutParams.MatchParent, (int)(Resources!.DisplayMetrics!.HeightPixels * 0.8));
+        dialog.DismissEvent += (_, _) =>
+        {
+            pager.UnregisterOnPageChangeCallback(listener);
+            UpdateResultOptionsTitle();
+        };
+        searchesPage.Rows.ItemClick += (_, args) =>
+        {
+            dialog.Dismiss();
+            _ = SearchFor(entries[args.Position]);
+        };
+        podcastsPage.Rows.ItemClick += (_, args) =>
+        {
+            dialog.Dismiss();
+            OpenSubscribedPodcast(subscribed[args.Position]);
+        };
+        addFeed.Click += (_, _) => ShowAddPodcastFeed(Reload);
+        unsubscribe.Click += (_, _) =>
+        {
+            var choices = subscribed;
+            new AlertDialog.Builder(this).SetTitle("Unsubscribe from a Podcast")!
+                .SetItems(choices.Select(item => item.Title).ToArray(), (_, args) =>
+                {
+                    var item = choices[args.Which];
+                    new AlertDialog.Builder(this).SetTitle($"Unsubscribe from {item.Title}?")!
+                        .SetNegativeButton("Cancel", (_, _) => { })!
+                        .SetPositiveButton("Unsubscribe", (_, _) =>
+                        {
+                            bool changed = playback.Store.UpdateSubscription(item, false);
+                            Reload();
+                            Toast.MakeText(this, changed ? $"Unsubscribed from {item.Title}." : "Could not update subscriptions.",
+                                ToastLength.Short)?.Show();
+                        })!.Show();
+                })!.SetNegativeButton("Cancel", (_, _) => { })!.Show();
+        };
+        clear.Click += (_, _) =>
+        {
+            new AlertDialog.Builder(this).SetTitle("Clear Recent Searches?")!
                 .SetMessage("This removes saved searches from this phone.")!
                 .SetNegativeButton("Cancel", (_, _) => { })!
                 .SetPositiveButton("Clear", (_, _) =>
@@ -40,9 +122,144 @@ public sealed partial class MainActivity
                     resultsId = Guid.Empty;
                     focused = null;
                     SaveBrowse();
-                })!.Show());
+                    Reload();
+                })!.Show();
+        };
+    }
+
+    private void ShowAddPodcastFeed(Action reload, string? previousAddress = null)
+    {
+        var fields = PanelContent();
+        var field = new EditText(this)
+        {
+            Text = previousAddress,
+            Hint = "Podcast Feed Address",
+            InputType = global::Android.Text.InputTypes.ClassText | global::Android.Text.InputTypes.TextVariationUri
+        };
+        field.SetSingleLine(true);
+        fields.AddView(field);
+        new AlertDialog.Builder(this).SetTitle("Add Podcast Feed")!
+            .SetMessage(PodcastFeedSubscription.AddressHelp)!
+            .SetView(fields)!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .SetPositiveButton("Subscribe", (sender, args) =>
+            {
+                if (PodcastFeedSubscription.TryAddress(field.Text, out var feed))
+                    _ = AddPodcastFeedAsync(feed, reload);
+                else
+                    ShowPodcastFeedMessage(PodcastFeedSubscription.AddressHelp, reload, field.Text);
+            })!.Show();
+    }
+
+    private async Task AddPodcastFeedAsync(Uri feed, Action reload)
+    {
+        using var check = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        bool cancelled = false;
+        void Cancel()
+        {
+            cancelled = true;
+            check.Cancel();
         }
+        var spinner = new ProgressBar(this);
+        var progress = new AlertDialog.Builder(this).SetTitle("Checking Podcast Feed")!
+            .SetView(spinner)!
+            .SetNegativeButton("Cancel", (_, _) => Cancel())!.Show()!;
+        progress.CancelEvent += (_, _) => Cancel();
+        PodcastShow? podcast = null;
+        try { podcast = await PodcastFeedSubscription.ReadAsync(feed, check.Token); }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException) { }
+        if (cancelled || IsFinishing || IsDestroyed) return;
+        progress.Dismiss();
+        if (podcast == null || check.IsCancellationRequested)
+        {
+            ShowPodcastFeedMessage(PodcastFeedSubscription.InvalidFeed, reload, feed.AbsoluteUri);
+            return;
+        }
+        if (playback.Store.ReadSubscriptions().Any(entry => entry.Feed == feed))
+        {
+            ShowPodcastFeedMessage($"Already subscribed to {podcast.Title}.", reload);
+            return;
+        }
+        if (!playback.Store.UpdateSubscription(podcast, true))
+        {
+            ShowPodcastFeedMessage("Could not update subscriptions.", reload);
+            return;
+        }
+        reload();
+        Toast.MakeText(this, $"Subscribed to {podcast.Title}.", ToastLength.Short)?.Show();
+    }
+
+    private void ShowPodcastFeedMessage(string message, Action reload, string? previousAddress = null)
+    {
+        var dialog = new AlertDialog.Builder(this).SetTitle("Add Podcast Feed")!
+            .SetMessage(message)!
+            .SetPositiveButton("OK", (_, _) => { })!;
+        if (previousAddress != null)
+            dialog.SetNeutralButton("Edit Address", (_, _) => ShowAddPodcastFeed(reload, previousAddress));
         dialog.Show();
+    }
+
+    private sealed class LibraryPageChangeCallback(Action<int> changed) : ViewPager2.OnPageChangeCallback
+    {
+        public override void OnPageSelected(int position) => changed(position);
+    }
+
+    private sealed class LibraryPageAdapter(MainActivity owner) : RecyclerView.Adapter
+    {
+        internal const int SearchesPage = 0;
+        internal const int PodcastsPage = 1;
+        internal LibraryPage Searches { get; } = new(owner, "No recent searches");
+        internal LibraryPage Podcasts { get; } = new(owner, "No subscriptions. Use Add Feed or subscribe from podcast results.");
+        public override int ItemCount => 2;
+
+        public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
+        {
+            var container = new FrameLayout(owner)
+                { LayoutParameters = new RecyclerView.LayoutParams(LayoutParams.MatchParent, LayoutParams.MatchParent) };
+            return new PageHolder(container);
+        }
+
+        public override void OnBindViewHolder(RecyclerView.ViewHolder holder, int position)
+        {
+            var container = (ViewGroup)holder.ItemView;
+            var page = position == PodcastsPage ? Podcasts : Searches;
+            container.RemoveAllViews();
+            if (page.Container.Parent is ViewGroup previous) previous.RemoveView(page.Container);
+            container.AddView(page.Container, LayoutParams.MatchParent, LayoutParams.MatchParent);
+        }
+
+        private sealed class PageHolder(View container) : RecyclerView.ViewHolder(container);
+    }
+
+    private sealed class LibraryPage
+    {
+        private readonly MainActivity owner;
+        private readonly LinearLayout actions;
+        private readonly TextView empty;
+        internal LinearLayout Container { get; }
+        internal ListView Rows { get; }
+
+        internal LibraryPage(MainActivity owner, string description)
+        {
+            this.owner = owner;
+            Container = owner.Column();
+            actions = new LinearLayout(owner) { Orientation = Orientation.Horizontal };
+            Container.AddView(actions);
+            empty = owner.Text(description);
+            Container.AddView(empty);
+            Rows = new ListView(owner);
+            Container.AddView(Rows, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
+        }
+
+        internal void InsertAction(Button action) =>
+            actions.AddView(action, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
+
+        internal void Load(string[] labels)
+        {
+            Rows.Adapter = new ArrayAdapter<string>(owner, global::Android.Resource.Layout.SimpleListItem1, labels);
+            Rows.Visibility = labels.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
+            empty.Visibility = labels.Length > 0 ? ViewStates.Gone : ViewStates.Visible;
+        }
     }
 
     private void ShowOptions()
@@ -69,11 +286,17 @@ public sealed partial class MainActivity
         content.AddView(format);
         content.AddView(sort);
         AlertDialog? dialog = null;
-        if (podcastBrowse != null)
+        if (podcastBrowse is { Shows.Count: > 1 })
             content.AddView(Button("Choose Another Podcast", () =>
             {
                 dialog?.Dismiss();
                 _ = ChooseAnotherPodcastAsync();
+            }));
+        if (SubscriptionAction() is { } subscription)
+            content.AddView(Button(subscription.Title, () =>
+            {
+                dialog?.Dismiss();
+                subscription.Apply();
             }));
         dialog = new AlertDialog.Builder(this).SetTitle("Filter and Sort")!.SetView(Scroll(content))!
             .SetNeutralButton("Refresh Results", (_, _) => _ = RefreshResultsAsync())!
@@ -240,7 +463,7 @@ public sealed partial class MainActivity
 
     private void ShowNowPlaying() => ShowNowPlaying(nowPlaying);
 
-    private void ShowNowPlaying(View returnFocus)
+    private void ShowNowPlaying(View returnFocus, Func<bool>? returnFromTune = null)
     {
         if (panelStatus != null) return;
         var content = PanelContent();
@@ -252,6 +475,9 @@ public sealed partial class MainActivity
         content.AddView(panelStatus);
         panelFavourite = Button("Add to Favourites", SaveNowPlayingFavourite);
         content.AddView(panelFavourite);
+        var randomFromQueue = Button("Play Random", () =>
+            playback.PlayRandomFromQueue(row => Announce($"Playing {preferences.DisplayName(row.Name)}")));
+        content.AddView(randomFromQueue);
 
         seekControls = Column();
         position = new SeekBar(this) { ContentDescription = "Playback position" };
@@ -298,12 +524,22 @@ public sealed partial class MainActivity
         label.ImportantForAccessibility = ImportantForAccessibility.No;
         content.AddView(label);
         content.AddView(volume);
-        content.AddView(Switch("Repeat current file", preferences.RepeatFile, value => preferences.RepeatFile = value));
-        content.AddView(Switch("Auto-advance files", preferences.AutoAdvance, value => preferences.AutoAdvance = value));
+        var fileOptions = Column();
+        fileOptions.AddView(Switch("Repeat current file", preferences.RepeatFile, value => preferences.RepeatFile = value));
+        fileOptions.AddView(Switch("Auto-advance files", preferences.AutoAdvance, value => preferences.AutoAdvance = value));
+        content.AddView(fileOptions);
+        void RefreshQueueOptions()
+        {
+            randomFromQueue.Visibility = playback.CanRandom ? ViewStates.Visible : ViewStates.Gone;
+            fileOptions.Visibility = playback.Current?.IsTrack == true ? ViewStates.Visible : ViewStates.Gone;
+        }
 
-        var dialog = OpenPanel("Now Playing", content, returnFocus);
+        var dialog = OpenPanel("Now Playing", content, returnFocus, handleDismiss: returnFromTune);
+        playback.Changed += RefreshQueueOptions;
+        RefreshQueueOptions();
         dialog.DismissEvent += (_, _) =>
         {
+            playback.Changed -= RefreshQueueOptions;
             if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
             refreshPanel = null;
             panelStatus = null;
@@ -350,9 +586,11 @@ public sealed partial class MainActivity
     private void SaveNowPlayingFavourite()
     {
         var entry = playback.Current;
-        if (entry == null || !SessionStore.CanSave(entry) || playback.Store.IsFavourite(entry)) return;
-        if (!playback.SetFavourite(entry, true))
+        if (entry == null || !SessionStore.CanSave(entry)) return;
+        bool add = !playback.Store.IsFavourite(entry);
+        if (!playback.SetFavourite(entry, add))
             Toast.MakeText(this, "Favourites could not be saved.", ToastLength.Short)?.Show();
+        else Announce(add ? "Added to Favourites." : "Removed from Favourites.");
         UpdateNowPlayingFavourite();
     }
 
@@ -364,9 +602,8 @@ public sealed partial class MainActivity
         panelFavourite.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
         if (entry == null || !available) return;
         bool saved = playback.Store.IsFavourite(entry);
-        string label = saved ? "In Favourites" : "Add to Favourites";
+        string label = saved ? "Remove from Favourites" : "Add to Favourites";
         if (panelFavourite.Text != label) panelFavourite.Text = label;
-        if (panelFavourite.Enabled != !saved) panelFavourite.Enabled = !saved;
     }
 
     private void ChooseSpeed()
@@ -427,12 +664,15 @@ public sealed partial class MainActivity
     }
 
     private AlertDialog OpenPanel(string title, View contents, View returnFocus, bool showDone = true, bool scroll = true,
-        string closeTitle = "Done")
+        string closeTitle = "Done", Func<bool>? handleDismiss = null)
     {
         var builder = new AlertDialog.Builder(this).SetTitle(title)!.SetView(scroll ? Scroll(contents) : contents)!;
         if (showDone) builder.SetPositiveButton(closeTitle, (_, _) => { });
         var dialog = builder.Show()!;
-        dialog.DismissEvent += (_, _) => RestorePanelFocus(returnFocus);
+        dialog.DismissEvent += (_, _) =>
+        {
+            if (handleDismiss?.Invoke() != true) RestorePanelFocus(returnFocus);
+        };
         return dialog;
     }
 

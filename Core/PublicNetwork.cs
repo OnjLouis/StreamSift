@@ -97,7 +97,16 @@ public static class PublicNetwork
 
     private static HttpClient CreateClient(bool readStreamTitles, DecompressionMethods decompression)
     {
-        var client = new HttpClient(new SocketsHttpHandler
+        var client = new HttpClient(CreateHandler(decompression)) { Timeout = Timeout.InfiniteTimeSpan };
+        if (readStreamTitles) client.DefaultRequestHeaders.TryAddWithoutValidation(IcyScanTitle.RequestHeader, "1");
+        return client;
+    }
+
+#if NET7_0_OR_GREATER
+    internal static HttpMessageInvoker CreateWebSocketInvoker() => new(CreateHandler(DecompressionMethods.All));
+#endif
+
+    private static SocketsHttpHandler CreateHandler(DecompressionMethods decompression) => new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
@@ -114,10 +123,7 @@ public static class PublicNetwork
             },
 #endif
             ConnectCallback = Connect
-        }) { Timeout = Timeout.InfiniteTimeSpan };
-        if (readStreamTitles) client.DefaultRequestHeaders.TryAddWithoutValidation(IcyScanTitle.RequestHeader, "1");
-        return client;
-    }
+        };
 
     internal static async Task<bool> ArePublicMediaHostsAsync(string[] hosts, CancellationToken token)
     {

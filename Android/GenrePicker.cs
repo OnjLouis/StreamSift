@@ -20,11 +20,18 @@ public sealed partial class MainActivity
         var empty = Text("No matching genres");
         empty.Gravity = GravityFlags.Center;
         var panel = PanelContent();
+        panel.AddView(Button("FM Receivers", () => { }));
         panel.AddView(filter);
         panel.AddView(empty);
         panel.AddView(picker, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
         picker.EmptyView = empty;
-        var dialog = OpenPanel("Browse Genres", panel, genres, scroll: false);
+        var dialog = OpenPanel("Genres and FM", panel, genres, scroll: false);
+        if (panel.GetChildAt(0) is Button fmReceivers)
+            fmReceivers.Click += (_, _) =>
+            {
+                dialog.Dismiss();
+                ShowFmReceivers();
+            };
         if (dialog.Window is { } window)
         {
             window.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);

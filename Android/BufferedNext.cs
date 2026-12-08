@@ -79,7 +79,7 @@ internal sealed partial class AndroidPlayback
             }
             else
             {
-                pending.Radio = new LiveRadioPlayer(context, this, 0);
+                pending.Radio = new LiveRadioPlayer(context, this, 0, FmdxReceiver.FromStation(row) != null);
                 pending.Radio.Start(row);
             }
         }

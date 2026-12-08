@@ -6,20 +6,23 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace StreamSift.Mobile;
 
-internal sealed record SavedResults(Guid Id, string Input, Station[] Stations, bool FileIndex)
+internal sealed record SavedResults(Guid Id, string Input, Station[] Stations, bool FileIndex, PodcastShow? Podcast = null)
 {
     private const int MaxResults = 2048;
 
-    internal static SavedResults? Capture(string input, IEnumerable<Station> stations, bool fileIndex, Guid? id = null)
+    internal static SavedResults? Capture(string input, IEnumerable<Station> stations, bool fileIndex, Guid? id = null,
+        PodcastShow? podcast = null)
     {
         var safe = stations.Where(SessionStore.CanSave).DistinctBy(row => row.Url).Take(MaxResults)
             .Select(SessionStore.WithoutScanTitle).ToArray();
-        return safe.Length == 0 ? null : new SavedResults(id ?? Guid.NewGuid(), input.Trim(), safe, fileIndex);
+        if (safe.Length == 0) return null;
+        var show = SessionStore.CanSubscribe(podcast) && safe.Any(row => row.IsPodcastEpisode) ? podcast : null;
+        return new SavedResults(id ?? Guid.NewGuid(), input.Trim(), safe, fileIndex, show);
     }
 }
 
 internal sealed record SavedPlace(Guid ResultsId, ResultView View, Uri? Focus, Station? Media, double Seconds,
-    bool WasPlaying = false, bool FavouritesQueue = false);
+    bool WasPlaying = false, bool FavouritesQueue = false, int QueueSlot = 0);
 
 internal sealed record TrackPositionEntry(string Key, double Seconds);
 
@@ -59,6 +62,8 @@ internal sealed class SessionStore(string directory)
     private const int MaxPlaceBytes = 16 * 1024;
     private const string ResultsFile = "Results.json";
     private const string PlaceFile = "Place.json";
+    private const string PlaybackQueueA = "PlaybackQueueA.json", PlaybackQueueB = "PlaybackQueueB.json";
+    private const int MaxPlaybackQueueEntries = 2048;
     private const string FavouritesFile = "Favourites.json";
     private const string FavouriteLibraryFile = "FavouriteLibrary.json";
     private const int MaxGroupName = 128;
@@ -70,14 +75,49 @@ internal sealed class SessionStore(string directory)
     private const int MaxFavourites = FavouritePlaylist.MaxEntries;
     private const string TrackPositionsFile = "TrackPositions.json";
     private const string PlayedPodcastsFile = "PlayedPodcasts.json";
+    private const string SubscriptionsFile = "PodcastSubscriptions.json";
+    private const int MaxSubscriptions = 256, MaxSubscriptionBytes = 768 * 1024;
     private const int MaxTrackPositions = 100, MaxTrackPositionBytes = 16 * 1024;
     private const double MinimumTrackPosition = 1;
     private TrackPositionEntry[]? trackPositions;
     private HashSet<string>? playedPodcasts;
     private SavedPlace? writtenPlace;
+    private bool placeRead;
+    private (Station[] Source, Station[] Saved, int Slot)? writtenQueue;
     private FavouriteGroup[]? favouriteGroups;
     private bool favouriteLibraryUnreadable;
     internal event Action? FavouritesChanged;
+
+    internal static bool CanSubscribe(PodcastShow? show) => show != null &&
+        SafeText(show.Title, 512) && (show.Publisher == null || SafeText(show.Publisher, 256)) &&
+        SafePodcastFeed(show.Feed);
+
+    private static bool SafePodcastFeed(Uri? address) =>
+        address is { IsAbsoluteUri: true, Scheme: "https" } && address.AbsoluteUri.Length <= 2048 &&
+        address.Fragment.Length == 0 && SafeFeedQuery(address.Query) &&
+        PublicNetwork.TryUrl(address.AbsoluteUri, null, out _);
+
+    private static bool SafeFeedQuery(string query)
+    {
+        if (query.Length == 0) return true;
+        var fields = query[1..].Split('=', 2);
+        return fields is ["feed" or "xml_feed", { Length: > 0 and <= 128 } value] &&
+            value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+    }
+
+    internal PodcastShow[] ReadSubscriptions() =>
+        (Read(SubscriptionsFile, MaxSubscriptionBytes, SessionJson.Default.PodcastShowArray) ?? [])
+        .Where(CanSubscribe).DistinctBy(show => show.Feed).Take(MaxSubscriptions)
+        .OrderBy(show => show.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+    internal bool UpdateSubscription(PodcastShow show, bool subscribe)
+    {
+        if (!CanSubscribe(show)) return false;
+        var others = ReadSubscriptions().Where(entry => entry.Feed != show.Feed).ToArray();
+        if (subscribe && others.Length >= MaxSubscriptions) return false;
+        return Write(SubscriptionsFile, subscribe ? [.. others, show] : others,
+            MaxSubscriptionBytes, SessionJson.Default.PodcastShowArray);
+    }
     internal event Action? FavouriteItemsRemoved;
     private Station[]? favourites;
 
@@ -421,15 +461,32 @@ internal sealed class SessionStore(string directory)
     internal SavedResults? ReadResults()
     {
         var saved = Read(ResultsFile, MaxResultsBytes, SessionJson.Default.SavedResults);
-        return saved is { Input: not null, Stations: not null }
-            ? SavedResults.Capture(saved.Input, saved.Stations, saved.FileIndex, saved.Id)
-            : null;
+        if (saved is not { Input: not null, Stations: not null }) return null;
+        var restored = SavedResults.Capture(saved.Input, saved.Stations, saved.FileIndex, saved.Id, saved.Podcast);
+        if (restored is not { Podcast: null, Stations: [var first, ..] } || !first.IsPodcastEpisode ||
+            restored.Stations.Any(row => !row.IsPodcastEpisode || row.FoundOn != first.FoundOn))
+            return restored;
+        // Older snapshots can recover an exact feed match from the subscription library.
+        var podcast = ReadSubscriptions().FirstOrDefault(show => show.Feed == first.FoundOn);
+        return podcast == null ? restored : restored with { Podcast = podcast };
     }
 
     internal SavedPlace? ReadPlace()
     {
+        placeRead = true;
         var saved = Read(PlaceFile, MaxPlaceBytes, SessionJson.Default.SavedPlace);
         return writtenPlace = saved == null ? null : Sanitize(saved);
+    }
+
+    internal Station[]? ReadPlaybackQueue(SavedPlace place)
+    {
+        if (place.Media is not { } media || place.FavouritesQueue || place.QueueSlot is not (1 or 2)) return null;
+        var stored = Read(QueueFile(place.QueueSlot), MaxResultsBytes, SessionJson.Default.StationArray);
+        if (stored == null) return null;
+        var safe = SafeQueueEntries(stored).Take(MaxPlaybackQueueEntries).ToArray();
+        if (!safe.Any(row => SameMedia(row, media))) return null;
+        writtenQueue = (safe, safe, place.QueueSlot);
+        return safe;
     }
 
     internal bool WriteResults(SavedResults data) => Write(ResultsFile, data, MaxResultsBytes, SessionJson.Default.SavedResults);
@@ -444,17 +501,61 @@ internal sealed class SessionStore(string directory)
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    internal void WritePlace(SavedPlace place)
+    internal void WritePlace(SavedPlace place, Station[]? playbackQueue = null)
     {
-        var safe = Sanitize(place);
-        if (safe != writtenPlace && Write(PlaceFile, safe, MaxPlaceBytes, SessionJson.Default.SavedPlace))
-            writtenPlace = safe;
+        // Keep the offset for a rediscovered episode whose enclosure cannot be stored in the last-played snapshot.
+        if (place.Seconds >= MinimumTrackPosition && place.Media is { PodcastEpisodeKey: not null } episode && !CanSave(episode))
+            SaveTrackPosition(episode, place.Seconds);
+        if (!placeRead) ReadPlace();
+        var safe = Sanitize(place with { QueueSlot = 0 });
+        if (playbackQueue != null && !safe.FavouritesQueue && safe.Media is { } media)
+            safe = safe with { QueueSlot = WritePlaybackQueue(playbackQueue, media) };
+        if (safe == writtenPlace || !Write(PlaceFile, safe, MaxPlaceBytes, SessionJson.Default.SavedPlace)) return;
+
+        int oldSlot = writtenPlace?.QueueSlot ?? 0;
+        writtenPlace = safe;
+        if (oldSlot != 0 && oldSlot != safe.QueueSlot)
+        {
+            try { File.Delete(Path.Combine(directory, QueueFile(oldSlot))); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            if (writtenQueue?.Slot == oldSlot) writtenQueue = null;
+        }
     }
+
+    private int WritePlaybackQueue(Station[] queue, Station media)
+    {
+        if (writtenQueue is { } cached && ReferenceEquals(cached.Source, queue) && cached.Saved.Any(row => SameMedia(row, media)))
+            return cached.Slot;
+
+        var entries = SafeQueueEntries(queue).ToArray();
+        int index = Array.FindIndex(entries, row => SameMedia(row, media));
+        if (index < 0) return 0;
+        if (entries.Length > MaxPlaybackQueueEntries)
+        {
+            int start = Math.Clamp(index - MaxPlaybackQueueEntries / 2, 0, entries.Length - MaxPlaybackQueueEntries);
+            entries = entries[start..(start + MaxPlaybackQueueEntries)];
+        }
+
+        // Keep the last committed queue intact until Place.json points to the new snapshot.
+        int slot = writtenPlace?.QueueSlot == 1 ? 2 : 1;
+        if (!Write(QueueFile(slot), entries, MaxResultsBytes, SessionJson.Default.StationArray)) return 0;
+        writtenQueue = (queue, entries, slot);
+        return slot;
+    }
+
+    private static IEnumerable<Station> SafeQueueEntries(IEnumerable<Station> queue) =>
+        queue.Where(CanSave).DistinctBy(row => (row.Url, row.IsTrack)).Select(WithoutScanTitle);
+
+    private static bool SameMedia(Station first, Station second) => first.Url == second.Url && first.IsTrack == second.IsTrack;
+    private static string QueueFile(int slot) => slot == 1 ? PlaybackQueueA : PlaybackQueueB;
 
     internal static bool CanSave(Station? row) => row is { IsVideo: false, IsHls: false } &&
         SafeText(row.Name, 512) && SafeText(row.Format, 32) && row.Format != "HLS" &&
         (row.FileSizeLabel == null || SafeText(row.FileSizeLabel, 64)) &&
-        StableAddress(row.Url) && StableAddress(row.FoundOn);
+        StableAddress(row.Url, PublicLiveRadio.CanUseHttp(row)) &&
+        (StableAddress(row.FoundOn, PublicLiveRadio.CanUseHttp(row)) ||
+            row.IsPodcastEpisode && row.FoundOn is { IsAbsoluteUri: true, HostNameType: UriHostNameType.Dns } &&
+                SafePodcastFeed(row.FoundOn));
 
     internal static Station WithoutScanTitle(Station row) => row.ScanTitle == null ? row : row with { ScanTitle = null };
 
@@ -467,6 +568,7 @@ internal sealed class SessionStore(string directory)
             Media = row,
             WasPlaying = row != null && place.WasPlaying,
             FavouritesQueue = row != null && place.FavouritesQueue,
+            QueueSlot = row != null && !place.FavouritesQueue && place.QueueSlot is 1 or 2 ? place.QueueSlot : 0,
             Seconds = row?.IsTrack == true && double.IsFinite(place.Seconds) && place.Seconds > 0 ? place.Seconds : 0
         };
     }
@@ -475,8 +577,9 @@ internal sealed class SessionStore(string directory)
         text is { Length: > 0 } && text.Length <= length && !text.Any(char.IsControl);
 
     // Signed media addresses can carry a session in the query or in an HLS path.
-    private static bool StableAddress(Uri? url) => url is
-        { IsAbsoluteUri: true, Scheme: "https", HostNameType: UriHostNameType.Dns } &&
+    private static bool StableAddress(Uri? url, bool allowHttp = false) => url is
+        { IsAbsoluteUri: true, HostNameType: UriHostNameType.Dns } &&
+        (url.Scheme == Uri.UriSchemeHttps || allowHttp && url.Scheme == Uri.UriSchemeHttp) &&
         url.AbsoluteUri.Length <= 2048 && url.Query.Length == 0 && url.Fragment.Length == 0 &&
         PublicNetwork.TryUrl(url.AbsoluteUri, null, out _);
 
@@ -528,6 +631,7 @@ internal sealed class SessionStore(string directory)
 [JsonSerializable(typeof(SavedResults))]
 [JsonSerializable(typeof(SavedPlace))]
 [JsonSerializable(typeof(TrackPositionEntry[]))]
+[JsonSerializable(typeof(PodcastShow[]))]
 [JsonSerializable(typeof(HashSet<string>))]
 [JsonSerializable(typeof(Station[]))]
 [JsonSerializable(typeof(FavouriteGroup[]))]

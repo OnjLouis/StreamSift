@@ -36,6 +36,7 @@ public sealed record SearchResult(IReadOnlyList<Station> Stations, int Requests,
     string? ListingNotice = null)
 {
     public IReadOnlyList<PodcastShow> PodcastShows { get; init; } = [];
+    public PodcastShow? Podcast { get; init; }
     internal bool ExactPodcastMatch { get; init; }
 }
 
@@ -405,7 +406,7 @@ public sealed class Discovery(HttpClient client)
         if (fileIndex != null)
             return new(fileIndex.Tracks, requests, failures, fileIndex.Truncated || deadline.IsCancellationRequested,
                 EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: fileIndex.PreferListedOrder,
-                ListingNotice: fileIndex.Notice);
+                ListingNotice: fileIndex.Notice) { Podcast = fileIndex.Podcast };
         var ordered = usedServerListing ? results.Values.OrderBy(s => s.Name, StringComparer.InvariantCultureIgnoreCase) :
             results.Values.OrderBy(s => s.IsVideo).ThenBy(s => s.IsHls).ThenBy(s => s.Url.Scheme != "https");
         return new(ordered.ToArray(), requests + serverRequests, failures,

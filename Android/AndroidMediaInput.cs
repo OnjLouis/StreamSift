@@ -6,6 +6,11 @@ namespace StreamSift.Mobile;
 internal sealed class AndroidMediaInput : IDisposable
 {
     private static readonly HttpClient Client = PublicNetwork.CreateByteRangeClient();
+    private static readonly HttpClient LocalClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+        ConnectTimeout = TimeSpan.FromSeconds(3)
+    });
     private static readonly TimeSpan NetworkLimit = TimeSpan.FromSeconds(8);
     private readonly HttpResponseMessage response;
     private readonly Stream stream;
@@ -27,11 +32,12 @@ internal sealed class AndroidMediaInput : IDisposable
     internal IEnumerable<KeyValuePair<string, IEnumerable<string>>> Headers =>
         response.Headers.Concat(response.Content.Headers);
 
-    internal static AndroidMediaInput Open(Uri address, long offset, long? length, bool icy, CancellationToken token) =>
-        OpenAsync(Client, address, offset, length, icy, token).GetAwaiter().GetResult();
+    internal static AndroidMediaInput Open(Uri address, long offset, long? length, bool icy, CancellationToken token,
+        bool allowHttpRadio = false, Uri? privateRelay = null) =>
+        OpenAsync(Client, address, offset, length, icy, token, allowHttpRadio, privateRelay).GetAwaiter().GetResult();
 
     internal static async Task<AndroidMediaInput> OpenAsync(HttpClient client, Uri address, long offset,
-        long? length, bool icy, CancellationToken token)
+        long? length, bool icy, CancellationToken token, bool allowHttpRadio = false, Uri? privateRelay = null)
     {
         if (offset < 0 || length is <= 0 || (length.HasValue && length.Value - 1 > long.MaxValue - offset))
             throw new IOException("Invalid audio byte range.");
@@ -39,7 +45,11 @@ internal sealed class AndroidMediaInput : IDisposable
             new RangeHeaderValue(offset, length.HasValue ? offset + (length.Value - 1) : null);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(NetworkLimit);
-        var response = await PublicMediaResponse.OpenAsync(client, address, deadline.Token, icy, range).ConfigureAwait(false);
+        var response = privateRelay == address && address.Host == "127.0.0.1"
+            ? await OpenPrivateRelayAsync(address, icy, deadline.Token).ConfigureAwait(false)
+            : allowHttpRadio
+                ? await PublicLiveRadio.OpenAsync(client, address, deadline.Token, icy, range).ConfigureAwait(false)
+                : await PublicMediaResponse.OpenAsync(client, address, deadline.Token, icy, range).ConfigureAwait(false);
         try
         {
             var content = response.Content.Headers;
@@ -99,6 +109,13 @@ internal sealed class AndroidMediaInput : IDisposable
             response.Dispose();
             throw;
         }
+    }
+
+    private static async Task<HttpResponseMessage> OpenPrivateRelayAsync(Uri address, bool icy, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        if (icy) request.Headers.TryAddWithoutValidation("Icy-MetaData", "1");
+        return await LocalClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
     }
 
     internal int Read(Memory<byte> buffer, CancellationToken token)

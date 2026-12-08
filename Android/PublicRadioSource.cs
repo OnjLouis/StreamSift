@@ -2,7 +2,7 @@ using AndroidX.Media3.DataSource;
 
 namespace StreamSift.Mobile;
 
-internal sealed class PublicRadioSource(CancellationToken lifetime) : Java.Lang.Object, IDataSource
+internal sealed class PublicRadioSource(CancellationToken lifetime, bool allowHttpRadio, Uri? privateRelay) : Java.Lang.Object, IDataSource
 {
     private readonly List<ITransferListener> listeners = [];
     private DataSpec? currentRequest;
@@ -40,7 +40,7 @@ internal sealed class PublicRadioSource(CancellationToken lifetime) : Java.Lang.
                 throw new IOException("Invalid audio address.");
             long? length = dataSpec.Length < 0 ? null : dataSpec.Length;
             bool icy = dataSpec.HttpRequestHeaders?["Icy-MetaData"]?.ToString() == "1";
-            input = AndroidMediaInput.Open(url, dataSpec.Position, length, icy, lifetime);
+            input = AndroidMediaInput.Open(url, dataSpec.Position, length, icy, lifetime, allowHttpRadio, privateRelay);
             address = Android.Net.Uri.Parse(input.Address.AbsoluteUri);
             currentRequest = dataSpec;
             foreach (var listener in listeners) listener.OnTransferStart(this, dataSpec, true);
@@ -85,6 +85,8 @@ internal sealed class PublicRadioSource(CancellationToken lifetime) : Java.Lang.
 
     internal sealed class Factory(CancellationToken lifetime) : Java.Lang.Object, IDataSourceFactory
     {
-        public IDataSource CreateDataSource() => new PublicRadioSource(lifetime);
+        internal bool AllowHttpRadio { get; set; }
+        internal Uri? PrivateRelay { get; set; }
+        public IDataSource CreateDataSource() => new PublicRadioSource(lifetime, AllowHttpRadio, PrivateRelay);
     }
 }

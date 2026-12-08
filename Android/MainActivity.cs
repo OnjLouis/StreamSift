@@ -97,6 +97,7 @@ public sealed partial class MainActivity : Activity
         playback.FavouritesChanged += RefreshOpenedFavourites;
         playback.RevealRelativeItem += ScrollToPlayingRow;
         playback.Failed += Announce;
+        _ = playback.RestoreLegacyFmQueueAsync(fmCatalogue);
         UpdatePlayback();
         if (savedInstanceState == null && LastNonConfigurationInstance == null) HandleIncomingMedia(Intent);
     }
@@ -190,8 +191,8 @@ public sealed partial class MainActivity : Activity
         var toolbar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         toolbar.SetGravity(GravityFlags.CenterVertical);
         toolbar.AddView(title, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
-        recent = ToolbarButton(Resource.Drawable.toolbar_history, "Recent Searches", ShowHistory);
-        genres = ToolbarButton(Resource.Drawable.toolbar_genres, "Browse Genres", ShowGenres);
+        recent = ToolbarButton(Resource.Drawable.toolbar_history, "Searches and Podcasts", ShowHistory);
+        genres = ToolbarButton(Resource.Drawable.toolbar_genres, "Genres and FM", ShowGenres);
         settings = ToolbarButton(Resource.Drawable.toolbar_settings, "Settings", ShowSettings);
         favouritesButton = ToolbarButton(Resource.Drawable.toolbar_favourites, "Favourites", ShowFavourites);
         foreach (var control in new[] { recent, favouritesButton, genres, BuildTimersButton(), settings })
@@ -288,7 +289,7 @@ public sealed partial class MainActivity : Activity
         nowPlaying.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
         spectrumSwitch = Button("Show Results", ToggleSpectrumResults);
         spectrumSwitch.Visibility = ViewStates.Gone;
-        playerBar.AddView(Bar(nowPlaying, spectrumSwitch));
+        playerBar.AddView(Bar(nowPlaying, spectrumSwitch, CreateHomeTuneButton()));
         controlsColumn.AddView(playerBar);
         root.FocusableInTouchMode = true;
         var surface = new FrameLayout(this);
@@ -346,6 +347,7 @@ public sealed partial class MainActivity : Activity
         if (playback.Store.ReadResults() is not { } saved || !MobilePreferences.CanRemember(saved.Input)) return;
         address.Text = saved.Input;
         lastSearchInput = saved.Input;
+        podcastBrowse = saved.Podcast is { } show ? (saved.Input, [show], show) : null;
         refreshLayout.Enabled = true;
         resultsId = saved.Id;
         found = saved.Stations;
@@ -384,14 +386,23 @@ public sealed partial class MainActivity : Activity
         bool keepResults = refreshing || selectedPodcast != null;
         string input = refreshInput ?? address.Text?.Trim() ?? "";
         bool byName = SearchSequence.CanSearchStation(input);
-        bool byUrl = PublicNetwork.TryInput(input, out var url) && url.Scheme == Uri.UriSchemeHttps;
+        if (selectedPodcast == null && FmdxCatalogue.IsCatalogueAddress(input))
+        {
+            ShowFmReceivers();
+            return;
+        }
+        bool byUrl = PublicNetwork.TryInput(input, out var url);
         if (!byName && !byUrl)
         {
-            status.Text = "Enter a public HTTPS address, station name, call sign or podcast title.";
+            status.Text = "Enter a public address, station name, call sign or podcast title.";
             return;
         }
 
-        if (!keepResults) podcastBrowse = null;
+        if (!keepResults)
+        {
+            podcastBrowse = null;
+            displayedPodcast = null;
+        }
         if (LandscapeVisualiserAvailable) browseLandscape = true;
         lastSearchInput = input;
         refreshLayout.Enabled = true;
@@ -420,7 +431,7 @@ public sealed partial class MainActivity : Activity
         Action<Station>? verified = keepResults ? null : station => main.Post(() =>
         {
             if (!acceptingResults || search != operation || operation.IsCancellationRequested || station.IsVideo ||
-                station.Url.Scheme != Uri.UriSchemeHttps) return;
+                !CanPlayAudio(station)) return;
             if (showedResults && (list.HasFocus || rows.Any(row => row.Url == station.Url))) return;
             if (!showedResults)
             {
@@ -443,7 +454,7 @@ public sealed partial class MainActivity : Activity
                 ? await sequence.FindPodcastEpisodesAsync(currentShow.Feed, operation.Token, preferHttpsPlayback: true)
                 : byName
                     ? (await sequence.FindStationAsync(input, operation.Token, preferHttpsPlayback: true,
-                        includePodcasts: true, listPodcastShows: true, verified: verified)).Result
+                        includePodcasts: true, listPodcastShows: true, verified: verified, allowHttpRadio: true)).Result
                     : await new Discovery(client).FindAsync(url, operation.Token, verified: verified), operation.Token);
             acceptingResults = false;
             operation.Token.ThrowIfCancellationRequested();
@@ -466,24 +477,24 @@ public sealed partial class MainActivity : Activity
                     preferHttpsPlayback: true), operation.Token);
                 operation.Token.ThrowIfCancellationRequested();
             }
-            var audio = result.Stations.Where(row => !row.IsVideo && row.Url.Scheme == Uri.UriSchemeHttps).ToArray();
+            var audio = result.Stations.Where(CanPlayAudio).ToArray();
             if (keepResults && audio.Length == 0 && (selectedPodcast != null || result.Unreachable > 0 || result.LimitReached))
                 throw new HttpRequestException("Refresh returned no results from an incomplete search.");
             if (selectedPodcast != null && podcastBrowse is { } browse)
                 podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
+            displayedPodcast = result.Podcast ?? selectedPodcast;
             found = audio;
             fileIndex = result.EntryWasFileIndex;
             view = refreshing ? view.RetainAvailable(found, fileIndex, podcastHistory: true) : ResultView.ForSearch(fileIndex, result.PreferListedOrder);
             var keepFocus = refreshing ? focused : null;
             summary = found.Length == 0
-                ? result.Stations.Any(row => !row.IsVideo) ? "The audio results only use HTTP. StreamSift needs HTTPS on Android."
-                    : result.ListingNotice ?? "No playable HTTPS streams or files found."
+                ? result.ListingNotice ?? "No playable streams or files found."
                 : ResultSummary();
             if (selectedPodcast != null) summary = selectedPodcast.Title + ". " + summary;
             summary += $" Checked {result.Requests} {(result.Requests == 1 ? "address" : "addresses")}.";
             if (result.LimitReached) summary += " Search limit reached.";
             if (found.Length > 0) preferences.Remember(input);
-            var saved = MobilePreferences.CanRemember(input) ? SavedResults.Capture(input, found, fileIndex) : null;
+            var saved = MobilePreferences.CanRemember(input) ? SavedResults.Capture(input, found, fileIndex, podcast: selectedPodcast) : null;
             resultsId = saved != null && playback.Store.WriteResults(saved) ? saved.Id : Guid.Empty;
             if (saved == null) playback.Store.ClearResults();
             ApplyResults(preserveUnchanged: refreshing || showedResults);
@@ -515,6 +526,7 @@ public sealed partial class MainActivity : Activity
             await pulses;
             search = null;
             recent.Enabled = filter.Enabled = true;
+            UpdateResultOptionsTitle();
             random.Enabled = rows.Length > 0;
             UpdateSearchButtons();
             UpdateHomePresentation();
@@ -610,6 +622,7 @@ public sealed partial class MainActivity : Activity
 
     private void UpdatePlayback()
     {
+        UpdateHomeTuneButton();
         UpdatePlaybackTools();
         previous.Enabled = playback.CanPrevious;
         next.Enabled = playback.CanNext;

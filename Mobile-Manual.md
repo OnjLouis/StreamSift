@@ -8,19 +8,21 @@ StreamSift finds live radio, podcasts and public audio files. It plays results i
 2. Press **Search** on your phone’s keyboard. Use **Cancel** to end an active search.
 3. The spinner and **Searching…** show that a search is running. You can select verified results while StreamSift keeps checking. Select the playing item again to pause or resume it.
 
-T
-
-Use the music-note icon in the main toolbar to **Browse Genres** alphabetically. Type a few letters in **Filter genres** to narrow the list as you type. Type **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to search for that genre directly. A recognised genre searches live radio.
+Use the music-note icon in the main toolbar to **Genres and FM** alphabetically. Type a few letters in **Filter genres** to narrow the list as you type. Type **Afrobeats**, **Drum and Bass**, **Soca**, or **Hindustani** to search for that genre directly. A recognised genre searches live radio.
 
 You can search a direct audio link, a media directory, a podcast feed or a webpage with supported audio. For example, paste the [Sounds of Changes catalogue](https://www.soundsofchanges.eu/sounds/) to find named recordings. You can also paste a filtered or paginated catalogue URL, or a single recording page. Each search scans the catalogue page you asked for.
 
-**Filter and Sort** changes which results are shown and their order. **Play Random** picks from the results you’re viewing. **Recent Searches** lets you rerun a successful search.
+**Filter and Sort** changes which results are shown and their order. **Play Random** picks from the results you’re viewing. Open **Searches and Podcasts** to rerun a recent search or open a subscribed podcast. Tap either tab or swipe horizontally between pages. StreamSift remembers the selected page.
+
+Open a show's episodes and choose **Subscribe** at the top of the podcast’s filter and sort panel to keep it in **Podcasts**. Opening a subscription loads its latest episodes. To remove it, choose **Unsubscribe** from the Podcasts page.
+
+Search for **fmdx.org** or open **FM Receivers** in **Genres and FM**. Use **Filter and Sort Receivers** to filter by country or guest access and change the sort order. Choose **Check Tuning Access** before filtering by guest access. **Play Random** picks from the filtered list. Play a receiver to make **Tune** available when the receiver permits guest tuning. Choose a frequency step, then use the frequency controls or enter a frequency directly. The frequency and available station name update while Tune is open. Frequency changes affect everyone listening to that receiver.
 
 Pull down from the top of the results to repeat the last search, or choose **Refresh Results** under **Filter and Sort**. Refresh keeps the format, order and current row where available. Playback continues, and cancelling a refresh keeps the previous results.
 
 On Android, turn on **Landscape visualiser** under **Display** in Settings and rotate your device while listening. The audio spectrum uses decoded audio from radio and supported files. Turn it on before starting a file to use the spectrum with that file. **Show Results** brings the list back alongside the transport in landscape. **Show Visualiser** returns to the playback display. The player continues when an audio format cannot supply spectrum data. Android's system animation setting also applies to the spectrum.
 
-Use **Add to Favourites** in **Now Playing** to save your current audio. **In Favourites** confirms that it has already been saved.
+Use **Add to Favourites** in **Now Playing** to save your current audio. Use **Remove from Favourites** in the same place to remove a saved item. The **Play Random** button uses the current playback queue.
 
 If several podcasts match, **Choose a Podcast** lists titles and publishers. Open a show to see its episodes. Open **Filter and Sort** and choose **Choose Another Podcast** to return to the picker. Refresh reloads the selected show's feed while that show is open. Episode results include duration and publication date where supplied. Both are available as sort options. Finished episodes show a checkmark and TalkBack says **Played**. Use **Played first** or **Unplayed first** to group episodes by listening status. Use **Episode Details** in a result's VoiceOver or TalkBack actions, or its touch-and-hold menu, to read the full episode comment.
 

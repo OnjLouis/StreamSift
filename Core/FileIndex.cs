@@ -5,6 +5,7 @@ namespace StreamSift;
 
 internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, bool PreferListedOrder = false, string? Notice = null)
 {
+    internal PodcastShow? Podcast { get; init; }
     internal const int TrackLimit = 512;
     private const long Kibibyte = 1024, Mebibyte = Kibibyte * Kibibyte, Gibibyte = Mebibyte * Kibibyte, Tebibyte = Gibibyte * Kibibyte;
     private static readonly string[] DateFormats =

@@ -1,0 +1,41 @@
+namespace StreamSift.Mobile;
+
+internal enum FmReceiverOrder { Name, NameDescending, Country, City, GuestTuning }
+
+internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order)
+{
+    private static readonly StringComparer NameComparer = StringComparer.CurrentCultureIgnoreCase;
+
+    internal IEnumerable<FmdxReceiver> MatchesLocation(IEnumerable<FmdxReceiver> catalogue, string query)
+    {
+        string? country = Country;
+        return catalogue.Where(row => (country == null || row.Country == country) && row.Matches(query));
+    }
+
+    internal FmdxReceiver[] Apply(IEnumerable<FmdxReceiver> catalogue, string query, Func<FmdxReceiver, FmdxGuestAccess> access)
+    {
+        var requested = Access;
+        var matching = MatchesLocation(catalogue, query).Where(row => requested == null || access(row) == requested);
+        var ordered = Order switch
+        {
+            FmReceiverOrder.NameDescending => matching.OrderByDescending(row => row.Name, NameComparer),
+            FmReceiverOrder.Country => matching.OrderBy(CountryName, NameComparer).ThenBy(row => row.Name, NameComparer),
+            FmReceiverOrder.City => matching.OrderBy(row => row.City, NameComparer).ThenBy(row => row.Name, NameComparer),
+            FmReceiverOrder.GuestTuning => matching.OrderBy(row => access(row) switch
+            {
+                FmdxGuestAccess.Allowed => 0,
+                FmdxGuestAccess.Denied => 1,
+                _ => 2
+            }).ThenBy(row => row.Name, NameComparer),
+            _ => matching.OrderBy(row => row.Name, NameComparer)
+        };
+        return ordered.ToArray();
+    }
+
+    internal static string CountryName(FmdxReceiver row) =>
+        row.CountryName.Length > 0 ? row.CountryName : row.Country.Length > 0 ? row.Country : "Country not listed";
+
+    internal static (string Code, string Name)[] Countries(IEnumerable<FmdxReceiver> catalogue) =>
+        catalogue.GroupBy(row => row.Country).Select(group => (group.Key, CountryName(group.First())))
+            .OrderBy(country => country.Item2, NameComparer).ToArray();
+}

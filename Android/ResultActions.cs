@@ -249,7 +249,7 @@ public sealed partial class MainActivity
         {
             if (export)
             {
-                byte[] playlist = FavouritePlaylist.Export(playback.Store.ReadFavourites(), httpsOnly: true);
+                byte[] playlist = FavouritePlaylist.Export(playback.Store.ReadFavourites());
                 await using (var output = ContentResolver!.OpenOutputStream(document, "wt") ?? throw new IOException())
                     await output.WriteAsync(playlist);
                 ReportFavouriteTransfer("Favourites exported.");
@@ -284,7 +284,7 @@ public sealed partial class MainActivity
     }
 
     private sealed class ResultAdapter(MainActivity activity, Func<Station[]> entries, Action<int> select,
-        Action<int>? remember = null) : BaseAdapter<Station>
+        Action<int>? remember = null, Func<int, string>? location = null) : BaseAdapter<Station>
     {
         public override int Count => entries().Length;
         public override Station this[int position] => entries()[position];
@@ -297,7 +297,7 @@ public sealed partial class MainActivity
                     var current = entries();
                     if (index < current.Length && current[index] == row) select(index);
                 }, remember);
-            view.Bind(this[position], position);
+            view.Bind(this[position], position, location?.Invoke(position));
             return view;
         }
     }
@@ -341,14 +341,14 @@ public sealed partial class MainActivity
 
         internal bool Matches(Uri url) => item?.Url == url;
 
-        internal void Bind(Station station, int position)
+        internal void Bind(Station station, int position, string? location = null)
         {
             item = station;
             index = position;
             markedPlaying = activity.playingResult == (station.Url, station.IsTrack);
             string details = string.Join(", ", new string?[]
             {
-                station.IsTrack ? "Track" : "Live stream",
+                location ?? (station.IsTrack ? "Track" : "Live stream"),
                 station.Format,
                 station.Bitrate is int bitrate ? $"{bitrate} kbps" : null,
                 station.Listeners is int listeners ? ResultView.ListenerLabel(listeners) : null,

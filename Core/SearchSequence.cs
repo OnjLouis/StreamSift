@@ -53,7 +53,7 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
 
     public async Task<SearchRun> FindStationAsync(string name, CancellationToken cancel,
         IEnumerable<string>? recentSearches = null, bool preferHttpsPlayback = false, bool includePodcasts = false,
-        bool listPodcastShows = false, Action<Station>? verified = null)
+        bool listPodcastShows = false, Action<Station>? verified = null, bool allowHttpRadio = false)
     {
         if (!CanSearchStation(name)) throw new ArgumentException("Invalid station name.");
         var directory = new DirectoryDiscovery(client, cacheDirectory);
@@ -78,7 +78,7 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
         var run = includePodcasts
             ? await RunNamedSourcesAsync((report, token) => directory.FindByNameAsync(name, token, preferHttpsPlayback, report),
                 token => new PodcastDirectory(client).FindAsync(StationText(name), preferHttpsPlayback, listPodcastShows, token),
-                preferHttpsPlayback, verified, cancel).ConfigureAwait(false)
+                preferHttpsPlayback && !allowHttpRadio, verified, cancel).ConfigureAwait(false)
             : new SearchRun(await directory.FindByNameAsync(name, cancel, preferHttpsPlayback, verified).ConfigureAwait(false),
                 SearchMethod.Directory, 1, 0);
         return fromWebsite == null ? run : run with
@@ -185,7 +185,10 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
             () => requests++, cancel).ConfigureAwait(false);
         return new(listing?.Tracks ?? [], requests, listing == null ? 1 : 0, listing?.Truncated == true,
             EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: true,
-            ListingNotice: listing == null ? "The selected address did not return a podcast feed." : listing.Notice);
+            ListingNotice: listing == null ? "The selected address did not return a podcast feed." : listing.Notice)
+        {
+            Podcast = listing?.Podcast is { } show ? show with { Feed = address } : null
+        };
     }
 
     private static Uri? FindRecentSite(string name, IEnumerable<string>? searched)

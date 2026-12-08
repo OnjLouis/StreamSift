@@ -93,7 +93,9 @@ internal sealed class MobileFavouriteImporter : IDisposable
                         FavouritePlaylist.VerifyHttpsAlternativeAsync(station, client, token)));
                     token.ThrowIfCancellationRequested();
                     Apply(report, verified.OfType<Station>(), upgraded: true);
-                    report.NoHttps += verified.Count(station => station == null);
+                    var fallback = batch.Where((station, index) => verified[index] == null).ToArray();
+                    Apply(report, fallback.Where(PublicLiveRadio.CanUseHttp), upgraded: false);
+                    report.NoHttps += fallback.Count(station => !PublicLiveRadio.CanUseHttp(station));
                     report.Checking -= batch.Length;
                 }
             }

@@ -14,6 +14,8 @@ internal sealed partial class AndroidPlayback
     private readonly AudioFocusRequestClass focus;
     private readonly Handler main = new(Looper.MainLooper!);
     private Station[] queue = [];
+    private Station[]? legacyFmQueue;
+    private bool restoredPlaybackQueue;
     private int index = -1;
     private bool favouritesQueue;
     private FilePlayer? file;
@@ -45,6 +47,8 @@ internal sealed partial class AndroidPlayback
     internal SpectrumInput? Spectrum => layer2?.Spectrum ?? radio?.Spectrum ?? file?.Spectrum;
     internal TransportState State { get; private set; }
     internal bool Active => State is TransportState.Playing or TransportState.Buffering or TransportState.Reconnecting;
+    internal bool CanTuneFm(FmdxReceiver receiver) => State == TransportState.Playing &&
+        Current?.Url == receiver.Address && radio?.ReceivingFm == true;
     internal string? StreamTitle { get; private set; }
     internal TrackMetadata? TrackInfo { get; private set; }
     internal float EffectiveSpeed { get; private set; } = PlaybackSpeed.Normal;
@@ -53,6 +57,7 @@ internal sealed partial class AndroidPlayback
         StreamTitle == null ? StationTitle : $"{StationTitle}, {StreamTitle}";
     internal bool CanPrevious => index > 0 || Current?.IsTrack == true;
     internal bool CanNext => index >= 0 && index + 1 < queue.Length;
+    internal bool CanRandom => index >= 0 && queue.Length > 1;
     internal int Position => Current?.IsTrack != true ? 0 : !prepared || seekOnReady ? stagedPosition : file?.Position ?? stagedPosition;
     internal int Duration => Current?.IsTrack == true && prepared ? file?.Duration ?? 0 : 0;
 
@@ -71,24 +76,50 @@ internal sealed partial class AndroidPlayback
         savedPlace = Store.ReadPlace();
         if (savedPlace?.Media is { } media)
         {
-            queue = [media];
-            index = 0;
+            var savedQueue = Store.ReadPlaybackQueue(savedPlace);
+            queue = savedQueue ?? [media];
+            index = Array.FindIndex(queue, row => row.Url == media.Url && row.IsTrack == media.IsTrack);
+            restoredPlaybackQueue = savedQueue != null;
             stagedPosition = Milliseconds(savedPlace.Seconds);
             State = TransportState.Paused;
             launchResume = savedPlace.WasPlaying && Preferences.ResumeOnLaunch;
             favouritesQueue = savedPlace.FavouritesQueue;
             if (favouritesQueue) RestoreQueue(Store.ReadFavourites(), fromFavourites: true);
+            else if (savedQueue == null && FmdxReceiver.FromStation(media) != null) legacyFmQueue = queue;
         }
         tick = Tick;
     }
 
     internal void RestoreQueue(Station[] rows, bool fromFavourites = false)
     {
-        if (favouritesQueue != fromFavourites || Active || file != null || Current is not { } item) return;
+        if (favouritesQueue != fromFavourites || (!fromFavourites && restoredPlaybackQueue) ||
+            Active || file != null || Current is not { } item) return;
         int match = Array.FindIndex(rows, row => row.Url == item.Url && row.IsTrack == item.IsTrack);
         if (match < 0) return;
         queue = rows;
         index = match;
+    }
+
+    internal async Task RestoreLegacyFmQueueAsync(FmdxCatalogue catalogue)
+    {
+        if (legacyFmQueue == null) return;
+        using var client = PublicNetwork.CreateClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var receivers = await catalogue.GetAsync(client, timeout.Token);
+            if (!ReferenceEquals(legacyFmQueue, queue) || Current is not { } current || favouritesQueue) return;
+            int match = Array.FindIndex(receivers, receiver => receiver.Address == current.Url);
+            if (match < 0) return;
+            queue = receivers.Select(receiver => receiver.ToStation()).ToArray();
+            queue[match] = current;
+            index = match;
+            legacyFmQueue = null;
+            Checkpoint();
+            Changed?.Invoke();
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or InvalidDataException or
+            System.OperationCanceledException or System.Text.Json.JsonException) { }
     }
 
     internal void ResumeOnLaunch()
@@ -102,7 +133,7 @@ internal sealed partial class AndroidPlayback
     {
         savedPlace = new SavedPlace(id, view, focused, Current, Position / 1000d,
             Active || launchResume || resumeAfterFocusGain, favouritesQueue);
-        Store.WritePlace(savedPlace);
+        Store.WritePlace(savedPlace, ReferenceEquals(legacyFmQueue, queue) ? null : queue);
     }
 
     internal void Checkpoint() => SaveBrowse(savedPlace?.ResultsId ?? Guid.Empty,
@@ -400,7 +431,7 @@ internal sealed partial class AndroidPlayback
             }
             else
             {
-                radio = new LiveRadioPlayer(context, this, OutputVolume);
+                radio = new LiveRadioPlayer(context, this, OutputVolume, FmdxReceiver.FromStation(item) != null);
                 radio.Start(item);
             }
             if (State == TransportState.Buffering) MonitorLivePlayback();

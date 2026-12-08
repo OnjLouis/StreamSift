@@ -31,6 +31,11 @@ internal sealed partial class AndroidPlayback
         if (selected >= 0) SwitchItem(entries, selected, fromFavourites, () => reveal(entries[selected]));
     }
 
+    internal void PlayRandomFromQueue(Action<Station> reveal)
+    {
+        if (CanRandom) PlayRandom(queue, reveal, favouritesQueue);
+    }
+
     internal void StartAlarm(Station station)
     {
         timers.CancelSleep();

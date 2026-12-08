@@ -54,6 +54,7 @@ internal sealed class PodcastDirectory(HttpClient client)
                         return new(listing.Tracks, requests, unavailable, limitReached || listing.Truncated,
                             EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: listing.PreferListedOrder)
                         {
+                            Podcast = show,
                             ExactPodcastMatch = SearchSequence.CompactStationKey(show.Title) == key
                         };
                     limitReached |= listing.Truncated;

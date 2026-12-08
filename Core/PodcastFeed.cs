@@ -55,9 +55,13 @@ internal static class PodcastFeed
             var root = XDocument.Load(reader).Root;
             if (root == null) return null;
             bool atom = root.Name == Atom + "feed";
-            IEnumerable<XElement>? episodes = atom ? root.Elements(Atom + "entry") :
-                root.Name == "rss" ? root.Element("channel")?.Elements("item") : null;
-            if (episodes == null) return null;
+            var channel = atom ? root : root.Name == "rss" ? root.Element("channel") : null;
+            if (channel == null) return null;
+            var episodes = channel.Elements(atom ? Atom + "entry" : "item");
+            string name = CleanShowLabel(channel.Element(atom ? Atom + "title" : "title")?.Value, 512) ?? address.IdnHost;
+            string? publisher = CleanShowLabel(atom ? channel.Element(Atom + "author")?.Element(Atom + "name")?.Value :
+                channel.Element(ITunes + "author")?.Value, 256);
+            var show = new PodcastShow(name, publisher, address);
 
             var tracks = new List<Station>();
             var seen = new HashSet<Uri>();
@@ -82,7 +86,7 @@ internal static class PodcastFeed
                         _ => null
                     });
                     if (format == null || !seen.Add(media)) continue;
-                    if (tracks.Count == FileIndex.TrackLimit) return new(tracks, true, PreferListedOrder: true);
+                    if (tracks.Count == FileIndex.TrackLimit) return new(tracks, true, PreferListedOrder: true) { Podcast = show };
                     var title = episode.Element(atom ? Atom + "title" : "title")?.Value;
                     long? size = long.TryParse((string?)link.Attribute("length"), NumberStyles.None,
                         CultureInfo.InvariantCulture, out long bytes) && bytes > 0 ? bytes : null;
@@ -95,9 +99,17 @@ internal static class PodcastFeed
                     });
                 }
             }
-            return new(tracks, false, PreferListedOrder: true, Notice: tracks.Count == 0 ? EmptyNotice : null);
+            return new(tracks, false, PreferListedOrder: true, Notice: tracks.Count == 0 ? EmptyNotice : null) { Podcast = show };
         }
         catch (XmlException) { return null; }
+    }
+
+    private static string? CleanShowLabel(string? value, int limit)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Where(character => !char.IsControl(character)).Take(limit).ToArray() is { Length: > 0 } characters
+            ? new string(characters) : null;
     }
 
     private static string? EpisodeKey(XElement episode, bool atom, Uri feed)

@@ -5,6 +5,37 @@ namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
+    private PodcastShow? displayedPodcast;
+
+    private void UpdateResultOptionsTitle()
+    {
+        filter.Text = SubscriptionAction() is { Title: "Subscribe" }
+            ? "Filter, Sort & Subscribe"
+            : "Filter and Sort";
+    }
+
+    private void OpenSubscribedPodcast(PodcastShow show)
+    {
+        address.Text = show.Feed.AbsoluteUri;
+        podcastBrowse = (show.Feed.AbsoluteUri, [show], show);
+        _ = Find(show.Feed.AbsoluteUri, show);
+    }
+
+    private (string Title, Action Apply)? SubscriptionAction()
+    {
+        if (displayedPodcast is not { } show || !SessionStore.CanSubscribe(show) ||
+            !found.Any(row => row.IsPodcastEpisode)) return null;
+        bool subscribed = playback.Store.ReadSubscriptions().Any(entry => entry.Feed == show.Feed);
+        return (subscribed ? "Unsubscribe" : "Subscribe", () =>
+        {
+            var message = playback.Store.UpdateSubscription(show, !subscribed)
+                ? subscribed ? $"Unsubscribed from {show.Title}." : $"Subscribed to {show.Title}."
+                : "Could not update subscriptions.";
+            Announce(message);
+            UpdateResultOptionsTitle();
+        });
+    }
+
     private async Task ChooseAnotherPodcastAsync()
     {
         if (search != null || podcastBrowse is not { } browse) return;

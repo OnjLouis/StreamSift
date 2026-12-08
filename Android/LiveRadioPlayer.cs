@@ -15,15 +15,26 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
     private readonly DefaultMediaSourceFactory mediaFactory;
     private readonly SpectrumRenderers renderers;
     private bool hls;
+    private FmdxRelay? fmRelay;
+    private const int FmMinimumBufferMs = 750, FmMaximumBufferMs = 1500;
+    internal bool ReceivingFm => fmRelay?.IsPlaying == true;
     internal SpectrumInput Spectrum { get; } = new();
 
-    internal LiveRadioPlayer(Context context, AndroidPlayback owner, float volume)
+    internal LiveRadioPlayer(Context context, AndroidPlayback owner, float volume, bool fmReceiver)
     {
         this.owner = owner;
         sourceFactory = new PublicRadioSource.Factory(lifetime.Token);
         mediaFactory = new DefaultMediaSourceFactory(sourceFactory);
         renderers = new SpectrumRenderers(context, Spectrum);
-        player = new ExoPlayerBuilder(context, renderers).SetMediaSourceFactory(mediaFactory)!.Build()
+        var builder = new ExoPlayerBuilder(context, renderers).SetMediaSourceFactory(mediaFactory)!;
+        if (fmReceiver)
+        {
+            var load = new DefaultLoadControl.Builder()
+                .SetBufferDurationsMs(FmMinimumBufferMs, FmMaximumBufferMs, 250, 500)!
+                .SetPrioritizeTimeOverSizeThresholds(true)!.Build();
+            builder.SetLoadControl(load);
+        }
+        player = builder.Build()
             ?? throw new InvalidOperationException("Radio player could not initialize.");
         player.Volume = volume;
         player.SetWakeMode(C.WakeModeLocal);
@@ -34,7 +45,20 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
 
     internal void Start(Station station)
     {
-        var item = new MediaItem.Builder().SetUri(station.Url.AbsoluteUri)!;
+        Uri address = station.Url;
+        if (FmdxReceiver.FromStation(station) is { } receiver)
+        {
+            fmRelay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
+                async token =>
+                {
+                    using var client = PublicNetwork.CreateClient();
+                    return await FmdxTuner.TitleAsync(client, receiver, token);
+                });
+            address = fmRelay.Address;
+            sourceFactory.PrivateRelay = address;
+        }
+        sourceFactory.AllowHttpRadio = PublicLiveRadio.CanUseHttp(station);
+        var item = new MediaItem.Builder().SetUri(address.AbsoluteUri)!;
         hls = station.IsHls;
         if (hls) item.SetMimeType(MimeTypes.ApplicationM3u8);
         player.SetMediaItem(item.Build()!);
@@ -46,6 +70,8 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
     {
         Spectrum.SetEnabled(false);
         lifetime.Cancel();
+        fmRelay?.Dispose();
+        fmRelay = null;
         player.RemoveListener(this);
         player.Release();
         player.Dispose();

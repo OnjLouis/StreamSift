@@ -11,6 +11,12 @@ internal sealed class MobilePreferences(Context context)
     private const string LandscapeVisualiserKey = "LandscapeVisualiser";
     private readonly ISharedPreferences data = context.GetSharedPreferences("stream_sift", FileCreationMode.Private)!;
 
+    internal bool ShowPodcasts
+    {
+        get => data.GetBoolean("SearchesAndPodcastsPage", false);
+        set => data.Edit()!.PutBoolean("SearchesAndPodcastsPage", value)!.Apply();
+    }
+
     private const string SkipKey = "PlaybackSkipSeconds";
     private const string ForwardKey = "PlaybackSkipForwardSeconds";
     private const string BackwardKey = "PlaybackSkipBackwardSeconds";
@@ -147,7 +153,7 @@ internal sealed class MobilePreferences(Context context)
     {
         if (value.Length is 0 or > 1024 || value.Any(c => char.IsControl(c) || c is '?' or '#' or '\\')) return null;
         if (SearchSequence.CanSearchStation(value)) return "name:" + value.ToUpperInvariant();
-        return PublicNetwork.TryInput(value, out var url) && url.Scheme == Uri.UriSchemeHttps
+        return PublicNetwork.TryInput(value, out var url)
             ? "url:" + url.AbsoluteUri : null;
     }
 }
