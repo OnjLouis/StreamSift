@@ -94,6 +94,7 @@ func selfTest() throws {
         window.sendEvent(key(kVK_RightArrow, right))
         try require(tabs.selectedTabViewItem?.identifier as? String == "Updates",
                     "The tab strip retains arrow navigation after returning to it")
+        try FMTuningSheet.checkKeyboardNavigation(receiver: receiver)
     }
     var history = SearchHistory(reading: defaults)
     try require(history.entries.isEmpty, "No default history")

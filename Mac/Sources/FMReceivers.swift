@@ -496,15 +496,16 @@ struct FMReceiverPickerState {
 }
 
 @MainActor final class FMTuningSheet: NSObject, NSTextFieldDelegate {
-    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 250),
+    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 290),
         styleMask: [.titled], backing: .buffered, defer: false)
     private let step = NSPopUpButton()
     private let field = NSTextField()
     private let mono = NSButton(checkboxWithTitle: "Force mono", target: nil, action: nil)
     private let tune = NSButton()
     private let close = NSButton()
-    private let feedback = NSTextField(wrappingLabelWithString: "Reading current frequency…")
-    private let audioStatus = NSTextField(wrappingLabelWithString: "")
+    private let feedback = readOnlyText("Tuner status", hint: "Read the frequency, station name and tuning messages.")
+    private let audioStatus = readOnlyText("Audio mode status", hint: "Read the confirmed audio mode.")
+    private lazy var audioStatusView = scroll(audioStatus)
     private let session: FMReceiverSession
     private let steps = [10, 25, 50, 100, 200]
     private let saveStep: (Int) -> Void
@@ -543,28 +544,31 @@ struct FMReceiverPickerState {
         mono.action = #selector(changeAudioMode)
         mono.isHidden = true
         label("Force mono", for: mono, hint: "Switches this shared receiver between forced mono and automatic stereo.")
-        feedback.isSelectable = true
-        feedback.setAccessibilityLabel("Tuner status")
-        audioStatus.isSelectable = true
-        audioStatus.isHidden = true
-        audioStatus.setAccessibilityLabel("Audio mode status")
+        feedback.string = "Reading current frequency…"
+        let feedbackView = scroll(feedback)
+        audioStatusView.isHidden = true
+        for (view, height) in [(feedbackView, CGFloat(53)), (audioStatusView, CGFloat(37))] {
+            view.borderType = .noBorder
+            view.widthAnchor.constraint(equalToConstant: 390).isActive = true
+            view.heightAnchor.constraint(equalToConstant: height).isActive = true
+        }
         let notice = NSTextField(wrappingLabelWithString: "Frequency and audio mode changes affect everyone listening to this receiver.")
         let row = NSStackView(views: [NSTextField(labelWithString: "Frequency (MHz)"), field])
         let buttons = NSStackView(views: [tune, close])
-        let stack = NSStackView(views: [step, row, mono, notice, buttons, audioStatus, feedback])
+        let stack = NSStackView(views: [step, row, mono, notice, buttons, audioStatusView, feedbackView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         panel.contentView = stack
-        for view in [feedback, audioStatus, notice] { view.widthAnchor.constraint(lessThanOrEqualToConstant: 390).isActive = true }
+        notice.widthAnchor.constraint(lessThanOrEqualToConstant: 390).isActive = true
         panel.keyOrder = { [weak self] in
             guard let self else { return [] }
             var order: [NSView] = self.ready ? [self.step, self.field] : []
             if !self.mono.isHidden && self.mono.isEnabled { order.append(self.mono) }
             if self.ready { order.append(self.tune) }
             order.append(self.close)
-            if !self.audioStatus.isHidden { order.append(self.audioStatus) }
+            if !self.audioStatusView.isHidden { order.append(self.audioStatus) }
             order.append(self.feedback)
             return order
         }
@@ -605,14 +609,14 @@ struct FMReceiverPickerState {
             let reply = await session.request("current")
             guard panel.sheetParent != nil else { return }
             guard let state = Self.readState(reply) else {
-                feedback.stringValue = reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) : "Could not read the current frequency."
+                feedback.string = reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) : "Could not read the current frequency."
                 return
             }
             frequency = state.frequency
             stationName = state.station
             if state.hasMode {
                 mono.isHidden = false
-                audioStatus.isHidden = false
+                audioStatusView.isHidden = false
                 updateAudioMode(state.mono)
             }
             ready = true
@@ -660,8 +664,8 @@ struct FMReceiverPickerState {
     }
 
     private func updateAudioMode(_ reported: Bool?) {
-        if forcedMono != reported || audioStatus.stringValue.isEmpty {
-            audioStatus.stringValue = reported.map { $0 ? "Forced mono." : "Automatic stereo." } ??
+        if forcedMono != reported || audioStatus.string.isEmpty {
+            audioStatus.string = reported.map { $0 ? "Forced mono." : "Automatic stereo." } ??
                 "The receiver has not reported its audio mode."
         }
         forcedMono = reported
@@ -678,7 +682,7 @@ struct FMReceiverPickerState {
         modeRevision += 1
         let target = !active
         let command = target ? "mono 1" : "mono 0"
-        audioStatus.stringValue = target ? "Requesting forced mono…" : "Requesting automatic stereo…"
+        audioStatus.string = target ? "Requesting forced mono…" : "Requesting automatic stereo…"
         Task {
             defer { changingMode = false }
             let reply = await session.request(command)
@@ -691,7 +695,7 @@ struct FMReceiverPickerState {
                 message = reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) :
                     "The receiver did not confirm the audio mode."
             }
-            audioStatus.stringValue = message
+            audioStatus.string = message
             announce(message, from: audioStatus)
         }
     }
@@ -749,7 +753,7 @@ struct FMReceiverPickerState {
     }
 
     private func showFeedback(_ message: String, announce: Bool, spoken: String? = nil) {
-        feedback.stringValue = stationName.isEmpty ? message : "\(message) Station: \(stationName)."
+        feedback.string = stationName.isEmpty ? message : "\(message) Station: \(stationName)."
         if announce { self.announce(spoken ?? message, from: feedback) }
     }
 
@@ -760,4 +764,42 @@ struct FMReceiverPickerState {
     }
 
     @objc func dismiss() { panel.sheetParent?.endSheet(panel) }
+}
+
+extension FMTuningSheet {
+    static func checkKeyboardNavigation(receiver: FMReceiver) throws {
+        let sheet = FMTuningSheet(session: FMReceiverSession(receiver), stepIndex: 0, saveStep: { _ in })
+        sheet.ready = true
+        for control in [sheet.step, sheet.field, sheet.tune] as [NSControl] { control.isEnabled = true }
+        sheet.mono.isHidden = false
+        sheet.audioStatusView.isHidden = false
+        sheet.updateAudioMode(true)
+        sheet.stationName = "Test station"
+        let frequency = "Frequency: 91.5 MHz."
+        sheet.showFeedback(frequency, announce: false)
+
+        func pressTab(reverse: Bool = false) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? .shift : [],
+                timestamp: 0, windowNumber: sheet.panel.windowNumber, context: nil, characters: "\t",
+                charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: UInt16(kVK_Tab))!
+            sheet.panel.sendEvent(event)
+        }
+        guard sheet.panel.makeFirstResponder(sheet.close) else { throw UpdateFailure.invalid("Cannot focus Close in Tune") }
+        for (control, label, message) in [
+            (sheet.audioStatus, "Audio mode status", "Forced mono."),
+            (sheet.feedback, "Tuner status", frequency + " Station: Test station.")
+        ] {
+            pressTab()
+            guard sheet.panel.focusedView === control else { throw UpdateFailure.invalid("Tab did not reach \(label)") }
+            guard control.accessibilityLabel() == label, control.accessibilityValue() == message else {
+                throw UpdateFailure.invalid("\(label) did not expose its label and text to VoiceOver")
+            }
+        }
+        pressTab()
+        guard sheet.panel.focusedView === sheet.step else { throw UpdateFailure.invalid("Tab did not wrap to Frequency step") }
+        for (control, label) in [(sheet.feedback as NSView, "Tuner status"), (sheet.audioStatus, "Audio mode status"), (sheet.close, "Close")] {
+            pressTab(reverse: true)
+            guard sheet.panel.focusedView === control else { throw UpdateFailure.invalid("Shift+Tab did not reach \(label)") }
+        }
+    }
 }
