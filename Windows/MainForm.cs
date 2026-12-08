@@ -101,7 +101,8 @@ internal sealed partial class MainForm : AppearanceForm
             previewCommand, randomCommand, openBrowserCommand, copyCommand, foobarCommand, openPlayerCommand, new ToolStripSeparator(),
             streamsCommand, detailsCommand, statusCommand, filterCommand, findResultCommand, nextResultCommand, previousResultCommand]);
 #if !STREAMSIFT_WINDOWS7
-        actions.DropDownItems.Insert(2, MenuCommand.Create("Browse FM receivers...", () => _ = BrowseFmReceiversAsync()));
+        actions.DropDownItems.Insert(2, new ToolStripMenuItem("Browse F&M receivers...", null,
+            (_, _) => _ = BrowseFmReceiversAsync(), Keys.Control | Keys.Shift | Keys.M));
         tuneFmCommand = MenuCommand.Create("Tune FM receiver...", () => _ = TuneFmReceiverAsync());
         tuneFmCommand.Enabled = false;
         actions.DropDownItems.Insert(3, tuneFmCommand);
@@ -1418,6 +1419,16 @@ internal sealed partial class MainForm : AppearanceForm
         var shortcuts = MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
             .SelectMany(item => item.DropDownItems.OfType<ToolStripMenuItem>())
             .Select(item => item.ShortcutKeys).Where(keys => keys != Keys.None).ToArray();
+#if !STREAMSIFT_WINDOWS7
+        var fmMenuItems = genresCommand.OwnerItem is ToolStripMenuItem actionsMenu
+            ? actionsMenu.DropDownItems.OfType<ToolStripMenuItem>().ToArray()
+            : [];
+        var browseFm = fmMenuItems.Single(item => item.Text?.Replace("&", "", StringComparison.Ordinal) == "Browse FM receivers...");
+        bool fmMenuShortcut = browseFm.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.M) &&
+            Control.IsMnemonic('M', browseFm.Text!) && fmMenuItems.Count(item => Control.IsMnemonic('M', item.Text ?? "")) == 1;
+        if (!fmMenuShortcut) Console.Error.WriteLine("Browse FM receivers needs a unique Actions mnemonic and Ctrl+Shift+M.");
+        ok &= fmMenuShortcut;
+#endif
         ok &= shortcuts.Length == shortcuts.Distinct().Count();
         ok &= importFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.I) &&
             exportFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.E) &&
