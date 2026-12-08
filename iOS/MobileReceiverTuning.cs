@@ -1,17 +1,22 @@
 namespace StreamSift.Mobile;
 
 internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isPlaying,
-    Action<string, bool> status) : IDisposable
+    Action<string, bool> status, Action<string, bool> audioStatus) : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
     private (decimal Target, bool Announce)? pending;
     private bool busy;
     private bool disposed;
     private int tuneRevision;
+    private int modeRevision;
+    private bool changingMode;
     internal static int[] Steps { get; } = [10, 25, 50, 100, 200];
 
     internal decimal Frequency { get; private set; }
     internal string? StationName { get; private set; }
+    internal bool SupportsAudioMode { get; private set; }
+    internal bool? ForcedMono { get; private set; }
+    internal string AudioModeStatus { get; private set; } = "";
 
     internal async Task<bool> LoadAsync()
     {
@@ -20,10 +25,16 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
         {
             using var client = PublicNetwork.CreateClient();
             using var timeout = Deadline();
-            await FmdxTuner.EnsureTuningAllowedAsync(client, receiver, timeout.Token);
-            Frequency = Math.Clamp(await FmdxTuner.CurrentAsync(client, receiver, timeout.Token),
-                FmdxTuner.MinimumFm, FmdxTuner.MaximumFm);
-            return !disposed && isPlaying();
+            bool supported = await FmdxTuner.VerifyGuestControlsAsync(client, receiver, timeout.Token);
+            var reported = await FmdxTuner.ReadLiveStateAsync(client, receiver, timeout.Token);
+            if (disposed || !isPlaying()) return false;
+            if (reported is not { } state)
+                throw new InvalidDataException("Could not read the receiver frequency.");
+            Frequency = state.Frequency;
+            StationName = state.StationName;
+            SupportsAudioMode = supported;
+            if (SupportsAudioMode) UpdateAudioMode(state.ForcedMono);
+            return true;
         }
         catch (Exception error) when (NetworkFailure(error))
         {
@@ -59,11 +70,14 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
         {
             while (await timer.WaitForNextTickAsync(token))
             {
-                if (busy || !isPlaying() || inForeground?.Invoke() == false) continue;
+                if (busy || changingMode || !isPlaying() || inForeground?.Invoke() == false) continue;
                 int revision = tuneRevision;
+                int audioRevision = modeRevision;
                 var reported = await FmdxTuner.ReadLiveStateAsync(client, receiver, token);
-                if (disposed || busy || revision != tuneRevision || !isPlaying() || inForeground?.Invoke() == false ||
-                    reported is not { } value) continue;
+                if (disposed || !isPlaying() || inForeground?.Invoke() == false || reported is not { } value) continue;
+                if (SupportsAudioMode && !changingMode && audioRevision == modeRevision)
+                    UpdateAudioMode(value.ForcedMono);
+                if (busy || revision != tuneRevision) continue;
                 bool frequencyChanged = value.Frequency != Frequency;
                 if (!frequencyChanged && value.StationName == StationName) continue;
                 Frequency = value.Frequency;
@@ -73,6 +87,55 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
+
+    internal async Task ToggleAudioModeAsync()
+    {
+        if (disposed || !isPlaying() || changingMode || !SupportsAudioMode || ForcedMono is not bool active)
+        {
+            if (!disposed) audioStatus(AudioModeStatus, false);
+            return;
+        }
+        changingMode = true;
+        modeRevision++;
+        bool target = !active;
+        ReportAudioMode(target ? "Requesting forced mono…" : "Requesting automatic stereo…", announce: false);
+        string message;
+        try
+        {
+            using var client = PublicNetwork.CreateClient();
+            using var timeout = Deadline();
+            bool confirmed = await FmdxTuner.SetForcedMonoAsync(client, receiver, target, isPlaying, timeout.Token);
+            if (disposed || !isPlaying()) return;
+            if (confirmed) ForcedMono = target;
+            message = confirmed ? AudioModeText(ForcedMono) : "The receiver did not confirm the audio mode.";
+        }
+        catch (Exception error) when (NetworkFailure(error))
+        {
+            message = error is InvalidDataException ? error.Message : "The receiver did not confirm the audio mode.";
+        }
+        finally { changingMode = false; }
+        if (!disposed && isPlaying()) ReportAudioMode(message, announce: true);
+    }
+
+    private void UpdateAudioMode(bool? reported)
+    {
+        if (ForcedMono == reported && AudioModeStatus.Length != 0) return;
+        ForcedMono = reported;
+        ReportAudioMode(AudioModeText(reported), announce: false);
+    }
+
+    private void ReportAudioMode(string message, bool announce)
+    {
+        AudioModeStatus = message;
+        audioStatus(message, announce);
+    }
+
+    private static string AudioModeText(bool? mode) => mode switch
+    {
+        true => "Forced mono.",
+        false => "Automatic stereo.",
+        null => "The receiver has not reported its audio mode."
+    };
 
     private void Request(decimal frequency, bool announce)
     {

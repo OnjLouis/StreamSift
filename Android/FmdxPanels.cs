@@ -429,6 +429,11 @@ public sealed partial class MainActivity
         entry.AddView(apply);
         content.AddView(wheels);
         content.AddView(entry);
+        var mono = new Switch(this) { Text = "Force mono", Visibility = ViewStates.Gone };
+        var audioModeStatus = Text("");
+        audioModeStatus.Visibility = ViewStates.Gone;
+        content.AddView(mono);
+        content.AddView(audioModeStatus);
         status.SetPadding(0, Dp(12), 0, Dp(8));
         content.AddView(status);
         content.AddView(rds);
@@ -476,6 +481,17 @@ public sealed partial class MainActivity
             status.ContentDescription = null;
             status.Text = message;
         }
+        void ReportAudioMode(string message, bool announce)
+        {
+            mono.Checked = tuning?.ForcedMono == true;
+            mono.Enabled = tuning?.ForcedMono != null;
+            audioModeStatus.AccessibilityLiveRegion = announce ? AccessibilityLiveRegion.Polite : AccessibilityLiveRegion.None;
+            audioModeStatus.Text = message;
+        }
+        mono.Click += async (_, _) =>
+        {
+            if (tuning is { } active) await active.ToggleAudioModeAsync();
+        };
         void StopTuning()
         {
             CancelWheelSelection();
@@ -490,6 +506,7 @@ public sealed partial class MainActivity
         void SetAvailable(bool available)
         {
             wheels.Visibility = entry.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
+            if (!available) mono.Visibility = audioModeStatus.Visibility = ViewStates.Gone;
             foreach (var view in controls) view.Enabled = available;
         }
         void ResetFrequencyWheel(decimal selected)
@@ -525,6 +542,9 @@ public sealed partial class MainActivity
             UpdateFrequency(operation);
             ReportFrequency(operation.Frequency, false);
             SetAvailable(true);
+            mono.Visibility = audioModeStatus.Visibility = operation.SupportsAudioMode ? ViewStates.Visible : ViewStates.Gone;
+            notice.Text = operation.SupportsAudioMode ? "Frequency and audio mode changes affect everyone listening." :
+                "Frequency changes affect everyone listening to this receiver.";
             await operation.FollowFrequencyAsync(frequencyChanged =>
             {
                 if (frequencyChanged)
@@ -556,7 +576,7 @@ public sealed partial class MainActivity
             }
             if (tuning != null) return;
             Report("Reading frequency…", false);
-            tuning = new MobileReceiverTuning(current, () => CanTune(current), Report);
+            tuning = new MobileReceiverTuning(current, () => CanTune(current), Report, ReportAudioMode);
             _ = LoadAsync(tuning);
         }
         dialog.DismissEvent += (_, _) =>
