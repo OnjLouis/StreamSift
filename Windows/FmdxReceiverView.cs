@@ -1,4 +1,3 @@
-#if !STREAMSIFT_WINDOWS7
 namespace StreamSift;
 
 internal enum FmReceiverOrder { Name, NameDescending, Country, City, GuestTuning }
@@ -91,4 +90,3 @@ internal sealed class FmdxGuestChecks
         return pending.Length;
     }
 }
-#endif

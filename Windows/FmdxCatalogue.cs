@@ -1,4 +1,3 @@
-#if !STREAMSIFT_WINDOWS7
 using AngleSharp.Html.Parser;
 using System.Net.WebSockets;
 using System.Text.Json;
@@ -116,28 +115,23 @@ internal static class FmdxAudio
         using (var pageClient = PublicNetwork.CreateClient())
             await ReadPlayerPageAsync(pageClient, receiver, token).ConfigureAwait(false);
 
-        var audio = SocketAddress(receiver, "audio");
-        var transport = PublicNetwork.CreateWebSocketInvoker();
-        var socket = new ClientWebSocket();
+        var connection = await FmdxConnection.OpenAsync(receiver, "audio", token).ConfigureAwait(false);
         try
         {
-            socket.Options.SetRequestHeader("Origin", receiver.Address.GetLeftPart(UriPartial.Authority));
-            await socket.ConnectAsync(audio, transport, token).ConfigureAwait(false);
             // Request the same read-only MP3 fallback used by the receiver's public player.
-            await socket.SendAsync("{\"type\":\"fallback\",\"data\":\"mp3\"}"u8.ToArray().AsMemory(),
+            await connection.Socket.SendAsync("{\"type\":\"fallback\",\"data\":\"mp3\"}"u8.ToArray().AsMemory(),
                 WebSocketMessageType.Text, true, token).ConfigureAwait(false);
-            return new FmdxAudioStream(socket, transport);
+            return new FmdxAudioStream(connection.Socket, connection);
         }
         catch
         {
-            socket.Dispose();
-            transport.Dispose();
+            connection.Dispose();
             throw;
         }
     }
 }
 
-internal sealed class FmdxAudioStream(WebSocket socket, HttpMessageInvoker? transport = null) : IDisposable
+internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connection = null) : IDisposable
 {
     private const int PrerollBytes = 12 * 1024;
     private byte[]? preroll;
@@ -178,8 +172,7 @@ internal sealed class FmdxAudioStream(WebSocket socket, HttpMessageInvoker? tran
 
     public void Dispose()
     {
-        socket.Dispose();
-        transport?.Dispose();
+        if (connection == null) socket.Dispose();
+        else connection.Dispose();
     }
 }
-#endif

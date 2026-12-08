@@ -43,13 +43,13 @@ internal sealed partial class MainForm
     private ToolStripMenuItem BuildFavouritesMenu()
     {
         var menu = new ToolStripMenuItem("Favour&ites");
-        showFavouritesCommand = MenuCommand.Create("Show Favourites", SwitchFavourites, Keys.Control | Keys.Shift | Keys.B);
-        toggleFavouriteCommand = MenuCommand.Create("Add to Favourites", ToggleFavourite, Keys.Control | Keys.D);
-        importFavouritesCommand = MenuCommand.Create("Import Favourites...", () => _ = ImportFavourites(),
+        showFavouritesCommand = MenuCommand.Create("&Show Favourites", SwitchFavourites, Keys.Control | Keys.Shift | Keys.B);
+        toggleFavouriteCommand = MenuCommand.Create("Add to &Favourites", ToggleFavourite, Keys.Control | Keys.D);
+        importFavouritesCommand = MenuCommand.Create("&Import Favourites...", () => _ = ImportFavourites(),
             Keys.Control | Keys.Shift | Keys.I);
-        exportFavouritesCommand = MenuCommand.Create("Export Favourites...", ExportFavourites, Keys.Control | Keys.Shift | Keys.E);
-        deleteFavouritePlaylistCommand = MenuCommand.Create("Delete Playlist...", DeleteFavouritePlaylist);
-        removeSelectedFavouritesCommand = MenuCommand.Create("Remove Selected Favourites...", RemoveSelectedFavourites,
+        exportFavouritesCommand = MenuCommand.Create("&Export Favourites...", ExportFavourites, Keys.Control | Keys.Shift | Keys.E);
+        deleteFavouritePlaylistCommand = MenuCommand.Create("&Delete Playlist...", DeleteFavouritePlaylist);
+        removeSelectedFavouritesCommand = MenuCommand.Create("&Remove Selected Favourites...", RemoveSelectedFavourites,
             display: "Delete");
         menu.DropDownItems.AddRange([showFavouritesCommand, toggleFavouriteCommand, removeSelectedFavouritesCommand,
             new ToolStripSeparator(), importFavouritesCommand, exportFavouritesCommand, deleteFavouritePlaylistCommand]);
@@ -153,9 +153,8 @@ internal sealed partial class MainForm
         randomCommand.Enabled = idle && visibleResults.Length > 0;
         toggleFavouriteCommand.Enabled = idle && selected != null;
         toggleFavouriteCommand.Text = selected != null && favourites.Contains(selected, showingFavourites ? favouritePlaylist : null)
-            ? "Remove from Favourites" : "Add to Favourites";
-        results.FavouriteCaption = toggleFavouriteCommand.Enabled
-            ? toggleFavouriteCommand.Text.Replace("Favourites", "&Favourites", StringComparison.Ordinal) : null;
+            ? "Remove from &Favourites" : "Add to &Favourites";
+        results.FavouriteCaption = toggleFavouriteCommand.Enabled ? toggleFavouriteCommand.Text : null;
     }
 
     private bool CanRemoveSelectedFavourites => showingFavourites && results.SelectedItems.Count > 0 &&
@@ -229,8 +228,8 @@ internal sealed partial class MainForm
         streamsLabel.Text = showingFavourites ? "Favourite&s:" : "Re&sults:";
         results.AccessibleName = showingFavourites ? "Favourites" : "Results";
         results.AccessibleDescription = showingFavourites ? "Press Escape or Ctrl+Shift+B to return to search results." : null;
-        streamsCommand.Text = showingFavourites ? "Go to Favourites" : "Go to Results";
-        showFavouritesCommand.Text = showingFavourites ? "Return to Search Results" : "Show Favourites";
+        streamsCommand.Text = showingFavourites ? "Go to Favourite&s" : "Go to Re&sults";
+        showFavouritesCommand.Text = showingFavourites ? "Return to &Search Results" : "&Show Favourites";
         RenderResults(preserveSelection: false, restoredSelection: showingFavourites ? favouriteSelection : searchSelection);
         SetStatus(showingFavourites ? (favourites.Items.Length == 0 ? "No favourites." :
             $"Showing {visibleResults.Length} of {favourites.Items.Length} favourites.") +

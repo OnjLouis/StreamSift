@@ -26,9 +26,7 @@ void Reject(Action test, string label)
     throw new InvalidOperationException(label);
 }
 
-#if NET7_0_OR_GREATER
 await FmdxChecks.Run(Check);
-#endif
 
 foreach (var resource in new[] { SearchSounds.SearchResource, SearchSounds.DoneResource, SearchSounds.FailureResource })
 {

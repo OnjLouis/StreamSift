@@ -1,6 +1,11 @@
-#if NET7_0_OR_GREATER
 using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using StreamSift;
 
 internal static class FmdxChecks
@@ -87,6 +92,106 @@ internal static class FmdxChecks
             "FMDX delivers the primed audio, receiver name and negotiated ICY title without losing audio bytes.");
         check(playback.SequenceEqual(new[] { true, false }) && !titledRelay.IsPlaying,
             "FMDX enables tuning only between the first audio write and the end of delivery.");
+
+        await CheckHttpsUpgradeAsync(check);
+    }
+
+    private static async Task CheckHttpsUpgradeAsync(Action<bool, string> check)
+    {
+        using var key = RSA.Create(2048);
+        var certificateRequest = new CertificateRequest("CN=receiver.example.org", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var generated = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(10));
+        // Schannel needs an imported private key for a server certificate.
+        byte[] pkcs12 = generated.Export(X509ContentType.Pkcs12);
+#if NET9_0_OR_GREATER
+        using var certificate = X509CertificateLoader.LoadPkcs12(pkcs12, null, X509KeyStorageFlags.UserKeySet);
+#else
+        using var certificate = new X509Certificate2(pkcs12, (string?)null, X509KeyStorageFlags.UserKeySet);
+#endif
+        // The test socket stays on loopback and trusts only the certificate generated for this test.
+        const string origin = "https://receiver.example.org";
+        var endpoint = new Uri("wss://receiver.example.org/audio");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        foreach (bool correctAccept in new[] { true, false })
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var server = ServeUpgradeAsync(listener, certificate, origin, correctAccept, token);
+                using var client = new HttpClient(new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseProxy = false,
+                    SslOptions = new SslClientAuthenticationOptions
+                    {
+                        EnabledSslProtocols = SslProtocols.Tls12,
+                        RemoteCertificateValidationCallback = (_, actual, _, _) =>
+                            actual?.GetCertHashString() == certificate.Thumbprint
+                    },
+                    ConnectCallback = async (_, cancellation) =>
+                    {
+                        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                        try
+                        {
+                            await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint, cancellation);
+                            return new NetworkStream(socket, ownsSocket: true);
+                        }
+                        catch { socket.Dispose(); throw; }
+                    }
+                });
+                try
+                {
+                    using var connection = await FmdxConnection.UpgradeAsync(client, endpoint, origin, token);
+                    var payload = new byte[4];
+                    var frame = await connection.Socket.ReceiveAsync(payload.AsMemory(), token);
+                    check(correctAccept && frame.MessageType == WebSocketMessageType.Binary &&
+                        frame.Count == 4 && payload.SequenceEqual("test"u8.ToArray()),
+                        "The TLS 1.2 upgrade exposes binary frames from the real HTTP response stream.");
+                }
+                catch (WebSocketException error) when (!correctAccept && error.WebSocketErrorCode == WebSocketError.HeaderError)
+                {
+                    check(true, "An incorrect WebSocket accept header is rejected.");
+                }
+                catch (HttpRequestException) when (server.IsFaulted)
+                {
+                    await server;
+                    throw;
+                }
+                await server;
+            }
+            finally { listener.Stop(); }
+        }
+    }
+
+    private static async Task ServeUpgradeAsync(TcpListener listener, X509Certificate2 certificate, string origin,
+        bool correctAccept, CancellationToken token)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(token);
+        using var tls = new SslStream(connection.GetStream());
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate = certificate,
+            EnabledSslProtocols = SslProtocols.Tls12
+        }, token);
+        using var reader = new StreamReader(tls, Encoding.ASCII, leaveOpen: true);
+        string? request = await reader.ReadLineAsync().WaitAsync(token);
+        string? key = null;
+        bool originMatches = false;
+        for (string? line; !string.IsNullOrEmpty(line = await reader.ReadLineAsync().WaitAsync(token));)
+        {
+            if (line.StartsWith("Sec-WebSocket-Key: ", StringComparison.OrdinalIgnoreCase)) key = line.Split(':', 2)[1].Trim();
+            if (line == $"Origin: {origin}") originMatches = true;
+        }
+        if (request != "GET /audio HTTP/1.1" || key == null || !originMatches)
+            throw new InvalidDataException("The test receiver did not get the expected HTTP upgrade request.");
+        string accept = correctAccept
+            ? Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+            : Convert.ToBase64String(new byte[20]);
+        await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n" +
+            $"Upgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), token);
+        if (correctAccept) await tls.WriteAsync(new byte[] { 0x82, 4, (byte)'t', (byte)'e', (byte)'s', (byte)'t' }, token);
     }
 
     private sealed class ReceiverPage(bool locked) : HttpMessageHandler
@@ -103,4 +208,3 @@ internal static class FmdxChecks
             });
     }
 }
-#endif

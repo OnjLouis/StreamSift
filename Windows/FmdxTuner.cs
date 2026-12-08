@@ -1,4 +1,3 @@
-#if !STREAMSIFT_WINDOWS7
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
@@ -126,13 +125,10 @@ internal static class FmdxTuner
         // Recheck the published guest controls just before sending a single frequency change.
         await EnsureTuningAllowedAsync(client, receiver, token).ConfigureAwait(false);
         if (await CurrentAsync(client, receiver, token).ConfigureAwait(false) == mhz) return true;
-        using var transport = PublicNetwork.CreateWebSocketInvoker();
-        using var socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("Origin", receiver.Address.GetLeftPart(UriPartial.Authority));
-        await socket.ConnectAsync(FmdxAudio.SocketAddress(receiver, "text"), transport, token).ConfigureAwait(false);
+        using var connection = await FmdxConnection.OpenAsync(receiver, "text", token).ConfigureAwait(false);
         if (!isPlaying()) throw new InvalidDataException(PlayToTune);
         token.ThrowIfCancellationRequested();
-        await socket.SendAsync(Encoding.ASCII.GetBytes(TuneCommand(mhz)).AsMemory(),
+        await connection.Socket.SendAsync(Encoding.ASCII.GetBytes(TuneCommand(mhz)).AsMemory(),
             WebSocketMessageType.Text, true, token).ConfigureAwait(false);
         for (int attempt = 0; attempt < AcknowledgementChecks; attempt++)
         {
@@ -142,4 +138,3 @@ internal static class FmdxTuner
         return false;
     }
 }
-#endif

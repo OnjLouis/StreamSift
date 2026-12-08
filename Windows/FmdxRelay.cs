@@ -1,4 +1,3 @@
-#if !STREAMSIFT_WINDOWS7
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -244,4 +243,3 @@ internal sealed class FmdxRelay : IDisposable
         _ = processing.ContinueWith(_ => stop.Dispose(), TaskScheduler.Default);
     }
 }
-#endif

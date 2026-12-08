@@ -1,4 +1,3 @@
-#if !STREAMSIFT_WINDOWS7
 namespace StreamSift;
 
 internal sealed partial class MainForm
@@ -233,4 +232,3 @@ internal sealed partial class MainForm
         }
     }
 }
-#endif

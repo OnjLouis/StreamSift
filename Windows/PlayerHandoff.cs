@@ -106,13 +106,11 @@ internal static class StreamPreview
         return Launch(player, preparedPlaylist ?? address.AbsoluteUri);
     }
 
-#if !STREAMSIFT_WINDOWS7
     internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay)
     {
         if (player.ShellPlaylist) throw new InvalidDataException("Choose a media player in Preferences.");
         return Launch(player, relay.Address.AbsoluteUri);
     }
-#endif
 
     private static ProcessStartInfo Launch(Player player, string input)
     {

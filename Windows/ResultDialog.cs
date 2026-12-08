@@ -1,7 +1,5 @@
 using System.Globalization;
-#if !STREAMSIFT_WINDOWS7
 using System.Windows.Forms.Automation;
-#endif
 
 namespace StreamSift;
 
@@ -10,9 +8,7 @@ internal sealed class ResultDialog : AppearanceForm
     private readonly Action openManual;
     private readonly (Control Input, string Help)[] fields;
     private readonly Button primary;
-#if !STREAMSIFT_WINDOWS7
     private Button? shiftEnterAction;
-#endif
     private Control? searchField;
     private Control? InitialFocus { get; set; }
 
@@ -112,12 +108,10 @@ internal sealed class ResultDialog : AppearanceForm
             ("Filter genres (F3):", filter, "Type part of a genre name. F3 returns to this filter. Down Arrow moves to the first match. Enter searches for the selected genre. Escape closes the picker."),
             ("Radio &genres:", list, "Use the arrow keys or type the first few letters of a genre. Enter searches for live stations. Escape closes the picker."));
         dialog.searchField = filter;
-#if !STREAMSIFT_WINDOWS7
         var receivers = new Button { Text = "FM &receivers", AutoSize = true, DialogResult = DialogResult.Yes, TabIndex = 0 };
         var footer = ((Control)dialog.CancelButton!).Parent!;
         footer.Controls.Add(receivers);
         footer.Controls.SetChildIndex(receivers, 0);
-#endif
         filter.TextChanged += (_, _) =>
         {
             var selected = list.SelectedItem as string;
@@ -153,7 +147,6 @@ internal sealed class ResultDialog : AppearanceForm
         return dialog;
     }
 
-#if !STREAMSIFT_WINDOWS7
     internal static ResultDialog FmReceiverPicker(FmdxReceiver[] receivers, Action openManual,
         Action<ResultDialog, FmdxReceiver, Action<string>> play,
         Func<ResultDialog, FmdxReceiver, Action<string>, Task> tune,
@@ -455,7 +448,6 @@ internal sealed class ResultDialog : AppearanceForm
             if (current != previous) Stepped?.Invoke(current);
         }
     }
-#endif
 
     internal static ResultDialog Filter(IReadOnlyList<Station> stations, ResultView current, Action openManual, out Func<ResultView> read)
     {
@@ -496,13 +488,11 @@ internal sealed class ResultDialog : AppearanceForm
             filter.Focus();
             return true;
         }
-#if !STREAMSIFT_WINDOWS7
         if (keyData == (Keys.Shift | Keys.Enter) && shiftEnterAction is { } secondary)
         {
             if (secondary.Enabled) secondary.PerformClick();
             return true;
         }
-#endif
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
         var control = fields.FirstOrDefault(f => f.Input.ContainsFocus).Input;
         using var help = new TextDialog(Text + " help", HelpFor(control), openManual);

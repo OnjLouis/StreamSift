@@ -16,7 +16,6 @@
     <TargetFramework>net6.0-windows</TargetFramework>
     <LangVersion>latest</LangVersion>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
-    <Version>1.4.7</Version>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <RuntimeFrameworkVersion>6.0.36</RuntimeFrameworkVersion>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>

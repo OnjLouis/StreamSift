@@ -158,11 +158,7 @@ internal sealed class StreamList : AppearanceList
         bool single = SelectedItems.Count == 1;
         var row = (FocusedItem is { Selected: true } focused ? focused : SelectedItems[0]).Bounds;
         var position = screen ?? PointToScreen(new Point(row.Left + 10, row.Bottom));
-        var commands = MenuItems(single, TracksSelected);
-        if (single && FavouriteCaption is { } caption)
-            commands = [.. commands, ((int)StreamAction.Favourite, caption + "\tCtrl+D", true)];
-        if (CanRemoveFavourites)
-            commands = [.. commands, ((int)StreamAction.RemoveFavourites, "Remove &Selected Favourites...\tDelete", true)];
+        var commands = MenuItems(single, TracksSelected, FavouriteCaption, CanRemoveFavourites);
         var picked = (StreamAction)NativeRowMenu.Show(owner, position, commands);
         if (picked != 0) Command?.Invoke(picked);
     }
@@ -170,16 +166,25 @@ internal sealed class StreamList : AppearanceList
     internal string? FavouriteCaption;
     internal bool CanRemoveFavourites;
 
-    internal static (int Id, string Caption, bool Enabled)[] MenuItems(bool single, bool tracks = false) =>
-    [
-        ((int)StreamAction.Preview, "&" + (tracks ? single ? "Play track" : "Play selected tracks" : PlayLabel) + "\tEnter", single || tracks),
-        ((int)StreamAction.OpenBrowser, "&" + BrowserLabel + "\tAlt+Enter", single),
-        ((int)StreamAction.Copy, (single ? "&Copy address" : "&Copy addresses") + "\tCtrl+C", true),
-        ((int)StreamAction.Review, "Re&view text...\tF4", true),
-        ((int)StreamAction.Save, "&Save playlist...\tCtrl+S", true),
-        ((int)StreamAction.Foobar, "&Add to Foobar2000\tCtrl+Shift+F", true),
-        ((int)StreamAction.OpenDefault, "Save and open in &default player\tShift+Enter", true)
-    ];
+    internal static List<(int Id, string Caption, bool Enabled)> MenuItems(bool single, bool tracks = false,
+        string? favouriteCaption = null, bool canRemoveFavourites = false)
+    {
+        var commands = new List<(int Id, string Caption, bool Enabled)>
+        {
+            ((int)StreamAction.Preview, "&" + (tracks ? single ? "Play track" : "Play selected tracks" : PlayLabel) + "\tEnter", single || tracks),
+            ((int)StreamAction.OpenBrowser, "&" + BrowserLabel + "\tAlt+Enter", single),
+            ((int)StreamAction.Copy, (single ? "&Copy address" : "&Copy addresses") + "\tCtrl+C", true),
+            ((int)StreamAction.Review, "Re&view text...\tF4", true),
+            ((int)StreamAction.Save, "&Save playlist...\tCtrl+S", true),
+            ((int)StreamAction.Foobar, "&Add to Foobar2000\tCtrl+Shift+F", true),
+            ((int)StreamAction.OpenDefault, "Save and open in &default player\tShift+Enter", true)
+        };
+        if (single && favouriteCaption != null)
+            commands.Add(((int)StreamAction.Favourite, favouriteCaption + "\tCtrl+D", true));
+        if (canRemoveFavourites)
+            commands.Add(((int)StreamAction.RemoveFavourites, "&Remove Selected Favourites...\tDelete", true));
+        return commands;
+    }
 }
 
 internal sealed class FileResultItem : ListViewItem
