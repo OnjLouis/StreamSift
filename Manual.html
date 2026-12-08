@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.4.10</p>
+<p id="current-version">Version 1.4.12</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -23,14 +23,17 @@ dd { margin-bottom: .5rem; }
 <li><a href="#keys">Keyboard shortcuts</a></li>
 <li><a href="#updates">Updates</a></li>
 <li><a href="#limits">Limits and privacy</a></li>
+<li><a href="#fm-receivers">FM receivers</a></li>
 <li><a href="#credits">Credits and support</a></li>
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
-<h3>1.4.8</h3>
+<h3>1.4.12</h3>
 <ul>
-<li>Browse, play and tune public FM receivers from StreamSift for Windows 7, in both 32-bit and 64-bit editions.</li>
-<li>Press Ctrl+M to browse FM receivers. Every Windows menu command has its own access key within its menu.</li>
+<li>Shared favourites sync quietly at startup, when you open Favourites, and every 30 seconds. Changes made on different devices are merged automatically.</li>
+<li>Save FM receivers to Favourites. The receiver list remembers its filter and returns to the playing receiver when it matches. Play changes to Tune when the playing receiver allows guest tuning.</li>
+<li>Use Force mono on receivers that support it. The tuning window has a keyboard-accessible status area at the end of its Tab order.</li>
+<li>Windows uses Ctrl+M to open FM Receivers, including on Windows 7. Windows menu access keys are unique within each menu.</li>
 </ul>
 <h3>1.4.7</h3>
 <p>Browse public FM receivers by name, city and country. Filter or sort by guest tuning access and play a random receiver from the current list. Listen for the current frequency and station information while tuning a receiver that permits guest control.</p>
@@ -254,6 +257,9 @@ dd { margin-bottom: .5rem; }
 <p>A search has request, size and time limits. Normal searches do not execute page JavaScript. Find with browser runs scripts in a temporary session without your browsing profile, cookies or logins. Neither mode scans private network addresses or bypasses sign-in, DRM or regional restrictions.</p>
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your device. If a normal name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Recent successful searches are stored in the User folder beside the app. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address, including any parameters.</p>
 <p>For a TuneIn station page, website search sends the station ID to TuneIn's public service. StreamSift removes recognised location and listener identifiers from addresses found through that service before checking or listing them. Some stream addresses still use provider-specific parameters that may expire.</p>
+<h2 id="fm-receivers">FM receivers</h2>
+<p>Press <kbd>Ctrl+M</kbd>, search for <strong>fmdx.org</strong> or choose <strong>Browse FM Receivers</strong> from Actions. The picker remembers your filter and sort during the session. Once the selected receiver is playing and allows guest tuning, Play changes to Tune. <kbd>Shift+Enter</kbd> opens Tune and <kbd>Ctrl+D</kbd> saves the receiver to Favourites.</p>
+<p>Use Up and Down to tune, or type a frequency and press Enter. If the receiver supports it, check <strong>Force mono</strong> to reduce noise on a weak signal. Press <kbd>Alt+U</kbd> to read the tuner status, or reach it at the end of the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <h2 id="credits">Credits and support</h2>
 <p>Artwork by Alice Louis</p>
 <p>Thanks to Cory for contributing video discovery.</p>
