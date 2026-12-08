@@ -1,6 +1,10 @@
 using Android.App;
 using Android.Views;
+using Android.Views.InputMethods;
 using Android.Widget;
+using AccessibilityNodeInfo = Android.Views.Accessibility.AccessibilityNodeInfo;
+using AccessibilityNodeProvider = Android.Views.Accessibility.AccessibilityNodeProvider;
+using RangeType = Android.Views.Accessibility.RangeType;
 
 namespace StreamSift.Mobile;
 
@@ -13,8 +17,9 @@ public sealed partial class MainActivity
     private FmReceiverView fmView;
     private Button homeTune = null!;
     private Uri? lastPlayedReceiver;
-    private int fmStep = 3;
+    private int fmStep = Array.IndexOf(MobileReceiverTuning.Steps, FmdxTuner.DefaultStepKHz);
     private const int GuestCheckBatch = 36, GuestCheckConcurrency = 4;
+    private const int FrequencyWheelSettleMilliseconds = 120;
 
     private FmdxGuestAccess GuestAccess(FmdxReceiver receiver) =>
         fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow
@@ -301,35 +306,65 @@ public sealed partial class MainActivity
         var rds = Text("");
         rds.Visibility = ViewStates.Gone;
         var steps = MobileReceiverTuning.Steps;
-        var step = Button($"Frequency Step, {steps[fmStep]} kHz", () => { });
+        var step = new TunePicker(this, "Frequency step");
+        step.MaxValue = steps.Length - 1;
+        var stepNames = steps.Select(value => $"{value} kHz").ToArray();
+        step.SetDisplayedValues(stepNames);
+        step.FormatValue = row => stepNames[row];
+        step.Value = fmStep;
+        step.UpdateAccessibleValue();
+        var frequency = new TunePicker(this, "Frequency");
+        var wheels = new LinearLayout(this) { Orientation = Orientation.Horizontal, BaselineAligned = false };
+        foreach (var (label, wheel) in new[] { ("Frequency step", step), ("Frequency", frequency) })
+        {
+            var column = Column();
+            var caption = Text(label);
+            caption.Gravity = GravityFlags.Center;
+            caption.ImportantForAccessibility = ImportantForAccessibility.No;
+            column.AddView(caption);
+            column.AddView(wheel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(138)));
+            wheels.AddView(column, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1)
+            {
+                MarginStart = Dp(3),
+                MarginEnd = Dp(3)
+            });
+        }
         var field = new EditText(this)
         {
             Hint = "Frequency in megahertz",
+            ImeOptions = ImeAction.Done,
             InputType = global::Android.Text.InputTypes.ClassNumber | global::Android.Text.InputTypes.NumberFlagDecimal
         };
         field.SetSingleLine(true);
-        var decrease = Button("Decrease Frequency", () => { });
-        var increase = Button("Increase Frequency", () => { });
+        field.SetSelectAllOnFocus(true);
         var apply = Button("Tune", () => { });
         var nowPlaying = Button("Now Playing", () => { });
         content.AddView(nowPlaying);
-        View[] controls = [step, field, decrease, increase, apply];
-        foreach (var view in controls)
-        {
-            view.Enabled = false;
-            content.AddView(view);
-        }
+        content.AddView(wheels);
+        content.AddView(field);
+        content.AddView(apply);
         content.AddView(status);
         content.AddView(rds);
         content.AddView(Text("Frequency changes affect everyone listening to this receiver."));
+        View[] controls = [step, frequency, field, apply];
+        SetAvailable(false);
         var dialog = OpenPanel("Tune " + receiver.Name, content, tuneButton);
-        dialog.Window?.SetSoftInputMode(SoftInput.AdjustResize);
+        dialog.Window?.SetSoftInputMode(SoftInput.AdjustResize | SoftInput.StateAlwaysHidden);
 
         MobileReceiverTuning? tuning = null;
         FmdxReceiver? activeReceiver = receiver;
+        ReceiverFrequencyGrid frequencies = new(FmdxTuner.MinimumFm, steps[fmStep]);
+        frequency.FormatValue = row => $"{frequencies.FrequencyAt(row):0.###} MHz";
         string renderedFrequency = "";
         bool showing = true;
         bool nowPlayingOpen = false;
+        bool frequencyScrolling = false;
+        bool wheelPending = false;
+        Action commitWheel = () =>
+        {
+            wheelPending = false;
+            TuneToWheel();
+        };
         bool ReturnIfUnavailable()
         {
             if (!showing || nowPlayingOpen) return false;
@@ -355,12 +390,34 @@ public sealed partial class MainActivity
         }
         void StopTuning()
         {
+            CancelWheelSelection();
             tuning?.Dispose();
             tuning = null;
-            foreach (var view in controls) view.Enabled = false;
+            SetAvailable(false);
+            frequencyScrolling = false;
             field.ClearFocus();
             field.Text = renderedFrequency = "";
             rds.Visibility = ViewStates.Gone;
+        }
+        void SetAvailable(bool available)
+        {
+            wheels.Visibility = field.Visibility = apply.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
+            foreach (var view in controls) view.Enabled = available;
+        }
+        void ResetFrequencyWheel(decimal selected)
+        {
+            var updated = new ReceiverFrequencyGrid(selected, steps[fmStep]);
+            if (frequency.MaxValue != updated.Count - 1 || frequencies.FrequencyAt(1) != updated.FrequencyAt(1))
+            {
+                // Displayed values also populate the centre cell, which would otherwise filter out units.
+                frequency.SetDisplayedValues(null);
+                frequency.MaxValue = updated.Count - 1;
+                frequency.SetDisplayedValues(Enumerable.Range(0, updated.Count)
+                    .Select(row => $"{updated.FrequencyAt(row):0.###} MHz").ToArray());
+            }
+            frequencies = updated;
+            frequency.Value = frequencies.SelectedRow;
+            frequency.UpdateAccessibleValue();
         }
         void UpdateFrequency(MobileReceiverTuning source)
         {
@@ -376,17 +433,21 @@ public sealed partial class MainActivity
         async Task LoadAsync(MobileReceiverTuning operation)
         {
             if (!await operation.LoadAsync() || tuning != operation || !showing) return;
+            ResetFrequencyWheel(operation.Frequency);
             UpdateFrequency(operation);
-            Report("Receiver ready to tune.", false);
-            foreach (var view in controls) view.Enabled = true;
+            ReportFrequency(operation.Frequency, false);
+            SetAvailable(true);
             await operation.FollowFrequencyAsync(frequencyChanged =>
             {
-                if (frequencyChanged && (!field.HasFocus || field.Text == renderedFrequency))
-                    UpdateFrequency(operation);
+                if (frequencyChanged)
+                {
+                    ResetFrequencyWheel(operation.Frequency);
+                    if (!field.HasFocus || field.Text == renderedFrequency) UpdateFrequency(operation);
+                }
                 ReportFrequency(operation.Frequency, frequencyChanged);
                 rds.Text = operation.StationName is { } name ? $"Station: {name}" : "";
                 rds.Visibility = operation.StationName == null ? ViewStates.Gone : ViewStates.Visible;
-            }, () => dialog.IsShowing && dialog.Window?.DecorView?.HasWindowFocus == true);
+            }, () => !frequencyScrolling && !wheelPending && dialog.IsShowing && dialog.Window?.DecorView?.HasWindowFocus == true);
         }
         void PlaybackChanged()
         {
@@ -413,6 +474,7 @@ public sealed partial class MainActivity
         dialog.DismissEvent += (_, _) =>
         {
             showing = false;
+            CancelWheelSelection();
             playback.Changed -= PlaybackChanged;
             FmAccessChanged -= PlaybackChanged;
             tuning?.Dispose();
@@ -420,26 +482,136 @@ public sealed partial class MainActivity
         };
         playback.Changed += PlaybackChanged;
         FmAccessChanged += PlaybackChanged;
-        step.Click += (_, _) => Choose("Frequency Step", steps.Select(value => $"{value} kHz").ToArray(), fmStep, chosen =>
-        {
-            fmStep = chosen;
-            step.Text = $"Frequency Step, {steps[chosen]} kHz";
-        });
-        decrease.Click += (_, _) => Adjust(-1);
-        increase.Click += (_, _) => Adjust(1);
-        void Adjust(int direction)
+        step.SelectionChanged += row =>
         {
             if (tuning is not { } active) return;
-            active.Step(direction * steps[fmStep]);
-            UpdateFrequency(active);
-            ReportFrequency(active.Frequency, true);
-        }
-        apply.Click += (_, _) =>
+            CancelWheelSelection();
+            fmStep = row;
+            ResetFrequencyWheel(active.Frequency);
+        };
+        frequency.SelectionChanged += _ =>
         {
-            if (tuning?.Type(field.Text ?? "") != true)
+            if (!frequencyScrolling) QueueWheelSelection();
+        };
+        frequency.Scroll += (_, args) =>
+        {
+            // The wheel can keep snapping to a row briefly after it reports Idle.
+            frequencyScrolling = args.ScrollState != NumberPickerScrollState.Idle;
+            if (frequencyScrolling) CancelWheelSelection();
+            else QueueWheelSelection();
+        };
+        void CancelWheelSelection()
+        {
+            wheelPending = false;
+            main.RemoveCallbacks(commitWheel);
+        }
+        void QueueWheelSelection()
+        {
+            main.RemoveCallbacks(commitWheel);
+            wheelPending = true;
+            main.PostDelayed(commitWheel, FrequencyWheelSettleMilliseconds);
+        }
+        void TuneToWheel()
+        {
+            if (tuning is not { } active || !frequency.Enabled) return;
+            var selected = frequencies.FrequencyAt(frequency.Value);
+            if (selected == active.Frequency) return;
+            active.SelectFrequency(selected);
+            UpdateFrequency(active);
+            ReportFrequency(active.Frequency, false);
+        }
+        void ApplyFrequency()
+        {
+            if (tuning is not { } active || !active.Type(field.Text ?? ""))
+            {
                 Report("Enter an FM frequency from 64 to 108 megahertz.", true);
-            else renderedFrequency = field.Text ?? "";
+                return;
+            }
+            CancelWheelSelection();
+            ResetFrequencyWheel(active.Frequency);
+            UpdateFrequency(active);
+            (GetSystemService(InputMethodService) as InputMethodManager)?.HideSoftInputFromWindow(field.WindowToken, HideSoftInputFlags.None);
+            field.ClearFocus();
+        }
+        apply.Click += (_, _) => ApplyFrequency();
+        field.EditorAction += (_, args) =>
+        {
+            if (args.ActionId != ImeAction.Done) return;
+            ApplyFrequency();
+            args.Handled = true;
         };
         PlaybackChanged();
     }
+
+    private sealed class TunePicker : NumberPicker
+    {
+        private readonly string label;
+        internal Func<int, string> FormatValue { get; set; } = _ => "";
+        internal event Action<int>? SelectionChanged;
+
+        internal TunePicker(Android.Content.Context context, string label) : base(context)
+        {
+            this.label = label;
+            Focusable = true;
+            ImportantForAccessibility = ImportantForAccessibility.Yes;
+            DescendantFocusability = DescendantFocusability.BlockDescendants;
+            WrapSelectorWheel = false;
+            ValueChanged += (_, args) => SelectionUpdated(args.NewVal);
+        }
+
+        // Expose the wheel as one adjustable control, including its name and the current value.
+        public override AccessibilityNodeProvider? AccessibilityNodeProvider => null;
+        public override void AddChildrenForAccessibility(IList<View>? children) { }
+
+        internal void UpdateAccessibleValue()
+        {
+            string value = FormatValue(Value);
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                ContentDescription = label;
+                StateDescription = value;
+            }
+            else ContentDescription = $"{label}, {value}";
+        }
+
+        public override void OnInitializeAccessibilityNodeInfo(AccessibilityNodeInfo? node)
+        {
+            base.OnInitializeAccessibilityNodeInfo(node);
+            if (node == null) return;
+            node.ClassName = "android.widget.SeekBar";
+            node.Scrollable = Enabled && MinValue < MaxValue;
+            using var range = OperatingSystem.IsAndroidVersionAtLeast(33)
+                ? new AccessibilityNodeInfo.RangeInfo((int)RangeType.Int, MinValue, MaxValue, Value)
+                : AccessibilityNodeInfo.RangeInfo.Obtain(RangeType.Int, MinValue, MaxValue, Value);
+            node.SetRangeInfo(range);
+            if (!Enabled) return;
+            if (Value < MaxValue) node.AddAction(AccessibilityNodeInfo.AccessibilityAction.ActionScrollForward);
+            if (Value > MinValue) node.AddAction(AccessibilityNodeInfo.AccessibilityAction.ActionScrollBackward);
+            node.AddAction(AccessibilityNodeInfo.AccessibilityAction.ActionSetProgress);
+        }
+
+        public override bool PerformAccessibilityAction(Android.Views.Accessibility.Action action, Bundle? arguments)
+        {
+            int next = action switch
+            {
+                Android.Views.Accessibility.Action.ScrollForward => Value + 1,
+                Android.Views.Accessibility.Action.ScrollBackward => Value - 1,
+                _ when (int)action == AccessibilityNodeInfo.AccessibilityAction.ActionSetProgress?.Id && arguments != null =>
+                    (int)MathF.Round(arguments.GetFloat(AccessibilityNodeInfo.ActionArgumentProgressValue, Value)),
+                _ => Value
+            };
+            if (!Enabled || next == Value || next < MinValue || next > MaxValue)
+                return base.PerformAccessibilityAction(action, arguments);
+            Value = next;
+            SelectionUpdated(next);
+            return true;
+        }
+
+        private void SelectionUpdated(int value)
+        {
+            UpdateAccessibleValue();
+            SelectionChanged?.Invoke(value);
+        }
+    }
+
 }

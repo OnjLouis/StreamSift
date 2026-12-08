@@ -35,7 +35,12 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
     internal void Step(int kilohertz)
     {
         decimal next = Math.Clamp(Frequency + kilohertz / 1000m, FmdxTuner.MinimumFm, FmdxTuner.MaximumFm);
-        if (next != Frequency) Request(next, false);
+        SelectFrequency(next);
+    }
+
+    internal void SelectFrequency(decimal frequency)
+    {
+        if (frequency != Frequency) Request(frequency, false);
     }
 
     internal bool Type(string text)

@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../iOS/MobileFavouriteImporter.cs" />
+    <Compile Include="../iOS/ReceiverFrequencyGrid.cs" />
     <ProjectReference Include="../Core/Core.csproj" />
     <Compile Include="../Android/AndroidReleaseCheck.cs;../Android/AndroidUpdatePayload.cs;../Android/AndroidMediaInput.cs" />
     <Compile Include="../iOS/LiveAudioStream.cs;../iOS/LiveRetry.cs;../iOS/PlaybackTimers.cs;../iOS/SearchHeartbeat.cs;../iOS/SessionStore.cs;../Windows/ResultView.cs" />

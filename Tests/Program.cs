@@ -1353,6 +1353,19 @@ try
     throw new Exception("Caller cancellation was not propagated.");
 }
 catch (OperationCanceledException) { checks++; }
+foreach (int step in new[] { 10, 25, 50, 100, 200 })
+{
+    const decimal offGrid = 88.713m;
+    var grid = new StreamSift.Mobile.ReceiverFrequencyGrid(offGrid, step);
+    decimal distance = step / 1000m;
+    if (grid.FrequencyAt(grid.SelectedRow) != offGrid ||
+        grid.FrequencyAt(grid.SelectedRow - 1) != offGrid - distance ||
+        grid.FrequencyAt(grid.SelectedRow + 1) != offGrid + distance ||
+        grid.FrequencyAt(0) != FmdxTuner.MinimumFm ||
+        grid.FrequencyAt(grid.Count - 1) != FmdxTuner.MaximumFm)
+        throw new InvalidOperationException($"FM tuning wheel failed to preserve its step or band bounds ({step} kHz).");
+    checks++;
+}
 Console.WriteLine($"{checks} functional checks passed.");
 
 sealed class HttpTrace : EventListener
