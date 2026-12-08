@@ -1,7 +1,7 @@
 namespace StreamSift.Mobile;
 
 internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isPlaying,
-    Action<string, bool> status, Action<string, bool> audioStatus) : IDisposable
+    Action<string, bool> status, Action<string, bool> audioStatus, Action tuningConfirmed) : IDisposable
 {
     private readonly CancellationTokenSource stop = new();
     private (decimal Target, bool Announce)? pending;
@@ -168,7 +168,11 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
                 {
                     message = error is InvalidDataException ? error.Message : "The receiver did not confirm tuning.";
                 }
-                if (!disposed && pending == null) status(message, next.Announce || !confirmed);
+                if (!disposed && pending == null && isPlaying())
+                {
+                    status(message, next.Announce || !confirmed);
+                    if (confirmed) tuningConfirmed();
+                }
             }
         }
         finally { busy = false; }

@@ -481,6 +481,12 @@ public sealed partial class MainActivity
             status.ContentDescription = null;
             status.Text = message;
         }
+        void TuneHaptic()
+        {
+            if (showing && !nowPlayingOpen && dialog.IsShowing && dialog.Window?.DecorView?.HasWindowFocus == true)
+                frequency.PerformHapticFeedback(OperatingSystem.IsAndroidVersionAtLeast(30)
+                    ? FeedbackConstants.Confirm : FeedbackConstants.ClockTick);
+        }
         void ReportAudioMode(string message, bool announce)
         {
             mono.Checked = tuning?.ForcedMono == true;
@@ -576,7 +582,7 @@ public sealed partial class MainActivity
             }
             if (tuning != null) return;
             Report("Reading frequency…", false);
-            tuning = new MobileReceiverTuning(current, () => CanTune(current), Report, ReportAudioMode);
+            tuning = new MobileReceiverTuning(current, () => CanTune(current), Report, ReportAudioMode, TuneHaptic);
             _ = LoadAsync(tuning);
         }
         dialog.DismissEvent += (_, _) =>
