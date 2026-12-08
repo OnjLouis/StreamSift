@@ -327,6 +327,7 @@ internal sealed class ResultDialog : AppearanceForm
             Text = "Force &mono", AccessibleName = "Force mono", AutoSize = true, AutoCheck = false, ThreeState = true
         };
         var feedback = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = $"Frequency: {current:0.###} MHz." };
+        var audioFeedback = new Label { Name = "AudioModeStatus", AutoSize = true, MaximumSize = new(320, 0) };
         string sharedWarning = setForcedMono == null ? "Changing frequency affects everyone listening to this receiver." :
             "Frequency and audio mode changes affect everyone listening.";
         var notice = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = sharedWarning };
@@ -336,10 +337,17 @@ internal sealed class ResultDialog : AppearanceForm
             ("&Frequency (MHz):", frequency, "Up and Down tune immediately. To enter a frequency directly, type it and press Enter. Shift+Tab moves to the step. Escape closes this dialog.")
         };
         if (setForcedMono != null)
+        {
             rows.Add(("Audio mode:", mono,
-                "Press Space to switch between forced mono and automatic stereo on the receiver. Forced mono can reduce noise on weak FM signals. The change applies to everyone listening."));
+                "Press Space or Alt+M to switch between forced mono and automatic stereo on the receiver. Audio mode status reports the result. The change applies to everyone listening."));
+            rows.Add(("Audio mode status:", audioFeedback,
+                "Shows the receiver's confirmed audio mode or the result of the latest request."));
+        }
         else
+        {
             mono.Dispose();
+            audioFeedback.Dispose();
+        }
         rows.Add(("Status:", feedback, "Shows the reported frequency or the result of a receiver command."));
         rows.Add(("Shared receiver:", notice, sharedWarning));
         var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320, rows.ToArray());
@@ -350,14 +358,28 @@ internal sealed class ResultDialog : AppearanceForm
         int tuneRevision = 0;
         int audioModeRevision = 0;
         bool changingMode = false;
-        bool? forcedMono = initialForcedMono;
+        bool? forcedMono = null;
         decimal displayedFrequency = current;
         string? stationName = null;
         string renderedText = frequency.Text;
         (decimal Frequency, bool AnnounceSuccess)? pendingTune = null;
         void Update() => dialog.primary.Enabled = FmdxTuner.TryFrequency(frequency.Text, out _);
+        void ReportAudioMode(string message, bool announce)
+        {
+            audioFeedback.Text = message;
+            if (announce && dialog.ContainsFocus && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+                audioFeedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
+                    AutomationNotificationProcessing.MostRecent, message);
+        }
         void UpdateAudioMode(bool? reported)
         {
+            if (forcedMono != reported || audioFeedback.Text.Length == 0)
+                ReportAudioMode(reported switch
+                {
+                    true => "Forced mono.",
+                    false => "Automatic stereo.",
+                    _ => "The receiver has not reported its audio mode."
+                }, announce: false);
             forcedMono = reported;
             mono.CheckState = reported switch
             {
@@ -376,17 +398,13 @@ internal sealed class ResultDialog : AppearanceForm
                 changingMode = true;
                 audioModeRevision++;
                 bool target = !active;
-                feedback.AccessibleName = null;
-                feedback.Text = target ? "Switching to forced mono…" : "Switching to automatic stereo…";
+                ReportAudioMode(target ? "Requesting forced mono…" : "Requesting automatic stereo…", announce: true);
                 try
                 {
                     var (message, confirmed) = await setForcedMono(target);
                     if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None) return;
                     if (confirmed) UpdateAudioMode(target);
-                    feedback.Text = message;
-                    if (dialog.ContainsFocus && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
-                        feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
-                            AutomationNotificationProcessing.MostRecent, message);
+                    ReportAudioMode(message, announce: true);
                 }
                 finally { changingMode = false; }
             };

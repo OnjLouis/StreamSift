@@ -101,7 +101,7 @@ internal sealed partial class MainForm : AppearanceForm
             previewCommand, randomCommand, openBrowserCommand, copyCommand, foobarCommand, openPlayerCommand, new ToolStripSeparator(),
             streamsCommand, detailsCommand, statusCommand, filterCommand, findResultCommand, nextResultCommand, previousResultCommand]);
         actions.DropDownItems.Insert(2, new ToolStripMenuItem("Browse F&M receivers...", null,
-            (_, _) => _ = BrowseFmReceiversAsync(), Keys.Control | Keys.Shift | Keys.M));
+            (_, _) => _ = BrowseFmReceiversAsync(), Keys.Control | Keys.M));
         tuneFmCommand = MenuCommand.Create("&Tune FM receiver...", () => _ = TuneFmReceiverAsync());
         tuneFmCommand.Enabled = false;
         actions.DropDownItems.Insert(3, tuneFmCommand);
@@ -1181,9 +1181,11 @@ internal sealed partial class MainForm : AppearanceForm
             var step = grid.Controls.OfType<ComboBox>().SingleOrDefault();
             var frequency = grid.Controls.OfType<NumericUpDown>().SingleOrDefault();
             var mono = grid.Controls.OfType<CheckBox>().SingleOrDefault();
+            var audioStatus = grid.Controls.OfType<Label>().SingleOrDefault(label => label.Name == "AudioModeStatus");
             if (step == null || frequency == null || step.TabIndex >= frequency.TabIndex ||
                 mono == null || !mono.Checked || !mono.Enabled || mono.AutoCheck ||
                 mono.AccessibilityObject.Name != "Force mono" || mono.TabIndex <= frequency.TabIndex ||
+                audioStatus?.AccessibilityObject.Name != "Forced mono." || audioStatus.TabStop ||
                 step.AccessibilityObject.Name != "Frequency step" ||
                 frequency.AccessibilityObject.Name != "Frequency in megahertz" ||
                 frequency.Increment != 0.1m ||
@@ -1412,9 +1414,9 @@ internal sealed partial class MainForm : AppearanceForm
             ? actionsMenu.DropDownItems.OfType<ToolStripMenuItem>().ToArray()
             : [];
         var browseFm = fmMenuItems.Single(item => item.Text?.Replace("&", "", StringComparison.Ordinal) == "Browse FM receivers...");
-        bool fmMenuShortcut = browseFm.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.M) &&
+        bool fmMenuShortcut = browseFm.ShortcutKeys == (Keys.Control | Keys.M) &&
             Control.IsMnemonic('M', browseFm.Text!) && fmMenuItems.Count(item => Control.IsMnemonic('M', item.Text ?? "")) == 1;
-        if (!fmMenuShortcut) Console.Error.WriteLine("Browse FM receivers needs a unique Actions mnemonic and Ctrl+Shift+M.");
+        if (!fmMenuShortcut) Console.Error.WriteLine("Browse FM receivers needs a unique Actions mnemonic and Ctrl+M.");
         ok &= fmMenuShortcut;
         ok &= shortcuts.Length == shortcuts.Distinct().Count();
         ok &= importFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.I) &&
