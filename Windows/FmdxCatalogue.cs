@@ -1,0 +1,185 @@
+#if !STREAMSIFT_WINDOWS7
+using AngleSharp.Html.Parser;
+using System.Net.WebSockets;
+using System.Text.Json;
+
+namespace StreamSift;
+
+internal sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address)
+{
+    public override string ToString() => string.Join(", ", new[] { Name, City, Country }
+        .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
+
+    internal bool Matches(string query)
+    {
+        const System.Globalization.CompareOptions options = System.Globalization.CompareOptions.IgnoreCase |
+            System.Globalization.CompareOptions.IgnoreNonSpace;
+        return query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
+            System.Globalization.CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+                $"{Name} {City} {Country} {CountryName} {Address.IdnHost}", word, options) >= 0);
+    }
+}
+
+internal sealed class FmdxCatalogue
+{
+    private static readonly Uri Catalogue = new("https://servers.fmdx.org/api/");
+    private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(15);
+    private const int PublicStatus = 1, MaximumEntries = 2048, MaximumResponseBytes = 2 * 1024 * 1024;
+    private FmdxReceiver[]? cached;
+    private DateTimeOffset expires;
+
+    internal async Task<FmdxReceiver[]> GetAsync(HttpClient client, CancellationToken token)
+    {
+        if (cached != null && DateTimeOffset.UtcNow < expires) return cached;
+        using var response = await client.GetAsync(Catalogue, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
+        var bytes = await ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
+        var receivers = Read(bytes);
+        if (receivers.Length == 0) throw new InvalidDataException("FMDX returned no public HTTPS receivers.");
+        cached = receivers;
+        expires = DateTimeOffset.UtcNow.Add(CacheLifetime);
+        return receivers;
+    }
+
+    internal static FmdxReceiver[] Read(ReadOnlyMemory<byte> bytes)
+    {
+        using var json = JsonDocument.Parse(bytes);
+        if (json.RootElement.ValueKind != JsonValueKind.Object ||
+            !json.RootElement.TryGetProperty("dataset", out var records) || records.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("FMDX returned an unrecognised receiver list.");
+
+        var receivers = new Dictionary<Uri, FmdxReceiver>();
+        foreach (var entry in records.EnumerateArray().Take(MaximumEntries))
+        {
+            if (entry.ValueKind != JsonValueKind.Object ||
+                !entry.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.Number ||
+                !status.TryGetInt32(out int state) || state != PublicStatus ||
+                !PublicNetwork.TryUrl(Text(entry, "url", 2048), null, out var address) ||
+                address.Scheme != Uri.UriSchemeHttps || address.Query.Length != 0)
+                continue;
+
+            var directory = new UriBuilder(address) { Path = address.AbsolutePath.TrimEnd('/') + "/" }.Uri;
+            string name = Text(entry, "name", 180);
+            if (name.Length == 0) continue;
+            receivers.TryAdd(directory, new(name, Text(entry, "city", 100), Text(entry, "country", 32).ToUpperInvariant(),
+                Text(entry, "countryName", 180), directory));
+        }
+        return receivers.Values.OrderBy(receiver => receiver.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+        static string Text(JsonElement entry, string key, int max) =>
+            entry.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String &&
+            value.GetString() is string text && text.Length <= max && !text.Any(char.IsControl) ? text.Trim() : "";
+    }
+
+    internal static async Task<byte[]> ReadDocumentAsync(HttpResponseMessage response, string mediaType, CancellationToken token)
+    {
+        response.EnsureSuccessStatusCode();
+        if (!string.Equals(response.Content.Headers.ContentType?.MediaType, mediaType, StringComparison.OrdinalIgnoreCase)
+            || response.Content.Headers.ContentLength > MaximumResponseBytes)
+            throw new InvalidDataException("The receiver sent an unexpected response.");
+
+        await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var result = new MemoryStream();
+        var buffer = new byte[8192];
+        int count;
+        while ((count = await input.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
+        {
+            if (result.Length + count > MaximumResponseBytes)
+                throw new InvalidDataException("The receiver response was too large.");
+            result.Write(buffer, 0, count);
+        }
+        return result.ToArray();
+    }
+}
+
+internal static class FmdxAudio
+{
+    internal static async Task<AngleSharp.Html.Dom.IHtmlDocument> ReadPlayerPageAsync(
+        HttpClient client, FmdxReceiver receiver, CancellationToken token)
+    {
+        using var page = await client.GetAsync(receiver.Address, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
+        var body = await FmdxCatalogue.ReadDocumentAsync(page, "text/html", token).ConfigureAwait(false);
+        using var markup = new MemoryStream(body, writable: false);
+        var document = await new HtmlParser().ParseDocumentAsync(markup, token).ConfigureAwait(false);
+        if (document.QuerySelector("button.playbutton:not([disabled])") == null ||
+            document.QuerySelector("script[src$='/3las.js']") == null)
+            throw new InvalidDataException("This receiver is not offering public playback.");
+        return document;
+    }
+
+    internal static Uri SocketAddress(FmdxReceiver receiver, string path) =>
+        new UriBuilder(new Uri(receiver.Address, path)) { Scheme = "wss", Port = receiver.Address.Port }.Uri;
+
+    internal static async Task<FmdxAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
+    {
+        using (var pageClient = PublicNetwork.CreateClient())
+            await ReadPlayerPageAsync(pageClient, receiver, token).ConfigureAwait(false);
+
+        var audio = SocketAddress(receiver, "audio");
+        var transport = PublicNetwork.CreateWebSocketInvoker();
+        var socket = new ClientWebSocket();
+        try
+        {
+            socket.Options.SetRequestHeader("Origin", receiver.Address.GetLeftPart(UriPartial.Authority));
+            await socket.ConnectAsync(audio, transport, token).ConfigureAwait(false);
+            // Request the same read-only MP3 fallback used by the receiver's public player.
+            await socket.SendAsync("{\"type\":\"fallback\",\"data\":\"mp3\"}"u8.ToArray().AsMemory(),
+                WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+            return new FmdxAudioStream(socket, transport);
+        }
+        catch
+        {
+            socket.Dispose();
+            transport.Dispose();
+            throw;
+        }
+    }
+}
+
+internal sealed class FmdxAudioStream(WebSocket socket, HttpMessageInvoker? transport = null) : IDisposable
+{
+    private const int PrerollBytes = 12 * 1024;
+    private byte[]? preroll;
+    private int prerollOffset;
+
+    internal async Task PrimeAsync(CancellationToken token)
+    {
+        var buffer = new byte[PrerollBytes];
+        for (int used = 0; used < buffer.Length;)
+        {
+            int count = await ReadSocketAsync(buffer.AsMemory(used), token).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException("The receiver stopped before audio was ready.");
+            used += count;
+        }
+        preroll = buffer;
+    }
+
+    internal ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token)
+    {
+        if (preroll is not { } staged) return ReadSocketAsync(buffer, token);
+        token.ThrowIfCancellationRequested();
+        int bytes = Math.Min(buffer.Length, staged.Length - prerollOffset);
+        staged.AsMemory(prerollOffset, bytes).CopyTo(buffer);
+        prerollOffset += bytes;
+        if (prerollOffset == staged.Length) preroll = null;
+        return ValueTask.FromResult(bytes);
+    }
+
+    private async ValueTask<int> ReadSocketAsync(Memory<byte> buffer, CancellationToken token)
+    {
+        while (true)
+        {
+            var frame = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
+            if (frame.MessageType == WebSocketMessageType.Close) return 0;
+            if (frame is { MessageType: WebSocketMessageType.Binary, Count: > 0 }) return frame.Count;
+        }
+    }
+
+    public void Dispose()
+    {
+        socket.Dispose();
+        transport?.Dispose();
+    }
+}
+#endif

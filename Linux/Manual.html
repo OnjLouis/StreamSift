@@ -15,7 +15,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.4.6</p>
+<p id="current-version">Version 1.4.7</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,8 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </nav>
 
 <h2 id="changes">Version history</h2>
+<h3>1.4.7</h3>
+<p>Browse public FM receivers by name, city and country. Filter or sort by guest tuning access and play a random receiver from the current list. Listen for the current frequency and station information while tuning a receiver that permits guest control.</p>
 <h3>1.4.6</h3>
 <ul>
 <li>Select several favourites and remove them together. StreamSift confirms which playlist the removal will affect.</li>
@@ -155,6 +157,10 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <p>StreamSift works with public HTTP and HTTPS links. It reads page and player metadata and common playlist formats, such as M3U, PLS, XSPF and ASX. It can test MP3, MP2, AAC, Ogg Opus, Ogg Vorbis, FLAC and WAV streams and recognise unencrypted live audio HLS playlists. Website and browser searches can also find public MP4 and WebM video and unencrypted live HLS video. The player decides whether it shows the video or plays only the audio. DASH and protected video are not supported.</p>
 <p>A search has request, size and time limits. Normal searches do not execute page JavaScript. Neither mode scans private network addresses or bypasses sign-in, DRM or regional restrictions.</p>
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your computer. If a name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address.</p>
+
+<h2 id="fm-receivers">FM receivers</h2>
+<p>Search for <strong>fmdx.org</strong> or choose <strong>Browse FM Receivers</strong> from the menu. Filter by receiver name or location. Play opens the selected receiver in your media player. Once the player receives audio, Tune becomes available for that receiver. Shift+Return opens tuning from the picker. Use Up and Down to tune, or type a frequency and press Return. Escape closes the tuning dialog. Frequency changes affect everyone listening and require guest tuning permission from the receiver.</p>
+<p>Use <strong>Filter and Sort</strong> to narrow the list by country or guest tuning access, or to sort by name, country, city or access. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
 
 <h2 id="credits">Credits and support</h2>
 <p>Artwork by Alice Louis</p>

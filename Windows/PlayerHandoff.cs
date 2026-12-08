@@ -103,12 +103,25 @@ internal static class StreamPreview
                 throw new InvalidDataException("A temporary playlist is required for this player.");
             if (player.ShellPlaylist) return new ProcessStartInfo(preparedPlaylist) { UseShellExecute = true };
         }
+        return Launch(player, preparedPlaylist ?? address.AbsoluteUri);
+    }
+
+#if !STREAMSIFT_WINDOWS7
+    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay)
+    {
+        if (player.ShellPlaylist) throw new InvalidDataException("Choose a media player in Preferences.");
+        return Launch(player, relay.Address.AbsoluteUri);
+    }
+#endif
+
+    private static ProcessStartInfo Launch(Player player, string input)
+    {
         var start = new ProcessStartInfo(player.Executable) { UseShellExecute = false };
         if (player.Kind == PlayerChoice.Custom) start.WorkingDirectory = Path.GetDirectoryName(player.Executable)!;
         if (player.Kind == PlayerChoice.Foobar2000 ||
             player.Kind == PlayerChoice.Custom && Supported(player.Executable)?.Kind == PlayerChoice.Foobar2000)
             start.ArgumentList.Add("/immediate");
-        start.ArgumentList.Add(preparedPlaylist ?? address.AbsoluteUri);
+        start.ArgumentList.Add(input);
         return start;
     }
 

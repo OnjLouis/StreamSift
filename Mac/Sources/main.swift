@@ -47,6 +47,15 @@ import UniformTypeIdentifiers
     private var searchResultQuery = ""
     private var favouriteResultQuery = ""
     private var lastPlayed: String?
+    private var fmPicker: FMReceiverPicker?
+    private var fmGuestAccess: [URL: (value: FMGuestAccess, until: Date)] = [:]
+    private var fmGuestChecks: Set<URL> = []
+    private var fmSession: FMReceiverSession?
+    private var pendingFM: FMReceiverSession?
+    private var fmMonitor: Task<Void, Never>?
+    private var fmPlaying = false
+    private var fmTuning: FMTuningSheet?
+    private var fmStep = 3
     private var transferringFavourites = false
     private var syncingFavourites = false
     private enum FavouriteSyncFeedback { case automatic, refresh, settings }
@@ -89,6 +98,7 @@ import UniformTypeIdentifiers
         favouriteSyncTimer?.invalidate()
         rememberLastResults()
         job?.cancel()
+        stopFMPlayback()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
@@ -291,6 +301,8 @@ import UniformTypeIdentifiers
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
             item("Browse Genres...", #selector(showGenres), "g", modifiers: [.command, .option]),
+            item("Browse FM Receivers...", #selector(browseFMReceivers)),
+            item("Tune FM Receiver...", #selector(tuneFMReceiver)),
             item("Find with Browser", #selector(findWithBrowser), "\r", modifiers: [.command, .shift]),
             item("Refresh Results", #selector(refreshResults), "r"),
             item("Choose Another Podcast...", #selector(chooseAnotherPodcast)), .separator(),
@@ -390,6 +402,10 @@ import UniformTypeIdentifiers
                 window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(showGenres):
             return browseGenres.isEnabled && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
+        case #selector(browseFMReceivers):
+            return job == nil && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
+        case #selector(tuneFMReceiver):
+            return fmSession.map { canTuneFM($0.receiver) } == true && window.isKeyWindow && window.attachedSheet == nil
         case #selector(refreshResults):
             menuItem.title = showingFavourites ? "Refresh Favourites" : "Refresh Results"
             return canRefresh
@@ -626,7 +642,9 @@ import UniformTypeIdentifiers
     @objc private func showGenres() {
         guard browseGenres.isEnabled, !historyOpen, window.attachedSheet == nil else { return }
         let sheet = RadioGenreSheet(manual: { [weak self] in self?.openManual() })
-        sheet.present(on: window) { [weak self] genre in self?.startSearch(mode: .directory, newInput: genre) }
+        sheet.present(on: window, browseReceivers: { [weak self] in self?.browseFMReceivers() }) { [weak self] genre in
+            self?.startSearch(mode: .directory, newInput: genre)
+        }
     }
 
     private var canRefresh: Bool {
@@ -668,6 +686,15 @@ import UniformTypeIdentifiers
         guard job == nil, !installingUpdate else { return }
         let refreshing = refreshInput != nil
         let input = refreshInput ?? newInput ?? address.currentEditor()?.string ?? address.stringValue
+        if podcast == nil {
+            let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = URL(string: raw.contains("://") ? raw : "https://" + raw)
+            if let url, let host = url.host?.lowercased(), ["fmdx.org", "www.fmdx.org", "servers.fmdx.org"].contains(host),
+               ["", "/"].contains(url.path), url.query == nil {
+                browseFMReceivers()
+                return
+            }
+        }
         let running = ScanJob()
         rememberLastResults()
         let onVerified: ((Station) -> Void)? = refreshing || podcast != nil ? nil : { [weak self, weak running] row in
@@ -1011,6 +1038,7 @@ import UniformTypeIdentifiers
                     if usesPlaylist { try? FileManager.default.removeItem(at: playback) }
                     self?.showMessage("Could Not Play Result", "The player could not open the selection. Choose another player in Settings.")
                 } else {
+                    self?.stopFMPlayback()
                     let player = target.player?.displayName(customPath: target.app.path) ?? "your default playlist player"
                     if selection.count == 1 { self?.lastPlayed = first.url }
                     self?.setStatus(random ? "Sent \(first.name) to \(player)." :
@@ -1023,6 +1051,136 @@ import UniformTypeIdentifiers
                 }
             }
         }
+    }
+
+    @objc private func browseFMReceivers() {
+        guard job == nil, window.attachedSheet == nil, fmPicker == nil else { return }
+        let picker = FMReceiverPicker(playReceiver: { [weak self] in self?.startFMPlayback($0) },
+            tuneReceiver: { [weak self] in self?.showFMTuning($0, parent: $1) },
+            canTune: { [weak self] in self?.canTuneFM($0) == true },
+            playing: { [weak self] in self?.fmPlaying == true ? self?.fmSession?.receiver.address : nil },
+            guestAccess: { [weak self] in self?.currentFMGuestAccess($0) ?? .unknown },
+            checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true })
+        fmPicker = picker
+        picker.present(on: window) { [weak self] in self?.fmPicker = nil }
+    }
+
+    private func currentFMGuestAccess(_ receiver: FMReceiver) -> FMGuestAccess {
+        guard let cached = fmGuestAccess[receiver.address], cached.until > Date() else { return .unknown }
+        return cached.value
+    }
+
+    private func checkFMGuestAccess(_ receiver: FMReceiver) async -> Bool {
+        if let cached = fmGuestAccess[receiver.address], cached.until > Date() { return false }
+        guard fmGuestChecks.insert(receiver.address).inserted else { return false }
+        fmPicker?.update()
+        let result = await FMReceiverSession.guestAccess(receiver)
+        fmGuestAccess[receiver.address] = (result, Date().addingTimeInterval(result == .unknown ? 60 : 900))
+        fmGuestChecks.remove(receiver.address)
+        fmPicker?.update()
+        return true
+    }
+
+    private func canTuneFM(_ receiver: FMReceiver) -> Bool {
+        fmPlaying && fmSession?.receiver.address == receiver.address &&
+            !fmGuestChecks.contains(receiver.address) && currentFMGuestAccess(receiver) != .denied
+    }
+
+    @objc private func tuneFMReceiver() {
+        guard let session = fmSession, window.attachedSheet == nil else { return }
+        showFMTuning(session.receiver, parent: window)
+    }
+
+    private func showFMTuning(_ receiver: FMReceiver, parent: NSWindow) {
+        guard fmTuning == nil, canTuneFM(receiver), let session = fmSession else { return }
+        let tuning = FMTuningSheet(session: session, stepIndex: fmStep) { [weak self] in self?.fmStep = $0 }
+        fmTuning = tuning
+        tuning.present(on: parent) { [weak self] in self?.fmTuning = nil }
+    }
+
+    private func startFMPlayback(_ receiver: FMReceiver) {
+        let workspace = NSWorkspace.shared
+        let associated = UTType(filenameExtension: "m3u8").flatMap { workspace.urlForApplication(toOpen: $0) }
+        guard let target = StreamPreview.target(choice: preferences.mediaPlayer, customPath: preferences.customPlayerPath,
+            associated: associated, associatedIdentifier: associated.flatMap { Bundle(url: $0)?.bundleIdentifier },
+            installed: { workspace.urlForApplication(withBundleIdentifier: $0) }) else {
+            fmPicker?.setStatus("Choose a media player in Settings.")
+            return
+        }
+        pendingFM?.close()
+        let candidate = FMReceiverSession(receiver)
+        pendingFM = candidate
+        fmPicker?.setStatus("Buffering \(receiver.name)…")
+        Task {
+            guard let url = await candidate.start(), pendingFM === candidate else {
+                if pendingFM === candidate { failFM(candidate) }
+                return
+            }
+            let playback: URL
+            do { playback = try target.needsPlaylist ? PlaybackHandoff.stageReceiver(receiver.name, address: url) : url }
+            catch { failFM(candidate); return }
+            let opened: Bool = await withCheckedContinuation { continuation in
+                workspace.open([playback], withApplicationAt: target.app, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+                    continuation.resume(returning: app != nil && error == nil)
+                }
+            }
+            guard pendingFM === candidate else { return }
+            guard opened else { failFM(candidate); return }
+            for _ in 0..<30 {
+                let playing = await candidate.request("playing")
+                guard pendingFM === candidate else { return }
+                if playing == "yes" {
+                    fmSession?.close()
+                    fmSession = candidate
+                    pendingFM = nil
+                    fmPlaying = true
+                    Task { _ = await checkFMGuestAccess(receiver) }
+                    setStatus("Playing \(receiver.name).")
+                    fmPicker?.setStatus("Playing \(receiver.name).")
+                    fmPicker?.update()
+                    monitorFMPlayback(candidate)
+                    return
+                }
+                if playing == nil { break }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+            failFM(candidate)
+        }
+    }
+
+    private func failFM(_ session: FMReceiverSession) {
+        guard pendingFM === session else { return }
+        pendingFM = nil
+        session.close()
+        fmPicker?.setStatus("Could not play \(session.receiver.name).")
+    }
+
+    private func monitorFMPlayback(_ session: FMReceiverSession) {
+        fmMonitor?.cancel()
+        fmMonitor = Task {
+            while !Task.isCancelled, fmSession === session {
+                try? await Task.sleep(for: .milliseconds(750))
+                guard !Task.isCancelled, fmSession === session else { return }
+                let reply = await session.request("playing")
+                guard !Task.isCancelled, fmSession === session else { return }
+                fmPlaying = reply == "yes"
+                if !fmPlaying { fmTuning?.dismiss() }
+                fmPicker?.update()
+                if reply == nil { break }
+            }
+        }
+    }
+
+    private func stopFMPlayback() {
+        fmMonitor?.cancel()
+        fmMonitor = nil
+        pendingFM?.close()
+        pendingFM = nil
+        fmSession?.close()
+        fmSession = nil
+        fmPlaying = false
+        fmTuning?.dismiss()
+        fmPicker?.update()
     }
 
     @objc private func openFocusedAddressInBrowser() {

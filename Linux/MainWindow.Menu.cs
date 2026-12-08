@@ -34,6 +34,9 @@ internal sealed partial class MainWindow
         Add("find-browser", () => _ = FindAsync(SearchMethod.Browser));
         Add("find-directory", () => _ = FindAsync(SearchMethod.Directory));
         Add("browse-genres", ShowGenres);
+        Add("browse-fm", BrowseFM);
+        Add("tune-fm", () => _ = Modal(() => playingFM is { } receiver ? TuneFMAsync(Window, receiver) : Task.CompletedTask));
+        Enable("tune-fm", false);
         Add("refresh", RefreshResults);
         Add("choose-podcast", ChooseAnotherPodcast);
         Add("play", Preview);
@@ -151,6 +154,7 @@ internal sealed partial class MainWindow
         var search = Submenu(
             Section(MenuItem("_Find streams and files", "find", null), MenuItem("_Look up in radio directory", "find-directory", null),
                 MenuItem("Browse _genres...", "browse-genres", null),
+                MenuItem("Browse FM _receivers...", "browse-fm", null), MenuItem("_Tune FM receiver...", "tune-fm", null),
                 MenuItem("Find with _browser", "find-browser", null), MenuItem(labels.Refresh, "refresh", null),
                 MenuItem("C_hoose another podcast...", "choose-podcast", null)),
             Section(MenuItem(labels.Play, "play", "Return"), MenuItem("Play Ra_ndom", "random", null),

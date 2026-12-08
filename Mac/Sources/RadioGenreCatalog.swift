@@ -17,6 +17,7 @@ enum RadioGenreCatalog {
     private let filter = NSTextField()
     private let list = NSTableView()
     private let confirm = NSButton(title: "Search", target: nil, action: nil)
+    private let fmReceivers = NSButton(title: "FM Receivers", target: nil, action: nil)
     private var matches = RadioGenreCatalog.names
 
     init(manual: @escaping () -> Void) {
@@ -44,6 +45,9 @@ enum RadioGenreCatalog {
         confirm.target = self
         confirm.action = #selector(search)
         confirm.keyEquivalent = "\r"
+        fmReceivers.target = self
+        fmReceivers.action = #selector(openReceivers)
+        label("FM Receivers", for: fmReceivers, hint: "Browses public FM receivers.")
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(dismiss))
         cancel.keyEquivalent = "\u{1b}"
         let caption = NSTextField(labelWithString: "Filter genres:")
@@ -52,7 +56,7 @@ enum RadioGenreCatalog {
         field.alignment = .centerY
         field.spacing = 10
         let results = scroll(list)
-        let buttons = NSStackView(views: [confirm, cancel])
+        let buttons = NSStackView(views: [confirm, fmReceivers, cancel])
         let content = NSStackView(views: [field, results, buttons])
         content.orientation = .vertical
         content.alignment = .trailing
@@ -65,7 +69,7 @@ enum RadioGenreCatalog {
         ])
         panel.keyOrder = { [weak self] in
             guard let self else { return [] }
-            return matches.isEmpty ? [filter, cancel] : [filter, list, confirm, cancel]
+            return matches.isEmpty ? [filter, fmReceivers, cancel] : [filter, list, confirm, fmReceivers, cancel]
         }
         panel.cancel = { [weak self] in self?.dismiss(); return true }
         panel.help = { [weak panel, weak filter] in
@@ -76,10 +80,11 @@ enum RadioGenreCatalog {
         }
     }
 
-    func present(on parent: NSWindow, accepted: @escaping (String) -> Void) {
+    func present(on parent: NSWindow, browseReceivers: @escaping () -> Void, accepted: @escaping (String) -> Void) {
         parent.beginSheet(panel) { [self] response in
             panel.orderOut(nil)
             if response == .OK, matches.indices.contains(list.selectedRow) { accepted(matches[list.selectedRow]) }
+            if response == .continue { browseReceivers() }
         }
         panel.makeFirstResponder(filter)
     }
@@ -110,4 +115,5 @@ enum RadioGenreCatalog {
     }
 
     @objc private func dismiss() { panel.sheetParent?.endSheet(panel, returnCode: .cancel) }
+    @objc private func openReceivers() { panel.sheetParent?.endSheet(panel, returnCode: .continue) }
 }

@@ -1,4 +1,7 @@
 using System.Globalization;
+#if !STREAMSIFT_WINDOWS7
+using System.Windows.Forms.Automation;
+#endif
 
 namespace StreamSift;
 
@@ -7,6 +10,11 @@ internal sealed class ResultDialog : AppearanceForm
     private readonly Action openManual;
     private readonly (Control Input, string Help)[] fields;
     private readonly Button primary;
+#if !STREAMSIFT_WINDOWS7
+    private Button? shiftEnterAction;
+#endif
+    private Control? searchField;
+    private Control? InitialFocus { get; set; }
 
     private ResultDialog(string title, string action, Action openManual,
         params (string Label, Control Input, string Help)[] rows) : this(title, action, openManual, 255, rows) { }
@@ -48,8 +56,14 @@ internal sealed class ResultDialog : AppearanceForm
             grid.Controls.Add(input, 1, row);
             if (inlineAction && row > 0) grid.SetColumnSpan(input, 2);
         }
-        primary = new Button { Text = action, AutoSize = true, DialogResult = DialogResult.OK, TabIndex = 0 };
-        var cancel = new Button { Text = "&Cancel", AutoSize = true, DialogResult = DialogResult.Cancel, TabIndex = 1 };
+        primary = new ShortcutButton
+        {
+            Text = action, ShortcutText = "Enter", AutoSize = true, DialogResult = DialogResult.OK, TabIndex = 0
+        };
+        var cancel = new ShortcutButton
+        {
+            Text = "Cancel", ShortcutText = "Esc", AutoSize = true, DialogResult = DialogResult.Cancel, TabIndex = 1
+        };
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true, Dock = DockStyle.Fill, TabIndex = rows.Length * 2 + (inlineAction ? 1 : 0), WrapContents = false
@@ -67,7 +81,7 @@ internal sealed class ResultDialog : AppearanceForm
         Controls.Add(grid);
         AcceptButton = primary;
         CancelButton = cancel;
-        Shown += (_, _) => fields[0].Input.Focus();
+        Shown += (_, _) => (InitialFocus ?? fields[0].Input).Focus();
     }
 
     internal static ResultDialog PodcastPicker(IReadOnlyList<PodcastShow> shows, PodcastShow? selected, Action openManual,
@@ -77,7 +91,7 @@ internal sealed class ResultDialog : AppearanceForm
         list.Items.AddRange(shows.Select(show => show.Publisher == null ? show.Title : $"{show.Title}, {show.Publisher}").ToArray());
         list.SelectedIndex = Math.Max(0, Array.FindIndex(shows.ToArray(), show => show == selected));
         read = () => shows[list.SelectedIndex];
-        var dialog = new ResultDialog("Choose a podcast", "&Open episodes", openManual, 475,
+        var dialog = new ResultDialog("Choose a podcast", "Open episodes", openManual, 475,
             ("Podcast &shows:", list, "Use the arrow keys to choose a show. Enter opens its episodes. Escape closes the picker."));
         list.MouseDoubleClick += (_, e) =>
         {
@@ -89,14 +103,21 @@ internal sealed class ResultDialog : AppearanceForm
     internal static ResultDialog GenrePicker(string current, Action openManual, out Func<string> read)
     {
         var filter = new TextBox { AccessibleName = "Filter genres", MaxLength = 96 };
-        var list = new ListBox { AccessibleName = "Radio genres", Height = 200 };
+        var list = new TypeAheadListBox { AccessibleName = "Radio genres", Height = 200 };
         list.Items.AddRange(RadioGenres.Names.ToArray());
         list.SelectedIndex = Math.Max(0, list.FindStringExact(current.Trim()));
         read = () => (string)list.SelectedItem!;
-        var dialog = new ResultDialog("Browse genres", "&Search", openManual, 290,
+        var dialog = new ResultDialog("Browse genres", "Search", openManual, 290,
             "Search for live stations in the selected genre. Press Enter to start the search and close the picker.",
-            ("&Filter genres:", filter, "Type part of a genre name. Down Arrow moves to the first match. Enter searches for the selected genre. Escape closes the picker."),
-            ("Radio &genres:", list, "Use the arrow keys to choose a genre. Enter searches for live stations. Escape closes the picker."));
+            ("Filter genres (F3):", filter, "Type part of a genre name. F3 returns to this filter. Down Arrow moves to the first match. Enter searches for the selected genre. Escape closes the picker."),
+            ("Radio &genres:", list, "Use the arrow keys or type the first few letters of a genre. Enter searches for live stations. Escape closes the picker."));
+        dialog.searchField = filter;
+#if !STREAMSIFT_WINDOWS7
+        var receivers = new Button { Text = "FM &receivers", AutoSize = true, DialogResult = DialogResult.Yes, TabIndex = 0 };
+        var footer = ((Control)dialog.CancelButton!).Parent!;
+        footer.Controls.Add(receivers);
+        footer.Controls.SetChildIndex(receivers, 0);
+#endif
         filter.TextChanged += (_, _) =>
         {
             var selected = list.SelectedItem as string;
@@ -132,6 +153,310 @@ internal sealed class ResultDialog : AppearanceForm
         return dialog;
     }
 
+#if !STREAMSIFT_WINDOWS7
+    internal static ResultDialog FmReceiverPicker(FmdxReceiver[] receivers, Action openManual,
+        Action<ResultDialog, FmdxReceiver, Action<string>> play,
+        Func<ResultDialog, FmdxReceiver, Action<string>, Task> tune,
+        Predicate<FmdxReceiver> canTune, out Action refreshTuning,
+        Func<FmdxReceiver, FmdxGuestAccess>? guestAccess = null,
+        Func<IEnumerable<FmdxReceiver>, CancellationToken, Task<int>>? probe = null,
+        Func<Uri?>? playing = null)
+    {
+        var filter = new TextBox { AccessibleName = "Filter FM receivers", MaxLength = 120 };
+        var list = new TypeAheadListBox { AccessibleName = "FM receivers", Height = 220, HorizontalScrollbar = true };
+        var resultCount = new Label { AutoSize = true };
+        var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0) };
+        var dialog = new ResultDialog("Browse FM receivers", "Play receiver", openManual, 425,
+            ("Filter FM receivers (F3):", filter, "Type a receiver name, city, country or country code. F3 returns to this filter. Down Arrow moves to the results."),
+            ("FM &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver. Once your player is receiving its audio, Shift+Enter opens tuning. Escape closes the picker."),
+            ("Matches:", resultCount, "The current number of matching public FM receivers."),
+            ("Status:", feedback, "Shows playback and tuning status."));
+        dialog.searchField = filter;
+        void Report(string message)
+        {
+            if (dialog.IsDisposed) return;
+            feedback.Text = message;
+            if (dialog.ContainsFocus && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+                feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
+                    AutomationNotificationProcessing.MostRecent, message);
+        }
+        dialog.primary.DialogResult = DialogResult.None;
+        dialog.primary.Click += (_, _) =>
+        {
+            if (list.SelectedItem is FmdxReceiver selected) play(dialog, selected, Report);
+        };
+        var tuneButton = new ShortcutButton { Text = "Tune receiver", ShortcutText = "Shift+Enter", AutoSize = true, TabIndex = 1, Enabled = false };
+        var actions = dialog.primary.Parent!;
+        actions.Controls.Add(tuneButton);
+        actions.Controls.SetChildIndex(tuneButton, 1);
+        ((Control)dialog.CancelButton!).TabIndex = 2;
+        var random = new Button { Text = "Play &random", AutoSize = true, TabIndex = 3 };
+        var options = new Button { Text = "Filter and s&ort receivers…", AutoSize = true, TabIndex = 4 };
+        actions.Controls.Add(random);
+        actions.Controls.Add(options);
+        var view = new FmReceiverView();
+        FmdxReceiver[] matches = [];
+        guestAccess ??= _ => FmdxGuestAccess.Unknown;
+        dialog.shiftEnterAction = tuneButton;
+        bool tuning = false;
+        void UpdateTuneButton() => tuneButton.Enabled = !tuning && list.SelectedItem is FmdxReceiver selected && canTune(selected);
+        refreshTuning = UpdateTuneButton;
+        tuneButton.Click += async (_, _) =>
+        {
+            if (tuning || list.SelectedItem is not FmdxReceiver selected || !canTune(selected)) return;
+            tuning = true;
+            tuneButton.Enabled = false;
+            try { await tune(dialog, selected, Report); }
+            finally
+            {
+                tuning = false;
+                if (!dialog.IsDisposed) UpdateTuneButton();
+            }
+        };
+        void FilterResults()
+        {
+            var previous = (list.SelectedItem as FmdxReceiver)?.Address ?? playing?.Invoke();
+            matches = view.Apply(receivers, filter.Text, guestAccess);
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                list.Items.AddRange(matches);
+                if (matches.Length > 0)
+                    list.SelectedIndex = Math.Max(0, Array.FindIndex(matches, receiver => receiver.Address == previous));
+            }
+            finally { list.EndUpdate(); }
+            dialog.primary.Enabled = list.SelectedIndex >= 0;
+            random.Enabled = matches.Length > 0;
+            UpdateTuneButton();
+            resultCount.Text = matches.Length == 0 ? "No matching receivers" : matches.Length == 1 ? "1 receiver" : $"{matches.Length} receivers";
+        }
+        random.Click += (_, _) =>
+        {
+            var current = playing?.Invoke();
+            var candidates = matches.Where(receiver => receiver.Address != current).ToArray();
+            if (candidates.Length == 0) return;
+            var selected = candidates[Random.Shared.Next(candidates.Length)];
+            list.SelectedItem = selected;
+            list.Focus();
+            play(dialog, selected, Report);
+        };
+        options.Click += (_, _) =>
+        {
+            using var picker = ReceiverOptions(receivers, view, openManual, probe == null ? null :
+                (state, token) => probe(state.MatchesLocation(receivers, filter.Text), token),
+                out var read);
+            if (picker.ShowDialog(dialog) == DialogResult.OK) view = read();
+            if (!dialog.IsDisposed) FilterResults();
+        };
+        FilterResults();
+        filter.TextChanged += (_, _) => FilterResults();
+        list.SelectedIndexChanged += (_, _) => UpdateTuneButton();
+        filter.PreviewKeyDown += (_, e) => { if (e.KeyData == Keys.Down) e.IsInputKey = true; };
+        filter.KeyDown += (_, e) =>
+        {
+            if (e.KeyData != Keys.Down || list.SelectedIndex < 0) return;
+            list.Focus();
+            e.SuppressKeyPress = true;
+        };
+        list.MouseDoubleClick += (_, e) =>
+        {
+            if (list.IndexFromPoint(e.Location) >= 0) dialog.primary.PerformClick();
+        };
+        return dialog;
+    }
+
+    private static ResultDialog ReceiverOptions(FmdxReceiver[] receivers, FmReceiverView view, Action openManual,
+        Func<FmReceiverView, CancellationToken, Task<int>>? probe, out Func<FmReceiverView> read)
+    {
+        var countries = FmReceiverView.Countries(receivers);
+        static ComboBox Choice(string name, string[] items, int selection)
+        {
+            var box = new ComboBox { AccessibleName = name, DropDownStyle = ComboBoxStyle.DropDownList };
+            box.Items.AddRange(items);
+            box.SelectedIndex = selection;
+            return box;
+        }
+        FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
+        var country = Choice("Country", ["All countries", .. countries.Select(item => item.Name)],
+            Array.FindIndex(countries, item => item.Code == view.Country) + 1);
+        var access = Choice("Guest tuning", ["Any", "Tuning allowed", "Tuning unavailable", "Tuning not verified"],
+            Array.IndexOf(accessValues, view.Access));
+        var sort = Choice("Sort order", ["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"], (int)view.Order);
+        var check = new Button { Text = "Check &tuning access", AutoSize = true, Enabled = probe != null };
+        var status = new Label { AutoSize = true };
+        var dialog = new ResultDialog("Filter and Sort Receivers", "Apply", openManual, 400,
+            ("&Country:", country, "Limits receivers to the selected country."),
+            ("&Guest tuning:", access, "Filters by the last tuning access check."),
+            ("&Sort order:", sort, "Changes the order of the receiver list."),
+            ("Tuning access:", check, "Checks public tuning controls for receivers in this country and search."),
+            ("Status:", status, "Shows the number of receivers checked."));
+        FmReceiverView Read() => new(country.SelectedIndex == 0 ? null : countries[country.SelectedIndex - 1].Code,
+            accessValues[access.SelectedIndex], (FmReceiverOrder)sort.SelectedIndex);
+        read = Read;
+        var lifetime = new CancellationTokenSource();
+        dialog.FormClosed += (_, _) => lifetime.Cancel();
+        dialog.Disposed += (_, _) => lifetime.Dispose();
+        check.Click += async (_, _) =>
+        {
+            if (probe == null) return;
+            check.Enabled = false;
+            status.Text = "Checking tuning access…";
+            int count = await probe(Read(), lifetime.Token);
+            if (dialog.IsDisposed || !dialog.Visible) return;
+            status.Text = count == 0 ? "Tuning access is already checked." : $"Checked {count} receivers.";
+            check.Enabled = true;
+        };
+        return dialog;
+    }
+
+    internal static ResultDialog TuneFmReceiver(FmdxReceiver receiver, decimal current, Action openManual,
+        int stepKhz, Action<int> setStep, Func<decimal, Task<(string Message, bool Confirmed)>> apply,
+        Func<CancellationToken, Task<(decimal Frequency, string? StationName)?>>? readLive = null)
+    {
+        int[] steps = [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
+        var step = new ComboBox { AccessibleName = "Frequency step", DropDownStyle = ComboBoxStyle.DropDownList };
+        step.Items.AddRange(steps.Select(value => $"{value} kHz").ToArray());
+        int savedStep = Array.IndexOf(steps, stepKhz);
+        step.SelectedIndex = savedStep >= 0 ? savedStep : Array.IndexOf(steps, FmdxTuner.DefaultStepKHz);
+        var frequency = new FrequencySpinBox
+        {
+            AccessibleName = "Frequency in megahertz",
+            Minimum = FmdxTuner.MinimumFm,
+            Maximum = FmdxTuner.MaximumFm,
+            DecimalPlaces = 3,
+            Increment = steps[step.SelectedIndex] / 1000m,
+            Value = Math.Clamp(current, FmdxTuner.MinimumFm, FmdxTuner.MaximumFm)
+        };
+        var feedback = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = $"Frequency: {current:0.###} MHz." };
+        var notice = new Label { AutoSize = true, Text = "Changing frequency affects everyone listening to this receiver." };
+        var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320,
+            ("Frequency &step:", step, "Choose how far Up or Down moves the frequency. Tab returns to the frequency."),
+            ("&Frequency (MHz):", frequency, "Up and Down tune immediately. To enter a frequency directly, type it and press Enter. Shift+Tab moves to the step. Escape closes this dialog."),
+            ("Status:", feedback, "Shows the reported frequency or tuning result."),
+            ("Shared receiver:", notice, "Tuning changes the frequency for everyone listening."));
+        ((Button)dialog.CancelButton!).Text = "Close";
+        dialog.primary.DialogResult = DialogResult.None;
+        dialog.InitialFocus = frequency;
+        bool tuning = false;
+        int tuneRevision = 0;
+        decimal displayedFrequency = current;
+        string? stationName = null;
+        string renderedText = frequency.Text;
+        (decimal Frequency, bool AnnounceSuccess)? pendingTune = null;
+        void Update() => dialog.primary.Enabled = FmdxTuner.TryFrequency(frequency.Text, out _);
+        async Task TuneAsync(decimal target, bool announceSuccess)
+        {
+            tuneRevision++;
+            displayedFrequency = target;
+            renderedText = frequency.Text;
+            pendingTune = (target, announceSuccess);
+            if (tuning) return;
+            tuning = true;
+            try
+            {
+                // While the receiver confirms one tune, keep only the latest requested frequency.
+                while (pendingTune is { } next && !dialog.IsDisposed && dialog.DialogResult == DialogResult.None)
+                {
+                    pendingTune = null;
+                    feedback.AccessibleName = null;
+                    feedback.Text = $"Tuning to {next.Frequency:0.###} MHz…";
+                    var (message, confirmed) = await apply(next.Frequency);
+                    if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None || pendingTune.HasValue)
+                        continue;
+
+                    feedback.Text = stationName is { } station ? $"{message} Station: {station}." : message;
+                    // The spin control already reports the value when the user steps.
+                    if ((!confirmed || next.AnnounceSuccess) && dialog.ContainsFocus &&
+                        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+                        feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
+                            AutomationNotificationProcessing.MostRecent, message);
+                }
+            }
+            finally { tuning = false; }
+        }
+        if (readLive != null)
+        {
+            dialog.Shown += async (_, _) =>
+            {
+                using var lifetime = new CancellationTokenSource();
+                using var timer = new PeriodicTimer(FmdxTuner.FrequencyRefreshInterval);
+                void Closed(object? sender, FormClosedEventArgs args) => lifetime.Cancel();
+                dialog.FormClosed += Closed;
+                try
+                {
+                    while (await timer.WaitForNextTickAsync(lifetime.Token))
+                    {
+                        if (tuning) continue;
+                        int revision = tuneRevision;
+                        var reported = await readLive(lifetime.Token);
+                        if (lifetime.IsCancellationRequested || dialog.IsDisposed || tuning || revision != tuneRevision ||
+                            reported is not { } value) continue;
+                        bool frequencyChanged = value.Frequency != displayedFrequency;
+                        if (!frequencyChanged && value.StationName == stationName) continue;
+                        displayedFrequency = value.Frequency;
+                        stationName = value.StationName;
+                        if (frequencyChanged && (!frequency.ContainsFocus || frequency.Text == renderedText))
+                        {
+                            frequency.Value = displayedFrequency;
+                            renderedText = frequency.Text;
+                        }
+                        var station = stationName != null ? $" Station: {stationName}." : "";
+                        var number = displayedFrequency.ToString("0.###");
+                        feedback.Text = $"Frequency: {number} MHz.{station}";
+                        feedback.AccessibleName = number + station;
+                        if (frequencyChanged && dialog.ContainsFocus && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+                            feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
+                                AutomationNotificationProcessing.MostRecent, number);
+                    }
+                }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                finally { dialog.FormClosed -= Closed; }
+            };
+        }
+        step.SelectedIndexChanged += (_, _) =>
+        {
+            if (step.SelectedIndex < 0) return;
+            int value = steps[step.SelectedIndex];
+            frequency.Increment = value / 1000m;
+            setStep(value);
+        };
+        dialog.primary.Click += async (_, _) =>
+        {
+            if (!FmdxTuner.TryFrequency(frequency.Text, out var target)) return;
+            if (dialog.primary.Focused) frequency.Focus();
+            await TuneAsync(target, announceSuccess: true);
+        };
+        frequency.Stepped += async value => await TuneAsync(value, announceSuccess: false);
+        Update();
+        frequency.TextChanged += (_, _) => Update();
+        return dialog;
+    }
+
+    private sealed class FrequencySpinBox : NumericUpDown
+    {
+        internal event Action<decimal>? Stepped;
+
+        protected override void OnEnter(EventArgs e)
+        {
+            base.OnEnter(e);
+            Select(0, Text.Length);
+        }
+
+        public override void UpButton() => Step(base.UpButton);
+
+        public override void DownButton() => Step(base.DownButton);
+
+        private void Step(Action change)
+        {
+            decimal previous = Value;
+            change();
+            decimal current = Value;
+            if (current != previous) Stepped?.Invoke(current);
+        }
+    }
+#endif
+
     internal static ResultDialog Filter(IReadOnlyList<Station> stations, ResultView current, Action openManual, out Func<ResultView> read)
     {
         var formats = ResultView.Formats(stations);
@@ -145,8 +470,8 @@ internal sealed class ResultDialog : AppearanceForm
         format.SelectedIndex = Array.IndexOf(formats, current.Format) + 1;
         sort.SelectedIndex = Math.Max(0, Array.IndexOf(orders, current.Order));
         read = () => new(format.SelectedIndex > 0 ? formats[format.SelectedIndex - 1] : null, orders[sort.SelectedIndex]);
-        return new ResultDialog("Filter and sort", "&Apply", openManual,
-            ("&Format:", format, "Show all formats or a format found in the current search."),
+        return new ResultDialog("Filter and sort", "Apply", openManual,
+            ("Format:", format, "Show all formats or a format found in the current search."),
             ("&Sort by:", sort, tracks ? "Choose listed order, track name or available file and episode metadata. Missing values appear last."
                 : "Choose search order, station name, bitrate or listeners where reported. Unknown counts and bitrates appear last."));
     }
@@ -155,7 +480,7 @@ internal sealed class ResultDialog : AppearanceForm
     {
         var input = new TextBox { AccessibleName = "Find what", Text = current, MaxLength = 256 };
         read = () => input.Text.Trim();
-        var dialog = new ResultDialog("Find in results", "&Find", openManual,
+        var dialog = new ResultDialog("Find in results", "Find", openManual,
             ("Find &what:", input, "Find visible results by name, format, address, bitrate or listener count where available."));
         void Update() => dialog.primary.Enabled = !string.IsNullOrWhiteSpace(input.Text);
         input.TextChanged += (_, _) => Update();
@@ -166,6 +491,18 @@ internal sealed class ResultDialog : AppearanceForm
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.F3 && searchField is { } filter)
+        {
+            filter.Focus();
+            return true;
+        }
+#if !STREAMSIFT_WINDOWS7
+        if (keyData == (Keys.Shift | Keys.Enter) && shiftEnterAction is { } secondary)
+        {
+            if (secondary.Enabled) secondary.PerformClick();
+            return true;
+        }
+#endif
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
         var control = fields.FirstOrDefault(f => f.Input.ContainsFocus).Input;
         using var help = new TextDialog(Text + " help", HelpFor(control), openManual);

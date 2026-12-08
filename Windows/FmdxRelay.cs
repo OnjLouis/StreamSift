@@ -1,0 +1,247 @@
+#if !STREAMSIFT_WINDOWS7
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
+
+namespace StreamSift;
+
+internal sealed class FmdxRelay : IDisposable
+{
+    private static readonly TimeSpan PlayerWait = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RequestWait = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan AudioWait = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan TitleRefresh = TimeSpan.FromSeconds(10);
+    private const int MaxRequestBytes = 8192;
+    internal const int MetadataInterval = 16 * 1024;
+    private readonly string name;
+    private readonly Func<CancellationToken, Task<string?>>? readTitle;
+    private FmdxAudioStream? primed;
+    private readonly Action<bool>? playbackChanged;
+    private readonly TcpListener listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource stop = new();
+    private readonly Task processing;
+    private int disposed;
+    private bool audioStarted;
+    private bool deliveringAudio;
+
+    internal FmdxRelay(Func<CancellationToken, Task<FmdxAudioStream>> openAudio, Action failed,
+        string receiverName = "FM receiver", Func<CancellationToken, Task<string?>>? readTitle = null,
+        FmdxAudioStream? primed = null, Action<bool>? playbackChanged = null)
+    {
+        name = new string(receiverName.Where(c => !char.IsControl(c)).Take(120).ToArray()).Trim();
+        if (name.Length == 0) name = "FM receiver";
+        this.readTitle = readTitle;
+        this.primed = primed;
+        this.playbackChanged = playbackChanged;
+        listener.Start(backlog: 2);
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Address = new Uri($"http://127.0.0.1:{port}/{Guid.NewGuid():N}/{Uri.EscapeDataString(name)}.mp3");
+        processing = RunAsync(openAudio, failed, stop.Token);
+    }
+
+    internal Uri Address { get; }
+    internal bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
+
+    private async Task RunAsync(Func<CancellationToken, Task<FmdxAudioStream>> openAudio, Action failed, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+                wait.CancelAfter(PlayerWait);
+                using var player = await listener.AcceptTcpClientAsync(wait.Token).ConfigureAwait(false);
+                if (!await ServeAsync(player.GetStream(), openAudio, failed, token).ConfigureAwait(false)) break;
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { }
+        finally
+        {
+            primed?.Dispose();
+            listener.Stop();
+            if (!audioStarted && !token.IsCancellationRequested) failed();
+        }
+    }
+
+    private async Task<bool> ServeAsync(NetworkStream output, Func<CancellationToken, Task<FmdxAudioStream>> openAudio,
+        Action failed, CancellationToken token)
+    {
+        PlayerRequest? playerRequest;
+        try
+        {
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
+            request.CancelAfter(RequestWait);
+            playerRequest = await ReadRequestAsync(output, request.Token).ConfigureAwait(false);
+            if (playerRequest == null)
+            {
+                await output.WriteAsync("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(),
+                    request.Token).ConfigureAwait(false);
+                return true;
+            }
+            if (playerRequest.HeadOnly)
+            {
+                await output.WriteAsync(AudioResponse(playerRequest.Metadata), request.Token).ConfigureAwait(false);
+                return true;
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException) { return true; }
+
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
+        read.CancelAfter(AudioWait);
+        FmdxAudioStream? audio = null;
+        var buffer = new byte[8192];
+        int count;
+        try
+        {
+            audio = primed;
+            primed = null;
+            audio ??= await openAudio(read.Token).ConfigureAwait(false);
+            count = await audio.ReadAsync(buffer, read.Token).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException();
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or
+            WebSocketException or OperationCanceledException)
+        {
+            audio?.Dispose();
+            if (!token.IsCancellationRequested)
+            {
+                if (audioStarted) failed();
+                try
+                {
+                    await output.WriteAsync("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(),
+                        token).ConfigureAwait(false);
+                }
+                catch (IOException) { }
+            }
+            return false;
+        }
+
+        using (audio)
+        using (var metadata = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            try
+            {
+                await output.WriteAsync(AudioResponse(playerRequest.Metadata), read.Token).ConfigureAwait(false);
+                string title = name;
+                int remaining = MetadataInterval;
+                long pollAfter = Environment.TickCount64 + (long)TitleRefresh.TotalMilliseconds;
+                Task<string?>? pendingTitle = playerRequest.Metadata && readTitle != null ? ReadTitleAsync(metadata.Token) : null;
+                while (count > 0)
+                {
+                    read.CancelAfter(AudioWait);
+                    if (!playerRequest.Metadata)
+                        await output.WriteAsync(buffer.AsMemory(0, count), read.Token).ConfigureAwait(false);
+                    else
+                    {
+                        int offset = 0;
+                        while (offset < count)
+                        {
+                            int chunk = Math.Min(remaining, count - offset);
+                            await output.WriteAsync(buffer.AsMemory(offset, chunk), read.Token).ConfigureAwait(false);
+                            offset += chunk;
+                            remaining -= chunk;
+                            if (remaining != 0) continue;
+                            if (pendingTitle is { IsCompletedSuccessfully: true })
+                            {
+                                title = pendingTitle.Result ?? name;
+                                pendingTitle = null;
+                            }
+                            if (pendingTitle == null && readTitle != null && Environment.TickCount64 >= pollAfter)
+                            {
+                                pollAfter = Environment.TickCount64 + (long)TitleRefresh.TotalMilliseconds;
+                                pendingTitle = ReadTitleAsync(metadata.Token);
+                            }
+                            await output.WriteAsync(TitleBlock(title), read.Token).ConfigureAwait(false);
+                            remaining = MetadataInterval;
+                        }
+                    }
+                    if (!deliveringAudio)
+                    {
+                        audioStarted = true;
+                        Volatile.Write(ref deliveringAudio, true);
+                        playbackChanged?.Invoke(true);
+                    }
+                    read.CancelAfter(AudioWait);
+                    count = await audio.ReadAsync(buffer, read.Token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException) { }
+            finally
+            {
+                metadata.Cancel();
+                if (deliveringAudio)
+                {
+                    Volatile.Write(ref deliveringAudio, false);
+                    playbackChanged?.Invoke(false);
+                }
+            }
+        }
+        return true;
+    }
+
+    private byte[] AudioResponse(bool metadata) => Encoding.Latin1.GetBytes(
+        $"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nCache-Control: no-store\r\nConnection: close\r\nicy-name: {name}\r\n" +
+        (metadata ? $"icy-metaint: {MetadataInterval}\r\n" : "") + "\r\n");
+
+    private static byte[] TitleBlock(string title)
+    {
+        var clean = new string(title.Where(c => !char.IsControl(c)).Take(180).ToArray()).Replace("'", "’");
+        byte[] text = Encoding.UTF8.GetBytes($"StreamTitle='{clean}';");
+        var frame = new byte[1 + (text.Length + 15) / 16 * 16];
+        frame[0] = (byte)((frame.Length - 1) / 16);
+        text.CopyTo(frame, 1);
+        return frame;
+    }
+
+    private async Task<string?> ReadTitleAsync(CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try { return await readTitle!(timeout.Token).ConfigureAwait(false); }
+        catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException or
+            InvalidDataException or System.Text.Json.JsonException or ObjectDisposedException) { return null; }
+    }
+
+    private async Task<PlayerRequest?> ReadRequestAsync(NetworkStream stream, CancellationToken token)
+    {
+        byte[] buffer = new byte[MaxRequestBytes];
+        int used = 0;
+        while (used < buffer.Length)
+        {
+            int count = await stream.ReadAsync(buffer.AsMemory(used), token).ConfigureAwait(false);
+            if (count == 0) return null;
+            used += count;
+            int end = buffer.AsSpan(0, used).IndexOf("\r\n\r\n"u8);
+            if (end < 0) continue;
+            var headers = Encoding.ASCII.GetString(buffer, 0, end).Split("\r\n", StringSplitOptions.None);
+            return ParseRequest(headers);
+        }
+        return null;
+    }
+
+    private PlayerRequest? ParseRequest(string[] headers)
+    {
+        var request = headers[0].Split(' ');
+        if (request is not [("GET" or "HEAD"), var path, ("HTTP/1.0" or "HTTP/1.1")] ||
+            path != Address.AbsolutePath)
+            return null;
+        var hosts = headers.Skip(1).Where(line => line.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)).ToArray();
+        bool correctHost = hosts.Length == 0 && request[2] == "HTTP/1.0" ||
+            hosts.Length == 1 && hosts[0][5..].Trim() == Address.Authority;
+        if (!correctHost) return null;
+        bool metadata = headers.Skip(1).Any(line => line.StartsWith("Icy-MetaData:", StringComparison.OrdinalIgnoreCase) &&
+            line["Icy-MetaData:".Length..].Trim() == "1");
+        return new(request[0] == "HEAD", metadata);
+    }
+
+    private sealed record PlayerRequest(bool HeadOnly, bool Metadata);
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        stop.Cancel();
+        _ = processing.ContinueWith(_ => stop.Dispose(), TaskScheduler.Default);
+    }
+}
+#endif

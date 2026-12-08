@@ -8,7 +8,17 @@ enum PlaybackHandoff {
     }
 
     static func stage(_ stations: [Station], in folder: URL = directory) throws -> URL {
-        let data = try Playlist.data(stations)
+        try stage(data: Playlist.data(stations), in: folder)
+    }
+
+    static func stageReceiver(_ name: String, address: URL) throws -> URL {
+        guard address.scheme == "http", address.host == "127.0.0.1", address.port != nil else { throw StreamError.playlist }
+        let title = name.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        let data = Data("#EXTM3U\n#EXTINF:-1,\(title)\n\(address.absoluteString)\n".utf8)
+        return try stage(data: data, in: directory)
+    }
+
+    private static func stage(data: Data, in folder: URL) throws -> URL {
         let io = FileManager.default
         if !io.fileExists(atPath: folder.path) {
             try io.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

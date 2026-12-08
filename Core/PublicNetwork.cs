@@ -87,27 +87,33 @@ public static class PublicNetwork
 
     public static HttpClient CreateClient(bool readStreamTitles)
     {
-        var client = new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(5),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            MaxResponseHeadersLength = 32,
-            MaxResponseDrainSize = 0,
-#if NET6_0
-            SslOptions = new System.Net.Security.SslClientAuthenticationOptions
-            {
-                EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12
-            },
-#endif
-            ConnectCallback = Connect
-        }) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new HttpClient(CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
         if (readStreamTitles) client.DefaultRequestHeaders.TryAddWithoutValidation(IcyScanTitle.RequestHeader, "1");
         return client;
     }
+
+#if NET7_0_OR_GREATER
+    public static HttpMessageInvoker CreateWebSocketInvoker() => new(CreateHandler());
+#endif
+
+    private static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        MaxResponseHeadersLength = 32,
+        MaxResponseDrainSize = 0,
+#if NET6_0
+        SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+        {
+            EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12
+        },
+#endif
+        ConnectCallback = Connect
+    };
 
     internal static async Task<bool> ArePublicMediaHostsAsync(string[] hosts, CancellationToken token)
     {

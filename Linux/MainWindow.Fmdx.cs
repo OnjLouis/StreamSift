@@ -1,0 +1,421 @@
+namespace StreamSift;
+
+internal sealed partial class MainWindow
+{
+    private readonly FmdxCatalogue fmCatalogue = new();
+    private readonly FmdxGuestChecks fmAccess = new();
+    private FmReceiverView fmView;
+    private FmdxRelay? fmRelay, pendingFM;
+    private FmdxReceiver? playingFM;
+    private CancellationTokenSource? startingFM;
+    private int fmStep = 3;
+    private event Action? FmPlaybackChanged;
+
+    private bool CanTuneFM(FmdxReceiver receiver) => fmRelay is { IsPlaying: true } && playingFM?.Address == receiver.Address &&
+        fmAccess.CanTune(receiver);
+
+    private void NotifyFmPlayback()
+    {
+        if (!closing && playingFM is { } receiver && fmRelay is { IsPlaying: true })
+            _ = fmAccess.CheckAsync(client, receiver, CancellationToken.None, NotifyFmPlayback);
+        Enable("tune-fm", !closing && playingFM != null && CanTuneFM(playingFM));
+        FmPlaybackChanged?.Invoke();
+    }
+
+    private void StopFM()
+    {
+        startingFM?.Cancel();
+        pendingFM?.Dispose();
+        pendingFM = null;
+        fmRelay?.Dispose();
+        fmRelay = null;
+        playingFM = null;
+        NotifyFmPlayback();
+    }
+
+    private void BrowseFM() => _ = Modal(async () =>
+    {
+        if (closing || scan != null) return;
+        var dialog = new ModalDialog<bool>(Window, "FM Receivers", 520);
+        var filter = Gtk.Entry.New();
+        var list = Gtk.ListBox.New();
+        list.SelectionMode = Gtk.SelectionMode.Browse;
+        var scroller = Gtk.ScrolledWindow.New();
+        scroller.SetChild(list);
+        scroller.SetSizeRequest(-1, 260);
+        var feedback = Gtk.Label.New("Loading public FM receivers…");
+        dialog.Content.Append(ModalDialog<bool>.Caption("_Filter FM receivers:", filter));
+        dialog.Content.Append(filter);
+        dialog.Content.Append(ModalDialog<bool>.Caption("FM _receivers:", list));
+        dialog.Content.Append(scroller);
+        dialog.Content.Append(feedback);
+
+        FmdxReceiver[] all = [], matches = [];
+        bool pickerOpen = true;
+        FmdxReceiver? Selected() => list.GetSelectedRow() is { } row && row.GetIndex() is var index &&
+            (uint)index < (uint)matches.Length ? matches[index] : null;
+        void PlayReceiver(FmdxReceiver receiver)
+        {
+            _ = PlayFMAsync(receiver, message =>
+            {
+                if (pickerOpen) feedback.SetLabel(message);
+            });
+        }
+        void Play() { if (Selected() is { } receiver) PlayReceiver(receiver); }
+        Gtk.Button play = dialog.AddButton("_Play", Play, isDefault: true);
+        Gtk.Button tune = dialog.AddButton("_Tune", () =>
+        {
+            if (Selected() is { } receiver && CanTuneFM(receiver)) _ = TuneFMAsync(dialog.Window, receiver);
+        });
+        dialog.AddButton("_Cancel", () => dialog.Finish(false));
+        var random = dialog.AddButton("Play _Random", () =>
+        {
+            var candidates = matches.Where(receiver => receiver.Address != playingFM?.Address).ToArray();
+            if (candidates.Length == 0) return;
+            var receiver = candidates[Random.Shared.Next(candidates.Length)];
+            if (list.GetRowAtIndex(Array.IndexOf(matches, receiver)) is { } row)
+            {
+                list.SelectRow(row);
+                row.GrabFocus();
+            }
+            PlayReceiver(receiver);
+        });
+        Gtk.Button options = null!;
+        options = dialog.AddButton("Filter and _Sort", () => _ = OptionsAsync());
+        async Task OptionsAsync()
+        {
+            var selected = await ReceiverOptionsAsync(dialog.Window, all, filter.GetText());
+            if (!pickerOpen) return;
+            if (selected is { } view) fmView = view;
+            Filter();
+        }
+        void Update()
+        {
+            play.Sensitive = Selected() != null;
+            tune.Sensitive = Selected() is { } item && CanTuneFM(item);
+            random.Sensitive = matches.Length > 0;
+            options.Sensitive = all.Length > 0;
+        }
+        void Filter()
+        {
+            var previous = Selected();
+            matches = fmView.Apply(all, filter.GetText(), fmAccess.Access);
+            list.RemoveAll();
+            foreach (var row in matches) list.Append(Dialogs.TextRow(row.Address == playingFM?.Address ? "Playing " + row : row.ToString()));
+            int index = previous == null ? -1 : Array.IndexOf(matches, previous);
+            if (list.GetRowAtIndex(Math.Max(0, index)) is { } selected) list.SelectRow(selected);
+            feedback.SetLabel(matches.Length == 0 ? "No matching FM receivers." : $"{matches.Length} FM receivers.");
+            Update();
+        }
+        Uri? shownPlaying = null;
+        void PlaybackChanged()
+        {
+            if (shownPlaying == playingFM?.Address) { Update(); return; }
+            shownPlaying = playingFM?.Address;
+            Filter();
+        }
+        FmPlaybackChanged += PlaybackChanged;
+        list.OnRowSelected += (_, _) => Update();
+        list.OnRowActivated += (_, _) => Play();
+        filter.OnChanged += (_, _) => Filter();
+        var keys = Gtk.EventControllerKey.New();
+        keys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+        keys.OnKeyPressed += (sender, args) =>
+        {
+            if (args.Keyval == Gdk.Constants.KEY_F3) { filter.GrabFocus(); return true; }
+            if (args.Keyval == Gdk.Constants.KEY_Return && args.State == Gdk.ModifierType.ShiftMask)
+            {
+                if (Selected() is { } receiver && CanTuneFM(receiver)) _ = TuneFMAsync(dialog.Window, receiver);
+                return true;
+            }
+            return false;
+        };
+        dialog.Window.AddController(keys);
+        Update();
+        using var operation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var shown = dialog.ShowAsync(filter);
+        try
+        {
+            // The picker can be closed while the catalogue request is in flight.
+            var fetching = fmCatalogue.GetAsync(client, operation.Token);
+            if (await Task.WhenAny(shown, fetching) == shown)
+            {
+                operation.Cancel();
+                try { await fetching; }
+                catch (Exception error) when (FmFailure(error)) { }
+                return;
+            }
+            try { all = await fetching; if (!shown.IsCompleted) Filter(); }
+            catch (Exception error) when (FmFailure(error))
+            {
+                if (!shown.IsCompleted) feedback.SetLabel("Could not load public FM receivers.");
+            }
+            await shown;
+        }
+        finally
+        {
+            pickerOpen = false;
+            FmPlaybackChanged -= PlaybackChanged;
+        }
+    });
+
+    private async Task<FmReceiverView?> ReceiverOptionsAsync(Gtk.Window owner, FmdxReceiver[] all, string query)
+    {
+        var dialog = new ModalDialog<FmReceiverView?>(owner, "Filter and Sort Receivers");
+        var countries = FmReceiverView.Countries(all);
+        var country = Gtk.DropDown.NewFromStrings(["All countries", .. countries.Select(item => item.Name)]);
+        country.Selected = (uint)(Array.FindIndex(countries, item => item.Code == fmView.Country) + 1);
+        FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
+        var access = Gtk.DropDown.NewFromStrings(["Any", "Tuning allowed", "Tuning unavailable", "Tuning not verified"]);
+        access.Selected = (uint)Array.IndexOf(accessValues, fmView.Access);
+        var order = Gtk.DropDown.NewFromStrings(["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"]);
+        order.Selected = (uint)fmView.Order;
+        dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("_Country:", country));
+        dialog.Content.Append(country);
+        dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("_Guest tuning:", access));
+        dialog.Content.Append(access);
+        dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("Sort _order:", order));
+        dialog.Content.Append(order);
+        var status = Gtk.Label.New("");
+        dialog.Content.Append(status);
+        FmReceiverView Read() => new(country.Selected == 0 ? null : countries[country.Selected - 1].Code,
+            accessValues[access.Selected], (FmReceiverOrder)order.Selected);
+        using var lifetime = new CancellationTokenSource();
+        bool checking = false;
+        Gtk.Button check = null!;
+        check = dialog.AddButton("Check _Tuning Access", () => _ = CheckAsync());
+        async Task CheckAsync()
+        {
+            if (checking) return;
+            checking = true;
+            check.Sensitive = false;
+            status.SetLabel("Checking tuning access…");
+            int count = await fmAccess.CheckAsync(client, Read().MatchesLocation(all, query), lifetime.Token, NotifyFmPlayback);
+            if (lifetime.IsCancellationRequested) return;
+            status.SetLabel(count == 0 ? "Tuning access is already checked." : $"Checked {count} receivers.");
+            checking = false;
+            check.Sensitive = true;
+        }
+        dialog.AddButton("_Apply", () => dialog.Finish(Read()), isDefault: true);
+        dialog.AddButton("_Cancel", () => dialog.Finish(null));
+        try { return await dialog.ShowAsync(country); }
+        finally { lifetime.Cancel(); }
+    }
+
+    private async Task PlayFMAsync(FmdxReceiver receiver, Action<string> report)
+    {
+        if (Players.Find(preferences.MediaPlayer, preferences.CustomPlayerPath) is not { ShellPlaylist: false } player)
+        {
+            report("Choose a media player in Preferences to play FM receivers.");
+            return;
+        }
+
+        startingFM?.Cancel();
+        pendingFM?.Dispose();
+        pendingFM = null;
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        startingFM = request;
+        FmdxAudioStream? audio = null;
+        try
+        {
+            report($"Buffering {receiver.Name}…");
+            audio = await FmdxAudio.OpenAsync(receiver, request.Token);
+            await audio.PrimeAsync(request.Token);
+            if (closing || request.IsCancellationRequested || startingFM != request) return;
+            var firstAudio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            IProgress<bool> changes = new Progress<bool>(playing =>
+            {
+                if (playing) firstAudio.TrySetResult();
+                if (!closing) NotifyFmPlayback();
+            });
+            var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => firstAudio.TrySetException(
+                new IOException("The receiver did not start sending audio.")), receiver.Name,
+                token => FmdxTuner.TitleAsync(client, receiver, token), audio, changes.Report);
+            pendingFM = relay;
+            audio = null;
+            Launch(Players.ReceiverCommand(player, relay));
+            await firstAudio.Task.WaitAsync(request.Token);
+            if (closing || startingFM != request || pendingFM != relay) return;
+            fmRelay?.Dispose();
+            fmRelay = relay;
+            pendingFM = null;
+            playingFM = receiver;
+            NotifyFmPlayback();
+            SetStatus($"Playing {receiver.Name}.");
+            report($"Playing {receiver.Name}.");
+        }
+        catch (Exception error) when (FmFailure(error) || error is System.ComponentModel.Win32Exception)
+        {
+            if (!closing && startingFM == request) report($"Could not play {receiver.Name}.");
+        }
+        finally
+        {
+            audio?.Dispose();
+            if (startingFM == request)
+            {
+                startingFM = null;
+                pendingFM?.Dispose();
+                pendingFM = null;
+            }
+        }
+    }
+
+    private async Task TuneFMAsync(Gtk.Window owner, FmdxReceiver receiver)
+    {
+        if (!CanTuneFM(receiver) || fmRelay is not { } relay) return;
+        using var lifetime = new CancellationTokenSource();
+        var dialog = new ModalDialog<bool>(owner, "Tune " + receiver.Name, 420);
+        int[] steps = [10, 25, 50, 100, 200];
+        var step = Gtk.DropDown.NewFromStrings(steps.Select(value => $"{value} kHz").ToArray());
+        step.Selected = (uint)fmStep;
+        var field = Gtk.Entry.New();
+        var feedback = Gtk.Label.New("Reading current frequency…");
+        dialog.Content.Append(ModalDialog<bool>.Caption("Frequency _step:", step));
+        dialog.Content.Append(step);
+        dialog.Content.Append(ModalDialog<bool>.Caption("_Frequency in megahertz:", field));
+        dialog.Content.Append(field);
+        dialog.Content.Append(feedback);
+        dialog.Content.Append(Gtk.Label.New("Tuning affects everyone listening to this receiver."));
+        decimal frequency = 0;
+        decimal? pending = null;
+        bool sending = false;
+        string? stationName = null;
+        int tuneRevision = 0;
+        string renderedFrequency = "";
+        Task frequencyMonitor = Task.CompletedTask;
+        void ShowFrequency()
+        {
+            renderedFrequency = frequency.ToString("0.###");
+            field.SetText(renderedFrequency);
+        }
+        async Task SetFrequency(decimal value)
+        {
+            if (!CanTuneFM(receiver)) return;
+            tuneRevision++;
+            frequency = value;
+            pending = value;
+            if (sending) return;
+            sending = true;
+            try
+            {
+                while (pending is { } next && !lifetime.IsCancellationRequested)
+                {
+                    pending = null;
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                    string result;
+                    try
+                    {
+                        bool confirmed = await FmdxTuner.TuneAsync(client, receiver, next, () => relay.IsPlaying, timeout.Token);
+                        result = confirmed ? $"Tuned to {next:0.###} MHz." : "The receiver did not confirm tuning.";
+                    }
+                    catch (InvalidDataException error) { result = error.Message; }
+                    catch (Exception error) when (FmFailure(error)) { result = "The receiver did not confirm tuning."; }
+                    if (!lifetime.IsCancellationRequested && pending == null)
+                        feedback.SetLabel(stationName is { } station ? $"{result} Station: {station}." : result);
+                }
+            }
+            finally { sending = false; }
+        }
+        void Apply()
+        {
+            if (FmdxTuner.TryFrequency(field.GetText(), out var next))
+            {
+                renderedFrequency = field.GetText();
+                _ = SetFrequency(next);
+            }
+            else feedback.SetLabel("Enter a valid frequency from 64 to 108 MHz.");
+        }
+        var tune = dialog.AddButton("_Tune", Apply, isDefault: true);
+        field.ActivatesDefault = true;
+        dialog.AddButton("_Close", () => dialog.Finish(false));
+        tune.Sensitive = field.Sensitive = false;
+        void LostPlayback()
+        {
+            if (fmRelay == relay && CanTuneFM(receiver)) return;
+            lifetime.Cancel();
+            dialog.Finish(false);
+        }
+        FmPlaybackChanged += LostPlayback;
+        var keys = Gtk.EventControllerKey.New();
+        keys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+        keys.OnKeyPressed += (sender, args) =>
+        {
+            if (!field.IsFocus() || !field.Sensitive || args.Keyval is not (Gdk.Constants.KEY_Up or Gdk.Constants.KEY_Down)) return false;
+            fmStep = (int)step.Selected;
+            decimal offset = steps[fmStep] / 1000m;
+            decimal next = Math.Clamp(frequency + (args.Keyval == Gdk.Constants.KEY_Up ? offset : -offset),
+                FmdxTuner.MinimumFm, FmdxTuner.MaximumFm);
+            if (next != frequency)
+            {
+                _ = SetFrequency(next);
+                ShowFrequency();
+                field.SelectRegion(0, -1);
+            }
+            return true;
+        };
+        dialog.Window.AddController(keys);
+        var shown = dialog.ShowAsync();
+        async Task FollowFrequencyAsync()
+        {
+            using var timer = new PeriodicTimer(FmdxTuner.FrequencyRefreshInterval);
+            try
+            {
+                while (await timer.WaitForNextTickAsync(lifetime.Token))
+                {
+                    if (sending || shown.IsCompleted || !CanTuneFM(receiver)) continue;
+                    int revision = tuneRevision;
+                    var reported = await FmdxTuner.ReadLiveStateAsync(client, receiver, lifetime.Token);
+                    if (shown.IsCompleted || lifetime.IsCancellationRequested || sending || revision != tuneRevision ||
+                        !CanTuneFM(receiver) || reported is not { } value) continue;
+                    bool frequencyChanged = value.Frequency != frequency;
+                    if (!frequencyChanged && value.StationName == stationName) continue;
+                    frequency = value.Frequency;
+                    stationName = value.StationName;
+                    if (frequencyChanged && (!field.IsFocus() || field.GetText() == renderedFrequency)) ShowFrequency();
+                    var station = stationName != null ? $" Station: {stationName}." : "";
+                    var number = frequency.ToString("0.###");
+                    var message = $"Frequency: {number} MHz.{station}";
+                    feedback.SetLabel(message);
+                    try { if (frequencyChanged) feedback.Announce(number, Gtk.AccessibleAnnouncementPriority.Medium); }
+                    catch (EntryPointNotFoundException) { }
+                }
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+        try
+        {
+            using var initial = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            initial.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                await FmdxTuner.EnsureTuningAllowedAsync(client, receiver, initial.Token);
+                frequency = await FmdxTuner.CurrentAsync(client, receiver, initial.Token);
+                if (!shown.IsCompleted)
+                {
+                    tune.Sensitive = field.Sensitive = true;
+                    ShowFrequency();
+                    field.GrabFocus();
+                    field.SelectRegion(0, -1);
+                    feedback.SetLabel("Receiver ready to tune.");
+                    frequencyMonitor = FollowFrequencyAsync();
+                }
+            }
+            catch (Exception error) when (FmFailure(error))
+            {
+                if (!shown.IsCompleted) feedback.SetLabel(error is InvalidDataException ? error.Message : "Could not read the receiver frequency.");
+            }
+            await shown;
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await frequencyMonitor;
+            fmStep = (int)step.Selected;
+            FmPlaybackChanged -= LostPlayback;
+        }
+    }
+
+    private static bool FmFailure(Exception error) => error is IOException or HttpRequestException or InvalidDataException or
+        OperationCanceledException or System.Net.WebSockets.WebSocketException or System.Text.Json.JsonException;
+}

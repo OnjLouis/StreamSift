@@ -17,6 +17,85 @@ static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, r
     row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
     row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment);
 
+if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
+{
+    try
+    {
+        using var fmClient = PublicNetwork.CreateClient();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        if (args[0] == "--fm-receivers")
+        {
+            var receivers = await new FmdxCatalogue().GetAsync(fmClient, deadline.Token);
+            await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), receivers, ScannerJson.Default.FmdxReceiverArray);
+            return 0;
+        }
+        var receiver = JsonSerializer.Deserialize(await Console.In.ReadLineAsync(deadline.Token) ?? "", ScannerJson.Default.FmdxReceiver);
+        if (receiver == null || receiver.Name.Length is < 1 or > 180 ||
+            !PublicNetwork.TryUrl(receiver.Address.AbsoluteUri, null, out var receiverURL) ||
+            receiverURL.Scheme != Uri.UriSchemeHttps || receiverURL.Query.Length != 0)
+            return 2;
+        if (args[0] == "--fm-guest-access")
+        {
+            var access = await FmdxTuner.ReadGuestAccessAsync(fmClient, receiver, deadline.Token);
+            Console.WriteLine(access.ToString().ToLowerInvariant());
+            return 0;
+        }
+        using var buffered = await FmdxAudio.OpenAsync(receiver, deadline.Token);
+        await buffered.PrimeAsync(deadline.Token);
+        using var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
+            token => FmdxTuner.TitleAsync(fmClient, receiver, token), buffered);
+        Console.WriteLine(relay.Address.AbsoluteUri);
+        while (await Console.In.ReadLineAsync() is { } command)
+        {
+            if (command == "playing")
+            {
+                Console.WriteLine(relay.IsPlaying ? "yes" : "no");
+                continue;
+            }
+            if (!relay.IsPlaying)
+            {
+                Console.WriteLine("error Play this receiver to tune it.");
+                continue;
+            }
+            using var tuningDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            try
+            {
+                if (command == "current")
+                {
+                    await FmdxTuner.EnsureTuningAllowedAsync(fmClient, receiver, tuningDeadline.Token);
+                    var current = await FmdxTuner.CurrentAsync(fmClient, receiver, tuningDeadline.Token);
+                    Console.WriteLine(FormattableString.Invariant($"frequency {current:0.###}"));
+                }
+                else if (command == "frequency")
+                {
+                    var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
+                    Console.WriteLine(state is { } reported
+                        ? FormattableString.Invariant($"frequency {reported.Frequency:0.###}\t{reported.StationName}") : "error Frequency unavailable.");
+                }
+                else if (command.StartsWith("tune ", StringComparison.Ordinal) &&
+                    FmdxTuner.TryFrequency(command[5..], out var mhz) &&
+                    await FmdxTuner.TuneAsync(fmClient, receiver, mhz, () => relay.IsPlaying, tuningDeadline.Token))
+                    Console.WriteLine(FormattableString.Invariant($"frequency {mhz:0.###}"));
+                else
+                    Console.WriteLine("error The receiver did not confirm tuning.");
+            }
+            catch (InvalidDataException error) { Console.WriteLine("error " + error.Message); }
+            catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException or
+                System.Net.WebSockets.WebSocketException or JsonException)
+            {
+                Console.WriteLine("error The receiver did not confirm tuning.");
+            }
+        }
+        return 0;
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or
+        OperationCanceledException or JsonException or System.Net.WebSockets.WebSocketException)
+    {
+        Console.Error.WriteLine("The public FM receiver did not respond.");
+        return 9;
+    }
+}
+
 if (args is ["--sync-favourites", var folder])
 {
     SharedSyncReply reply;
@@ -193,4 +272,6 @@ internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable
 [JsonSerializable(typeof(SharedSyncRequest))]
 [JsonSerializable(typeof(SharedSyncReply))]
 [JsonSerializable(typeof(Station[]))]
+[JsonSerializable(typeof(FmdxReceiver))]
+[JsonSerializable(typeof(FmdxReceiver[]))]
 internal sealed partial class ScannerJson : JsonSerializerContext;

@@ -206,6 +206,7 @@ internal sealed partial class MainWindow
             return true;
         }
         closing = true;
+        StopFM();
         updateOperation?.Cancel();
         RememberLastResults();
         scan?.Cancel();
@@ -443,6 +444,7 @@ internal sealed partial class MainWindow
         Enable("find", idle);
         Enable("find-directory", idle);
         Enable("browse-genres", idle);
+        Enable("browse-fm", idle);
         browseGenres.Sensitive = idle;
         Enable("find-browser", idle);
         Enable("clear-history", idle && history.Length != 0);
@@ -502,17 +504,22 @@ internal sealed partial class MainWindow
             _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
-    private void ShowGenres() => _ = Modal(async () =>
+    private void ShowGenres() => _ = ShowGenresAsync();
+
+    private async Task ShowGenresAsync()
     {
-        if (!CanSearch || closing) return;
-        var focused = Window.GetFocus();
-        if (await Dialogs.BrowseGenresAsync(Window, OpenManual) is { } genre)
+        (string? Genre, bool BrowseReceivers)? choice = null;
+        await Modal(async () =>
         {
-            browseGenres.GrabFocus();
-            _ = FindAsync(SearchMethod.Directory, newInput: genre);
-        }
-        else focused?.GrabFocus();
-    });
+            if (!CanSearch || closing) return;
+            var focused = Window.GetFocus();
+            choice = await Dialogs.BrowseGenresAsync(Window, OpenManual);
+            if (choice != null) browseGenres.GrabFocus();
+            else focused?.GrabFocus();
+        });
+        if (choice is { BrowseReceivers: true }) BrowseFM();
+        else if (choice?.Genre is { } genre) _ = FindAsync(SearchMethod.Directory, newInput: genre);
+    }
 
     private async Task<PodcastShow?> PickPodcast(IReadOnlyList<PodcastShow> shows, PodcastShow? current)
     {
@@ -536,6 +543,13 @@ internal sealed partial class MainWindow
         bool refreshing = refreshInput != null;
         bool keepResults = refreshing || selectedPodcast != null;
         var searchText = refreshInput ?? newInput ?? urlEntry.GetText();
+        if (selectedPodcast == null && PublicNetwork.TryInput(searchText, out var fmAddress) &&
+            fmAddress.IdnHost is "fmdx.org" or "www.fmdx.org" or "servers.fmdx.org" &&
+            fmAddress.AbsolutePath == "/" && fmAddress.Query.Length == 0)
+        {
+            BrowseFM();
+            return;
+        }
         var requestedMethod = mode;
         bool nameInput = SearchSequence.CanSearchStation(searchText);
         bool hasAddress = PublicNetwork.TryInput(searchText, out _) && !nameInput;
@@ -1037,6 +1051,7 @@ internal sealed partial class MainWindow
                 throw;
             }
             if (playlist != null) ScheduleHandoffCleanup();
+            StopFM();
             if (selection.Length == 1) lastPlayed = selection[0].Url;
             SetStatus(random ? $"Sent {selection[0].Name} to {player.Name}." :
                 selection.Length == 1 ? "Sent to " + player.Name + "." : $"Sent {selection.Length} tracks to {player.Name}.");

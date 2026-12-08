@@ -98,6 +98,19 @@ internal static class Players
         start.ArgumentList.Add(target);
         return start;
     }
+
+    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay)
+    {
+        var start = new ProcessStartInfo(player.Executable) { UseShellExecute = false };
+        if (player.Kind == PlayerChoice.Custom) start.WorkingDirectory = Path.GetDirectoryName(player.Executable)!;
+        if (player.Kind == PlayerChoice.Mpv)
+        {
+            start.ArgumentList.Add("--player-operation-mode=pseudo-gui");
+            start.ArgumentList.Add("--");
+        }
+        start.ArgumentList.Add(relay.Address.AbsoluteUri);
+        return start;
+    }
 }
 
 internal static class Handoff

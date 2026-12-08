@@ -1,0 +1,236 @@
+#if !STREAMSIFT_WINDOWS7
+namespace StreamSift;
+
+internal sealed partial class MainForm
+{
+    private readonly FmdxCatalogue fmdxCatalogue = new();
+    private readonly FmdxGuestChecks fmAccess = new();
+    private CancellationTokenSource? fmdxLoad;
+    private CancellationTokenSource? fmdxTune;
+    private CancellationTokenSource? fmdxPlay;
+    private FmdxRelay? fmdxRelay;
+    private FmdxRelay? pendingFmRelay;
+    private FmdxReceiver? playingReceiver;
+    private int fmdxStepKhz = FmdxTuner.DefaultStepKHz;
+    private readonly ToolStripMenuItem tuneFmCommand;
+    private event Action? fmPlaybackChanged;
+
+    private enum RelayUpdate { Playing, Stopped, Failed }
+
+    private FmdxRelay? PlayingRelay(FmdxReceiver receiver) =>
+        playingReceiver?.Address == receiver.Address && fmdxRelay is { IsPlaying: true } relay ? relay : null;
+
+    private bool CanTuneReceiver(FmdxReceiver receiver) => PlayingRelay(receiver) != null && fmAccess.CanTune(receiver);
+
+    private void RefreshFmTuning()
+    {
+        if (!closing && playingReceiver is { } receiver && PlayingRelay(receiver) != null)
+            _ = fmAccess.CheckAsync(client, receiver, CancellationToken.None, RefreshFmTuning);
+        tuneFmCommand.Enabled = !closing && fmdxTune == null && playingReceiver is { } current && CanTuneReceiver(current);
+        fmPlaybackChanged?.Invoke();
+    }
+
+    private void StopFmReceiver()
+    {
+        playingReceiver = null;
+        fmdxTune?.Cancel();
+        fmdxPlay?.Cancel();
+        pendingFmRelay?.Dispose();
+        pendingFmRelay = null;
+        fmdxRelay?.Dispose();
+        fmdxRelay = null;
+        RefreshFmTuning();
+    }
+
+    private async Task BrowseFmReceiversAsync()
+    {
+        if (scan != null || updateCheck != null || fmdxLoad != null || closing) return;
+        FmdxReceiver[] receivers;
+        using (var request = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+        {
+            fmdxLoad = request;
+            SetStatus("Loading public FM receivers…");
+            try { receivers = await fmdxCatalogue.GetAsync(client, request.Token); }
+            catch (Exception e) when (e is OperationCanceledException or HttpRequestException or
+                IOException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                if (!closing && !IsDisposed)
+                    ShowText("FM receivers", "StreamSift could not read the FMDX receiver list. Try again shortly.");
+                return;
+            }
+            finally { fmdxLoad = null; }
+        }
+
+        if (closing || IsDisposed || scan != null || updateCheck != null) return;
+        SetStatus($"{receivers.Length} public FM receivers listed.");
+        using var dialog = ResultDialog.FmReceiverPicker(receivers, OpenManual, PlayFmReceiver, TuneFmReceiverAsync,
+            CanTuneReceiver, out Action refreshTuning, fmAccess.Access,
+            (selection, token) => fmAccess.CheckAsync(client, selection, token, RefreshFmTuning),
+            () => playingReceiver?.Address);
+        fmPlaybackChanged += refreshTuning;
+        try { dialog.ShowDialog(this); }
+        finally { fmPlaybackChanged -= refreshTuning; }
+    }
+
+    private async void PlayFmReceiver(ResultDialog picker, FmdxReceiver receiver, Action<string> report)
+    {
+        var player = StreamPreview.FindPlayer(preferences.MediaPlayer, preferences.CustomPlayerPath);
+        if (player == null || player.ShellPlaylist)
+        {
+            ShowText("Play FM receiver", "Choose a media player such as Foobar2000 or VLC in Preferences, then try again.", picker);
+            return;
+        }
+        fmdxPlay?.Cancel();
+        pendingFmRelay?.Dispose();
+        pendingFmRelay = null;
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        fmdxPlay = request;
+        FmdxAudioStream? primed = null;
+        void Status(string message)
+        {
+            SetStatus(message);
+            report(message);
+        }
+        try
+        {
+            Status($"Buffering {receiver.Name}…");
+            primed = await FmdxAudio.OpenAsync(receiver, request.Token);
+            await primed.PrimeAsync(request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            if (closing || IsDisposed || fmdxPlay != request) return;
+
+            FmdxRelay? next = null;
+            IProgress<RelayUpdate> playback = new Progress<RelayUpdate>(update =>
+            {
+                if (closing || IsDisposed || next == null) return;
+                if (ReferenceEquals(pendingFmRelay, next))
+                {
+                    if (update == RelayUpdate.Stopped) return;
+                    pendingFmRelay = null;
+                    if (update == RelayUpdate.Playing)
+                    {
+                        fmdxRelay?.Dispose();
+                        fmdxRelay = next;
+                        playingReceiver = receiver;
+                        RefreshFmTuning();
+                        Status($"Playing {receiver.Name} through {player.Name}.");
+                    }
+                    else
+                    {
+                        next.Dispose();
+                        Status($"{player.Name} did not start receiving audio from {receiver.Name}.");
+                    }
+                }
+                else if (ReferenceEquals(fmdxRelay, next))
+                {
+                    RefreshFmTuning();
+                    if (update == RelayUpdate.Failed)
+                        Status($"Could not receive audio from {receiver.Name}. Try another FM receiver.");
+                }
+            });
+            next = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => playback.Report(RelayUpdate.Failed),
+                receiver.Name, token => FmdxTuner.TitleAsync(client, receiver, token), primed,
+                playing => playback.Report(playing ? RelayUpdate.Playing : RelayUpdate.Stopped));
+            primed = null;
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(StreamPreview.ReceiverCommand(player, next));
+                if (process == null) throw new IOException(player.Name + " could not start.");
+            }
+            catch
+            {
+                next.Dispose();
+                throw;
+            }
+            pendingFmRelay = next;
+            Status($"Sent {receiver.Name} to {player.Name}.");
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or InvalidDataException or
+            HttpRequestException or System.Net.Sockets.SocketException or System.Net.WebSockets.WebSocketException or
+            System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            if (!closing && !IsDisposed && fmdxPlay == request)
+                Status($"Could not start {receiver.Name}. Try another receiver.");
+        }
+        finally
+        {
+            primed?.Dispose();
+            if (fmdxPlay == request) fmdxPlay = null;
+        }
+    }
+
+    private Task TuneFmReceiverAsync() => playingReceiver is { } receiver
+        ? TuneFmReceiverAsync(this, receiver, message => SetStatus(message))
+        : Task.CompletedTask;
+
+    private async Task TuneFmReceiverAsync(Form owner, FmdxReceiver receiver, Action<string> report)
+    {
+        if (fmdxTune != null || closing || !fmAccess.CanTune(receiver) || PlayingRelay(receiver) is not { } relay) return;
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        ResultDialog? tuneDialog = null;
+        void OwnerClosed(object? sender, FormClosedEventArgs e) => request.Cancel();
+        bool StillPlaying() => ReferenceEquals(PlayingRelay(receiver), relay);
+        void PlaybackChanged()
+        {
+            if (StillPlaying()) return;
+            request.Cancel();
+            if (tuneDialog is { Visible: true }) tuneDialog.Close();
+        }
+        fmdxTune = request;
+        owner.FormClosed += OwnerClosed;
+        fmPlaybackChanged += PlaybackChanged;
+        tuneFmCommand.Enabled = false;
+        try
+        {
+            await FmdxTuner.EnsureTuningAllowedAsync(client, receiver, request.Token);
+            decimal frequency = await FmdxTuner.CurrentAsync(client, receiver, request.Token);
+            if (closing || IsDisposed || owner.IsDisposed || !StillPlaying()) return;
+
+            request.CancelAfter(Timeout.InfiniteTimeSpan);
+            async Task<(string Message, bool Confirmed)> Apply(decimal target)
+            {
+                using var command = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
+                command.CancelAfter(TimeSpan.FromSeconds(8));
+                string message;
+                bool confirmed = false;
+                try
+                {
+                    confirmed = await FmdxTuner.TuneAsync(client, receiver, target, () => relay.IsPlaying, command.Token);
+                    message = confirmed ? $"{receiver.Name} is tuned to {target:0.###} MHz." :
+                        $"{receiver.Name} did not confirm the frequency change.";
+                }
+                catch (InvalidDataException error) { message = error.Message; }
+                catch (Exception error) when (error is OperationCanceledException or HttpRequestException or
+                    IOException or System.Text.Json.JsonException or System.Net.WebSockets.WebSocketException or ObjectDisposedException)
+                {
+                    message = "The receiver did not confirm the frequency change.";
+                }
+                if (!request.IsCancellationRequested && !closing && !IsDisposed && !owner.IsDisposed) report(message);
+                return (message, confirmed);
+            }
+            using var picker = ResultDialog.TuneFmReceiver(receiver, frequency, OpenManual, fmdxStepKhz,
+                value => fmdxStepKhz = value, Apply, token => FmdxTuner.ReadLiveStateAsync(client, receiver, token));
+            tuneDialog = picker;
+            picker.ShowDialog(owner);
+            request.Cancel();
+        }
+        catch (InvalidDataException error)
+        {
+            if (!closing && !IsDisposed && !owner.IsDisposed && StillPlaying()) ShowText("Tune FM receiver", error.Message, owner);
+        }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException or
+            IOException or System.Text.Json.JsonException or System.Net.WebSockets.WebSocketException)
+        {
+            if (!closing && !IsDisposed && !owner.IsDisposed && StillPlaying())
+                ShowText("Tune FM receiver", "The receiver did not confirm the frequency change.", owner);
+        }
+        finally
+        {
+            owner.FormClosed -= OwnerClosed;
+            fmPlaybackChanged -= PlaybackChanged;
+            fmdxTune = null;
+            if (!IsDisposed) RefreshFmTuning();
+        }
+    }
+}
+#endif

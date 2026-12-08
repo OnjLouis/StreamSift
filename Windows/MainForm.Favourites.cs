@@ -171,8 +171,7 @@ internal sealed partial class MainForm
         string count = $"{selected.Length} {(selected.Length == 1 ? "favourite" : "favourites")}";
         using var dialog = new TextDialog("Remove Selected Favourites", $"Remove {count} {scope}?" +
             (group == null ? "" : " Copies in other playlists will stay there."),
-            primaryAction: "&Remove", closeCaption: "&Cancel");
-        dialog.AcceptButton = dialog.CancelButton;
+            primaryAction: "&Remove", closeCaption: "Cancel");
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         SafeAction(() =>
         {
@@ -191,8 +190,7 @@ internal sealed partial class MainForm
     {
         var dialog = new TextDialog("Delete Playlist",
             $"Delete “{name}” and its {count} {(count == 1 ? "favourite" : "favourites")}? Entries in other playlists will stay there.",
-            primaryAction: "&Yes", closeCaption: "&No");
-        dialog.AcceptButton = dialog.CancelButton;
+            primaryAction: "&Yes", closeCaption: "No");
         return dialog;
     }
 
@@ -394,10 +392,8 @@ internal sealed partial class MainForm
                 if (showingFavourites && status.Text != notice) SetStatus(notice);
                 return;
             }
-            var choice = MessageBox.Show(parent.Visible && !parent.IsDisposed ? parent : this,
-                "Favourites changed on both devices. Merge the copies to keep entries from both? For entries in both copies, this PC’s names and order take priority. An entry deleted on only one device may return.",
-                "Shared Favourites", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-            if (choice == DialogResult.Yes)
+            using var confirmation = ConfirmFavouriteMerge();
+            if (confirmation.ShowDialog(parent.Visible && !parent.IsDisposed ? parent : this) == DialogResult.OK)
             {
                 syncingFavourites = false;
                 await SyncSharedFavourites(parent, feedback, merge: true);
@@ -415,6 +411,10 @@ internal sealed partial class MainForm
             if (!closing && !IsDisposed) UpdateSelection();
         }
     }
+
+    internal static TextDialog ConfirmFavouriteMerge() => new("Shared Favourites",
+        "Favourites changed on both devices. Merge the copies to keep entries from both? For entries in both copies, this PC’s names and order take priority. An entry deleted on only one device may return.",
+        primaryAction: "&Yes", closeCaption: "No");
 
     private void ReportSharedFavourites(Form parent, string message)
     {

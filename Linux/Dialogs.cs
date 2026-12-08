@@ -191,10 +191,10 @@ internal static class Dialogs
     internal static string ShowLabel(PodcastShow show) =>
         show.Publisher is { Length: > 0 } publisher ? $"{show.Title}, {publisher}" : show.Title;
 
-    internal static Task<string?> BrowseGenresAsync(Gtk.Window owner, Action openManual)
+    internal static Task<(string? Genre, bool BrowseReceivers)?> BrowseGenresAsync(Gtk.Window owner, Action openManual)
     {
         const string hint = "Type to narrow the list, then Tab to Genres and use the arrow keys. Enter searches for live radio in the selected genre. Escape closes the picker.";
-        var dialog = new ModalDialog<string?>(owner, "Browse Genres", 480);
+        var dialog = new ModalDialog<(string?, bool)?>(owner, "Browse Genres", 480);
         var filter = Gtk.Entry.New();
         filter.ActivatesDefault = true;
         var list = Gtk.ListBox.New();
@@ -203,18 +203,19 @@ internal static class Dialogs
         scroller.SetChild(list);
         scroller.SetSizeRequest(-1, 240);
         scroller.Vexpand = true;
-        dialog.Content.Append(ModalDialog<string?>.Caption("_Filter genres:", filter));
+        dialog.Content.Append(ModalDialog<(string?, bool)?>.Caption("_Filter genres:", filter));
         dialog.Content.Append(filter);
-        dialog.Content.Append(ModalDialog<string?>.Caption("_Genres:", list));
+        dialog.Content.Append(ModalDialog<(string?, bool)?>.Caption("_Genres:", list));
         dialog.Content.Append(scroller);
         string[] matches = [];
         void Search()
         {
             if (list.GetSelectedRow() is { } row && row.GetIndex() is var index && index >= 0 && index < matches.Length)
-                dialog.Finish(matches[index]);
+                dialog.Finish((matches[index], false));
         }
         list.OnRowActivated += (_, _) => Search();
         var search = dialog.AddButton("_Search", Search, isDefault: true);
+        dialog.AddButton("FM _Receivers", () => dialog.Finish((null, true)));
         void Filter()
         {
             var input = filter.GetText().Trim();

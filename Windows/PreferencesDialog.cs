@@ -57,7 +57,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         general.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         general.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var playerLabel = new Label { Text = "&Media player:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 2 };
-        var label = new Label { Text = "&Folder:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 0 };
+        var label = new Label { Text = "Folder:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 0 };
         sounds.TabIndex = 0;
         fallback.TabIndex = 1;
         player.TabIndex = 3;
@@ -108,8 +108,11 @@ internal sealed class PreferencesDialog : AppearanceForm
         updateTab.Controls.Add(updateOptions);
         tabs.TabPages.AddRange([generalTab, playlistsTab, updateTab]);
 
-        var ok = new Button { Text = "&OK", AutoSize = true, TabIndex = 0 };
-        var cancel = new Button { Text = "&Cancel", AutoSize = true, TabIndex = 1, DialogResult = DialogResult.Cancel };
+        var ok = new ShortcutButton { Text = "OK", ShortcutText = "Enter", AutoSize = true, TabIndex = 0 };
+        var cancel = new ShortcutButton
+        {
+            Text = "Cancel", ShortcutText = "Esc", AutoSize = true, TabIndex = 1, DialogResult = DialogResult.Cancel
+        };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, TabIndex = 1, WrapContents = false };
         buttons.Controls.AddRange([ok, cancel]);
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new(10) };
@@ -221,7 +224,8 @@ internal sealed class PreferencesDialog : AppearanceForm
         appearance.Items.Cast<string>().SequenceEqual(["System", "Light", "Dark"]) &&
         appearance.SelectedItem as string == Value.Appearance.ToString() &&
         appearance.Parent?.GetNextControl(appearance.Parent.Controls.Cast<Control>().Single(c => c.Text == "&Appearance:"), true) == appearance &&
-        AcceptButton is Button { Text: "&OK" } && CancelButton is Button { Text: "&Cancel" } && CheckCustomSelection();
+        AcceptButton is ShortcutButton { Text: "OK", ShortcutText: "Enter" } &&
+        CancelButton is ShortcutButton { Text: "Cancel", ShortcutText: "Esc" } && CheckCustomSelection();
 
     private bool CheckCustomSelection()
     {

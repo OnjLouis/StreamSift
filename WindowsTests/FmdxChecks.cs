@@ -1,0 +1,106 @@
+#if NET7_0_OR_GREATER
+using System.Net;
+using System.Net.WebSockets;
+using StreamSift;
+
+internal static class FmdxChecks
+{
+    internal static async Task Run(Action<bool, string> check)
+    {
+        var receivers = FmdxCatalogue.Read("""
+            {"dataset":[
+              {"status":1,"name":" Hörne Receiver ","city":"Winchester","country":"gb","countryName":"United Kingdom","url":"https://dx.example.org/receiver"},
+              {"status":1,"name":"Duplicate","url":"https://dx.example.org/receiver/"},
+              {"status":2,"name":"Locked","url":"https://locked.example.org/"},
+              {"status":0,"name":"Offline","url":"https://offline.example.org/"},
+              {"status":1,"name":"Unsafe","url":"https://192.168.1.5/"},
+              {"status":1,"name":"HTTP","url":"http://dx.example.org/"},
+              {"status":1,"name":"Token","url":"https://dx.example.org/?key=value"},
+              {"status":1,"name":"Bad","url":"https://bad.example.org/","city":7}
+            ]}
+            """u8.ToArray());
+        check(receivers.Length == 2, "FMDX keeps distinct public HTTPS receivers and rejects locked, offline and unsafe entries.");
+        var chosen = receivers.Single(receiver => receiver.City == "Winchester");
+        check(chosen.ToString() == "Hörne Receiver, Winchester, GB" &&
+            chosen.Address.AbsolutePath == "/receiver/" && chosen.Matches("horne gb") &&
+            chosen.Matches("United Kingdom") && !chosen.Matches("London"),
+            "FMDX receiver text, subpath and accent-insensitive search.");
+        check(FmdxTuner.TryFrequency("99.95", out var frequency) && FmdxTuner.TuneCommand(frequency) == "T99950" &&
+            !FmdxTuner.TryFrequency("99.9999", out _) && !FmdxTuner.TryFrequency("109.9", out _) &&
+            !FmdxTuner.TryFrequency("99.9\nwL0", out _),
+            "FMDX tuning uses a single bounded FM frequency in integer kilohertz.");
+        using var open = new HttpClient(new ReceiverPage(locked: false));
+        await FmdxTuner.EnsureTuningAllowedAsync(open, chosen, CancellationToken.None);
+        using var locked = new HttpClient(new ReceiverPage(locked: true));
+        var rejected = false;
+        try { await FmdxTuner.EnsureTuningAllowedAsync(locked, chosen, CancellationToken.None); }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected, "FMDX tuning honours a receiver's visible lock.");
+        bool inactiveTuneRejected = false;
+        try { await FmdxTuner.TuneAsync(locked, chosen, 99.9m, () => false, CancellationToken.None); }
+        catch (InvalidDataException error) { inactiveTuneRejected = error.Message == FmdxTuner.PlayToTune; }
+        check(inactiveTuneRejected, "FMDX tuning rejects an inactive relay before checking the receiver.");
+
+        int opened = 0;
+        byte[] audio = [0xff, 0xfb, 0x90, 0x64];
+        using var relay = new FmdxRelay(_ =>
+        {
+            Interlocked.Increment(ref opened);
+            byte[] frames = [0x82, 0x04, .. audio, 0x88, 0x02, 0x03, 0xe8];
+            return Task.FromResult(new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(frames),
+                isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero)));
+        }, () => throw new InvalidOperationException("The synthetic audio source should open."));
+        using var player = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
+        using var head = await player.SendAsync(new HttpRequestMessage(HttpMethod.Head, relay.Address));
+        using var invalid = await player.GetAsync(new Uri(relay.Address, "/other.mp3"));
+        check(head.Content.Headers.ContentType?.MediaType == "audio/mpeg" && invalid.StatusCode == HttpStatusCode.NotFound &&
+            Volatile.Read(ref opened) == 0, "Receiver relay authenticates the path and HEAD does not open audio.");
+        var downloaded = await player.GetByteArrayAsync(relay.Address);
+        check(downloaded.SequenceEqual(audio) && Volatile.Read(ref opened) == 1, "Receiver relay writes WebSocket binary data as HTTP audio.");
+        var launch = StreamPreview.ReceiverCommand(new StreamPreview.Player("foobar2000.exe", PlayerChoice.Foobar2000), relay);
+        check(relay.Address.IsLoopback && !launch.UseShellExecute &&
+            launch.ArgumentList.SequenceEqual(new[] { "/immediate", relay.Address.AbsoluteUri }),
+            "Foobar receives the temporary loopback stream through the standard argument list.");
+
+        int length = FmdxRelay.MetadataInterval + 16;
+        byte[] incoming = [0x82, 0x7e, (byte)(length >> 8), (byte)(length & 255),
+            .. new byte[length], 0x88, 0x02, 0x03, 0xe8];
+        var buffered = new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(incoming),
+            isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero));
+        await buffered.PrimeAsync(CancellationToken.None);
+        var playback = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+        using var titledRelay = new FmdxRelay(_ => throw new InvalidOperationException("A primed socket should be reused."),
+            () => throw new InvalidOperationException("The synthetic audio source should open."),
+            "Cheltenham FM", _ => Task.FromResult<string?>("Radio name — Current title"), buffered, playback.Enqueue);
+        check(!titledRelay.IsPlaying && playback.IsEmpty, "Buffering does not report playback before the player requests audio.");
+        using var wantsMetadata = new HttpRequestMessage(HttpMethod.Get, titledRelay.Address);
+        wantsMetadata.Headers.TryAddWithoutValidation("Icy-MetaData", "1");
+        using var named = await player.SendAsync(wantsMetadata);
+        var frames = await named.Content.ReadAsByteArrayAsync();
+        int start = FmdxRelay.MetadataInterval;
+        int titleLength = frames[start] * 16;
+        var title = System.Text.Encoding.UTF8.GetString(frames, start + 1, titleLength).TrimEnd('\0');
+        check(named.Headers.GetValues("icy-name").Single() == "Cheltenham FM" &&
+            named.Headers.GetValues("icy-metaint").Single() == FmdxRelay.MetadataInterval.ToString() &&
+            title == "StreamTitle='Radio name — Current title';" &&
+            frames.Length == start + 1 + titleLength + 16,
+            "FMDX delivers the primed audio, receiver name and negotiated ICY title without losing audio bytes.");
+        check(playback.SequenceEqual(new[] { true, false }) && !titledRelay.IsPlaying,
+            "FMDX enables tuning only between the first audio write and the end of delivery.");
+    }
+
+    private sealed class ReceiverPage(bool locked) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    <script src="js/3las/3las.js"></script>
+                    <button class="playbutton">Play</button>
+                    <input id="commandinput">
+                    """ + (locked ? """<div class="tuner-status">Locked</div>""" : ""),
+                    System.Text.Encoding.UTF8, "text/html")
+            });
+    }
+}
+#endif
