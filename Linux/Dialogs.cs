@@ -316,7 +316,8 @@ internal static class Dialogs
         playlists.Attach(browse, 1, 1, 1, 1);
         playlists.Attach(defaults, 1, 2, 1, 1);
         var sync = Gtk.Button.NewWithMnemonic("_Sync Favourites Now");
-        browse.SetTooltipText("Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately.");
+        browse.SetTooltipText("Choose a shared folder for saved playlists and automatic favourites sync.");
+        defaults.SetTooltipText("Use the default folder and turn off automatic favourites sync.");
         sync.SetTooltipText("Exchange changes with other devices using the shared folder.");
         playlists.Attach(sync, 1, 3, 1, 1);
         tabs.AppendPage(playlists, Gtk.Label.New("Playlists and Favourites"));

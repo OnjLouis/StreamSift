@@ -102,6 +102,18 @@ enum Favourites {
         return previous.isEmpty ? [] : [FavouriteGroup(key: "", stations: previous)]
     }
 
+    static func requireReadableLibrary(in defaults: UserDefaults) throws {
+        if let groups = defaults.object(forKey: groupKey) {
+            guard let data = groups as? Data else { throw FavouriteError.unreadableLibrary }
+            _ = try decodeGroups(data)
+        } else if let legacy = defaults.object(forKey: key) {
+            guard let data = legacy as? Data, data.count <= maxBytes,
+                  (try? JSONDecoder().decode([Station].self, from: data)) != nil else {
+                throw FavouriteError.unreadableLibrary
+            }
+        }
+    }
+
     static func saveGroups(_ groups: [FavouriteGroup], to defaults: UserDefaults) throws {
         if let data = defaults.data(forKey: groupKey) { _ = try decodeGroups(data) }
         let data = try JSONEncoder().encode(groups)

@@ -1717,7 +1717,7 @@ internal sealed partial class MainForm : AppearanceForm
             exportFavouritesCommand.Enabled && randomCommand.Enabled &&
             status.Text.EndsWith("Press Escape to return to search results.", StringComparison.Ordinal) &&
             showFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.B);
-        favourites.SetSharedFolder(new(Path.GetTempPath(), null));
+        favourites.SetSharedFolder(new(Path.GetTempPath(), null, Automatic: false));
         UpdateSelection();
         if (!refreshCommand.Enabled || refreshCommand.Text != "R&efresh Favourites") return 25;
         ok &= CheckToolStripMenus(MainMenuStrip.Items, "Favourites view");

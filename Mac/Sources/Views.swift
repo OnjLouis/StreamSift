@@ -336,7 +336,7 @@ final class StreamTable: NSTableView {
     private let manual: () -> Void
     private let soundsHint = "Play sounds when a search starts, succeeds or fails."
     private let fallbackHint = "If the chosen method finds no playable stream or cannot finish, try the other methods. This can start a temporary browser and check the public directory. Escape cancels the whole search."
-    private let folderHint = "Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately."
+    private let folderHint = "Choose a shared folder for saved playlists and automatic favourites sync."
     private let playerHint = "Choose what plays a result when you press Return. Automatic uses your default playlist app when available. Use Choose Player to find an application manually."
     private let updateHint = "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless silent installation is enabled. Press Shift+F1 to check whenever you want."
     private let silentUpdateHint = "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks."
@@ -394,7 +394,7 @@ final class StreamTable: NSTableView {
         let browse = NSButton(title: "Choose Playlists and Favourites Folder...", target: self, action: #selector(browseFolder))
         let reset = NSButton(title: "Use Default Folder", target: self, action: #selector(defaultFolder))
         label("Choose Playlists and Favourites Folder", for: browse, hint: folderHint)
-        label("Use Default Folder", for: reset, hint: "Use the StreamSift folder inside Music.")
+        label("Use Default Folder", for: reset, hint: "Use the StreamSift folder inside Music and turn off automatic favourites sync.")
         let folderLabel = NSTextField(labelWithString: "Folder:")
         folderLabel.setAccessibilityServesAsTitleForUIElements([folder])
         let row = NSStackView(views: [folderLabel, folder])

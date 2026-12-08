@@ -11,6 +11,18 @@ func selfTest() throws {
                 RadioGenreCatalog.filtered("dub").contains("Dubstep") && RadioGenreCatalog.filtered("unknown genre").isEmpty,
                 "The desktop picker filters the full bundled genre catalogue")
 
+    let savedReceiver = Station(name: "Saved FM", url: "https://Radio.Example:443/subpath", format: FMReceiver.mediaFormat,
+                                bitrate: nil, foundOn: "https://radio.example/")
+    let receiver = FMReceiver(name: "Public FM", city: "", country: "", countryName: "",
+                              address: URL(string: "https://radio.example/subpath/")!)
+    let fallbackReceiver = FMReceiver(name: "Previous selection", city: "", country: "", countryName: "",
+                                      address: URL(string: "https://other.example/")!)
+    let savedAddress = FMReceiver.from(savedReceiver)?.address
+    try require(savedAddress == receiver.address &&
+                FMReceiver.preferredIndex(in: [fallbackReceiver, receiver], playing: savedAddress, fallback: fallbackReceiver.address) == 1 &&
+                FMReceiver.preferredIndex(in: [fallbackReceiver], playing: savedAddress, fallback: fallbackReceiver.address) == 0,
+                "The FM picker reveals a playing favourite by its canonical address within the current filter")
+
     guard let failureData = SearchCompletionCue.failureData else { throw UpdateFailure.invalid("Missing failure cue") }
     try require(failureData.count == 18462 && NSSound(data: failureData) != nil, "Failure cue decodes as a sound")
     try require(SearchCompletionCue.select(verifiedStreams: 0, enabled: true, cancelled: false) == .failure &&

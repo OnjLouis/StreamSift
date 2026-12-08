@@ -37,6 +37,7 @@ import UniformTypeIdentifiers
     private var resultView = ResultView()
     private var resultQuery = ""
     private lazy var favouriteGroups = Favourites.readGroups(from: defaults)
+    private lazy var readableFavouriteLibrary = (try? Favourites.requireReadableLibrary(in: defaults)) != nil
     private var favouritePlaylist: String?
     private var rebuildingPlaylists = false
     private var showingFavourites = false
@@ -65,6 +66,7 @@ import UniformTypeIdentifiers
     private let sharedFolderBookmarkKey = "SharedFavouritesFolderBookmark"
     private let sharedFolderPathKey = "SharedFavouritesFolderPath"
     private let sharedFolderCheckpointKey = "SharedFavouritesFolderCheckpoint"
+    private let automaticFavouriteSyncKey = "AutomaticFavouriteSync"
     private var lastSearch: (input: String, mode: SearchMode)?
     private var podcastBrowse: (shows: [PodcastShow], selected: PodcastShow?, query: String)?
     private var names: [String] = []
@@ -1063,12 +1065,13 @@ import UniformTypeIdentifiers
         let picker = FMReceiverPicker(playReceiver: { [weak self] in self?.startFMPlayback($0) },
             tuneReceiver: { [weak self] in self?.showFMTuning($0, parent: $1) },
             canTune: { [weak self] in self?.canTuneFM($0) == true },
-            playing: { [weak self] in self?.fmPlaying == true ? self?.fmSession?.receiver.address : nil },
+            playing: { [weak self] in self?.playingFMAddress },
             guestAccess: { [weak self] in self?.currentFMGuestAccess($0) ?? .unknown },
             checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true },
             saveFavourite: { [weak self] in self?.saveFMFavourite($0) })
         fmPicker = picker
-        picker.present(on: window, restoring: fmPickerState) { [weak self, weak picker] in
+        picker.present(on: window, restoring: fmPickerState,
+                       pending: { [weak self] in self?.pendingFM?.receiver.address }) { [weak self, weak picker] in
             guard let self else { return }
             if let picker { fmPickerState = picker.state }
             fmPicker = nil
@@ -1090,24 +1093,27 @@ import UniformTypeIdentifiers
     }
 
     private func currentFMGuestAccess(_ receiver: FMReceiver) -> FMGuestAccess {
-        guard let cached = fmGuestAccess[receiver.address], cached.until > Date() else { return .unknown }
+        guard let cached = fmGuestAccess[receiver.addressIdentity], cached.until > Date() else { return .unknown }
         return cached.value
     }
 
     private func checkFMGuestAccess(_ receiver: FMReceiver) async -> Bool {
-        if let cached = fmGuestAccess[receiver.address], cached.until > Date() { return false }
-        guard fmGuestChecks.insert(receiver.address).inserted else { return false }
+        let address = receiver.addressIdentity
+        if let cached = fmGuestAccess[address], cached.until > Date() { return false }
+        guard fmGuestChecks.insert(address).inserted else { return false }
         fmPicker?.update()
         let result = await FMReceiverSession.guestAccess(receiver)
-        fmGuestAccess[receiver.address] = (result, Date().addingTimeInterval(result == .unknown ? 60 : 900))
-        fmGuestChecks.remove(receiver.address)
+        fmGuestAccess[address] = (result, Date().addingTimeInterval(result == .unknown ? 60 : 900))
+        fmGuestChecks.remove(address)
         fmPicker?.update()
         return true
     }
 
+    private var playingFMAddress: URL? { fmPlaying ? fmSession?.receiver.addressIdentity : nil }
+
     private func canTuneFM(_ receiver: FMReceiver) -> Bool {
-        fmPlaying && fmSession?.receiver.address == receiver.address &&
-            !fmGuestChecks.contains(receiver.address) && currentFMGuestAccess(receiver) != .denied
+        playingFMAddress == receiver.addressIdentity &&
+            !fmGuestChecks.contains(receiver.addressIdentity) && currentFMGuestAccess(receiver) != .denied
     }
 
     @objc private func tuneFMReceiver() {
@@ -1524,6 +1530,7 @@ extension StreamSiftApp {
         let favouriteStatus = playlistEntries.isEmpty ? "No favourites." : "Showing \(stations.count) of \(playlistEntries.count) favourites."
         setStatus(showingFavourites ? favouriteStatus + " Press Escape to return to search results." : searchStatus)
         window.makeFirstResponder(stations.isEmpty ? showingFavourites ? playlistTable : status : table)
+        if showingFavourites { checkSharedFavourites() }
     }
 
     private func refreshFavouritePlaylists() {
@@ -1573,6 +1580,7 @@ extension StreamSiftApp {
             }
             defaults.removeObject(forKey: sharedFolderBookmarkKey)
             defaults.set(folder.path, forKey: sharedFolderPathKey)
+            defaults.set(false, forKey: automaticFavouriteSyncKey)
             changed(folder)
             return
         }
@@ -1593,7 +1601,9 @@ extension StreamSiftApp {
                 }
                 self.defaults.set(path, forKey: self.sharedFolderPathKey)
                 self.defaults.set(bookmark, forKey: self.sharedFolderBookmarkKey)
+                self.defaults.set(true, forKey: self.automaticFavouriteSyncKey)
                 changed(folder)
+                DispatchQueue.main.async { self.checkSharedFavourites() }
             } catch { self.reportSharedFavourites(error.localizedDescription, on: parent) }
         }
     }
@@ -1605,13 +1615,24 @@ extension StreamSiftApp {
 
     @objc private func checkSharedFavourites() {
         guard !transferringFavourites, !syncingFavourites, window.attachedSheet == nil,
-              settings?.window.attachedSheet == nil, defaults.string(forKey: sharedFolderCheckpointKey) != nil else { return }
+              settings?.window.attachedSheet == nil,
+              let selectedPath = defaults.string(forKey: sharedFolderPathKey) else { return }
+        let automatic = defaults.object(forKey: automaticFavouriteSyncKey) as? Bool ??
+            (defaults.string(forKey: sharedFolderCheckpointKey) != nil ||
+             selectedPath != Preferences.defaultFolder.standardizedFileURL.path)
+        guard automatic else { return }
         syncSharedFavourites(on: window, feedback: .automatic)
     }
 
-    private func syncSharedFavourites(on parent: NSWindow, feedback: FavouriteSyncFeedback, merge: Bool = false) {
+    private func syncSharedFavourites(on parent: NSWindow, feedback: FavouriteSyncFeedback) {
         guard !syncingFavourites else {
             if feedback == .refresh { setStatus("Favourites are already syncing.") }
+            return
+        }
+        guard readableFavouriteLibrary else {
+            let message = FavouriteError.unreadableLibrary.localizedDescription
+            if feedback != .automatic { setStatus(message) }
+            if feedback == .settings { reportSharedFavourites(message, on: parent) }
             return
         }
         let bookmark = defaults.data(forKey: sharedFolderBookmarkKey)
@@ -1629,10 +1650,10 @@ extension StreamSiftApp {
                     if stale {
                         throw SharedFavouritesError.unavailable("Choose the folder again to renew access.")
                     }
-                    return try Favourites.sync(resolved, groups: local, checkpoint: checkpoint, merge: merge)
+                    return try Favourites.sync(resolved, groups: local, checkpoint: checkpoint, merge: true)
                 }
                 if folder == Preferences.defaultFolder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-                return try Favourites.sync(folder, groups: local, checkpoint: checkpoint, merge: merge)
+                return try Favourites.sync(folder, groups: local, checkpoint: checkpoint, merge: true)
             }
             DispatchQueue.main.async {
                 self.syncingFavourites = false
@@ -1646,27 +1667,8 @@ extension StreamSiftApp {
                     if let groups = synced.groups { try self.saveFavourites(groups) }
                     if savedCheckpoint != checkpoint { self.defaults.set(savedCheckpoint, forKey: self.sharedFolderCheckpointKey) }
                     let summary = synced.summary ?? "Favourites synced."
-                    if feedback != .automatic || (synced.groups != nil && self.showingFavourites) {
-                        self.setStatus(summary)
-                    }
+                    if feedback != .automatic { self.setStatus(summary) }
                     if feedback == .settings { self.reportSharedFavourites(summary, on: parent) }
-                } catch SharedFavouritesError.conflict {
-                    if feedback == .automatic {
-                        let notice = "Favourites changed on more than one device. Press Command+R to review."
-                        if self.showingFavourites && self.status.string != notice { self.setStatus(notice) }
-                        return
-                    }
-                    self.setStatus("Favourites changed on more than one device.")
-                    let alert = NSAlert()
-                    alert.messageText = "Favourites Changed on More Than One Device"
-                    alert.informativeText = "Merge the copies to keep entries from each device. Where an entry is in both copies, this Mac’s name and order take priority. A deleted entry may return."
-                    alert.addButton(withTitle: "Cancel")
-                    alert.addButton(withTitle: "Merge and Sync")
-                    alert.beginSheetModal(for: parent.isVisible ? parent : self.window) { response in
-                        if response == .alertSecondButtonReturn {
-                            self.syncSharedFavourites(on: parent, feedback: feedback, merge: true)
-                        }
-                    }
                 } catch {
                     if feedback != .automatic { self.setStatus(error.localizedDescription) }
                     if feedback == .settings { self.reportSharedFavourites(error.localizedDescription, on: parent) }

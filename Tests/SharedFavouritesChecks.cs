@@ -42,7 +42,39 @@ internal static class SharedFavouritesChecks
                 "Merging retains both independently added favourites.");
             Check(SharedFavouriteFolder.ReadCheckpoint(SharedFavouriteFolder.WriteCheckpoint(b.Checkpoint)) == b.Checkpoint,
                 "The device checkpoint can be restored after a restart.");
-            return 10;
+
+            var common = b;
+            var playlist = common.Groups.Single(group => group.Key == "Playlist");
+            var deletedRemotely = SharedFavouriteFolder.Sync(root, common.Groups.Where(group => group != playlist).ToArray(),
+                common.Checkpoint);
+            var addedLocally = SharedFavouriteFolder.Sync(root, [.. common.Groups, new("Keep", [second])],
+                common.Checkpoint, mergeConflicts: true);
+            Check(addedLocally.Groups.All(group => group.Key != "Playlist") &&
+                addedLocally.Groups.Single(group => group.Key == "Keep").Stations.SequenceEqual([second]),
+                "Concurrent additions do not resurrect a remotely deleted playlist.");
+            var receiver = SharedFavouriteFolder.Sync(root, deletedRemotely.Groups, deletedRemotely.Checkpoint);
+            Check(receiver.Checkpoint == addedLocally.Checkpoint, "Both devices converge after an automatic merge.");
+
+            string fork = Path.Combine(root, "offline");
+            const string history = "StreamSift Shared Favourites";
+            string forkHistory = Path.Combine(fork, history);
+            Directory.CreateDirectory(forkHistory);
+            foreach (string revision in Directory.EnumerateFiles(Path.Combine(root, history), "*.json"))
+                File.Copy(revision, Path.Combine(forkHistory, Path.GetFileName(revision)));
+            _ = SharedFavouriteFolder.Sync(root, addedLocally.Groups.Where(group => group.Key != "Keep").ToArray(),
+                addedLocally.Checkpoint);
+            var offline = SharedFavouriteFolder.Sync(fork, [.. addedLocally.Groups, new("Offline", [first])],
+                addedLocally.Checkpoint);
+            foreach (string revision in Directory.EnumerateFiles(forkHistory, "*.json")
+                         .Where(path => !File.Exists(Path.Combine(root, history, Path.GetFileName(path)))))
+                File.Copy(revision, Path.Combine(root, history, Path.GetFileName(revision)));
+            var reunited = SharedFavouriteFolder.Sync(root, offline.Groups, offline.Checkpoint, mergeConflicts: true);
+            Check(reunited.Groups.All(group => group.Key != "Keep") &&
+                reunited.Groups.Single(group => group.Key == "Offline").Stations.SequenceEqual([first]),
+                "Joining cloud revisions keeps changes from both branches and respects removals.");
+            Check(SharedFavouriteFolder.Sync(root, reunited.Groups, reunited.Checkpoint).Checkpoint == reunited.Checkpoint,
+                "The merged library has one stable revision.");
+            return 14;
         }
         finally { Directory.Delete(root, recursive: true); }
     }

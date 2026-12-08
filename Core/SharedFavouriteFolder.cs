@@ -43,10 +43,9 @@ public static class SharedFavouriteFolder
             previous.Revision != remote.Id && localHash != previous.Digest && localHash != Digest(remote.Groups);
         if (diverged && !mergeConflicts) throw new SharedFavouriteConflictException();
 
-        var shared = heads.OrderBy(revision => revision.Id).SelectMany(revision => revision.Groups);
-        var next = diverged ? Merge(local.Concat(shared)) : remote == null || previous == null
+        var next = diverged ? Reconcile(revisions, heads, local, previous) : previous == null
             ? MergeNewDevice(remote?.Groups ?? [], local)
-            : localHash == previous!.Digest ? remote.Groups : local;
+            : localHash == previous.Digest ? remote!.Groups : local;
         string digest = Digest(next);
         if (remote != null && digest == Digest(remote.Groups)) return new(next, new(remote.Id, digest));
 
@@ -72,6 +71,78 @@ public static class SharedFavouriteFolder
             if (File.Exists(stage)) File.Delete(stage);
         }
         return new(next, new(written.Id, digest));
+    }
+
+    private static SharedFavouriteGroup[] Reconcile(SharedFavouriteRevision[] revisions,
+        SharedFavouriteRevision[] heads, SharedFavouriteGroup[] local, SharedFavouriteCheckpoint? previous)
+    {
+        var history = revisions.ToDictionary(revision => revision.Id);
+        var ordered = heads.OrderBy(revision => revision.Id).ToArray();
+        var shared = ordered[0].Groups;
+        if (ordered.Length > 1)
+        {
+            var basis = CommonBase(ordered, history);
+            foreach (var head in ordered.Skip(1)) shared = MergeChanges(basis, shared, head.Groups);
+        }
+        return previous == null ? MergeNewDevice(shared, local) : Merge(MergeChanges(history[previous.Revision].Groups, local, shared));
+    }
+
+    private static SharedFavouriteGroup[] CommonBase(SharedFavouriteRevision[] heads,
+        IReadOnlyDictionary<Guid, SharedFavouriteRevision> history)
+    {
+        HashSet<Guid> Ancestors(SharedFavouriteRevision revision)
+        {
+            var found = new HashSet<Guid>();
+            var pending = new Stack<Guid>([revision.Id]);
+            while (pending.TryPop(out var id))
+            {
+                if (!found.Add(id)) continue;
+                foreach (var parent in history[id].Parents) pending.Push(parent);
+            }
+            return found;
+        }
+        var common = Ancestors(heads[0]);
+        foreach (var head in heads.Skip(1)) common.IntersectWith(Ancestors(head));
+        var inherited = common.SelectMany(id => history[id].Parents).ToHashSet();
+        common.ExceptWith(inherited);
+        // With multiple equally recent ancestors, keep surviving entries instead of inferring removals.
+        return common.Count == 1 ? history[common.Single()].Groups : [];
+    }
+
+    private static SharedFavouriteGroup[] MergeChanges(SharedFavouriteGroup[] basis, SharedFavouriteGroup[] preferred,
+        SharedFavouriteGroup[] other)
+    {
+        static ILookup<string, Station> Index(SharedFavouriteGroup[] groups) => groups
+            .SelectMany(group => group.Stations.Select(station => (group.Key, Station: station)))
+            .ToLookup(row => row.Key, row => row.Station, StringComparer.OrdinalIgnoreCase);
+        static bool Reordered(ILookup<Uri, Station> original, ILookup<Uri, Station> current) =>
+            !original.Select(row => row.Key).Where(current.Contains)
+                .SequenceEqual(current.Select(row => row.Key).Where(original.Contains));
+
+        var originalGroups = Index(basis);
+        var preferredGroups = Index(preferred);
+        var otherGroups = Index(other);
+        var keys = preferred.Select(group => group.Key).Union(other.Select(group => group.Key), StringComparer.OrdinalIgnoreCase);
+        var merged = new List<SharedFavouriteGroup>();
+        foreach (string key in keys)
+        {
+            var original = originalGroups[key].ToLookup(station => station.Url);
+            var first = preferredGroups[key].ToLookup(station => station.Url);
+            var second = otherGroups[key].ToLookup(station => station.Url);
+            var order = !Reordered(original, first) && Reordered(original, second) ? second.Concat(first) : first.Concat(second);
+            var stations = new List<Station>();
+            foreach (var address in order.Select(row => row.Key).Distinct())
+            {
+                var ancestor = original[address].FirstOrDefault();
+                var preferredRow = first[address].FirstOrDefault();
+                var otherRow = second[address].FirstOrDefault();
+                // An unchanged copy does not override a deletion. Keep an independent edit of that same favourite.
+                var resolved = preferredRow == ancestor ? otherRow : otherRow == ancestor ? preferredRow : preferredRow ?? otherRow;
+                if (resolved != null) stations.Add(resolved);
+            }
+            if (stations.Count > 0) merged.Add(new SharedFavouriteGroup(key, stations.ToArray()));
+        }
+        return merged.ToArray();
     }
 
     private static SharedFavouriteGroup[] MergeNewDevice(SharedFavouriteGroup[] shared, SharedFavouriteGroup[] local)

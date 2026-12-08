@@ -190,9 +190,9 @@ internal sealed class PreferencesDialog : AppearanceForm
             player.Focused ? "Choose which player opens the result when you press Enter. Windows Media Player (Legacy) uses the classic Windows player when installed. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
             choosePlayer.Focused ? "Select an application that can open an M3U8 playlist. This choice is used only by StreamSift." :
             folder.Focused || browse.Focused || defaults.Focused ?
-                "Choose one folder for saved playlists and favourites sync. Changes to the folder take effect immediately." :
+                "Choose a shared folder for saved playlists and automatic favourites sync. Use Default Folder turns off automatic sync." :
             sync.Focused || tabs.SelectedIndex == 1 ?
-                "Use the same folder on each device, then use Sync Favourites Now to exchange changes." :
+                "Use the same shared folder on each device. Sync Favourites Now exchanges changes immediately." :
             appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
             silentUpdates.Focused ?
                 "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks." :

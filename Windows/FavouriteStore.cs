@@ -20,14 +20,22 @@ internal sealed class FavouriteStore
     {
         this.directory = directory;
         var existing = Read<SharedFavouriteGroup[]>(GroupsFile);
-        unreadableGroups = existing == null && directory != null && File.Exists(Path.Combine(directory, GroupsFile));
-        Groups = SafeGroups(existing ?? [new("", Read<Station[]>(FileName) ?? [])]);
+        var legacy = existing == null ? Read<Station[]>(FileName) : null;
+        unreadableGroups = existing == null && directory != null &&
+            (File.Exists(Path.Combine(directory, GroupsFile)) || legacy == null && File.Exists(Path.Combine(directory, FileName)));
+        Groups = SafeGroups(existing ?? [new("", legacy ?? [])]);
         Items = Flatten(Groups);
         SharedFolder = Read<SharedFolderSettings>(SyncFile);
     }
 
     internal Station[] InGroup(string? groupKey) => groupKey == null ? Items :
         Groups.FirstOrDefault(group => group.Key.Equals(groupKey, StringComparison.OrdinalIgnoreCase))?.Stations ?? [];
+
+    internal SharedFavouriteGroup[] ReadGroupsForSync()
+    {
+        if (unreadableGroups) throw new InvalidDataException("The existing favourites library could not be read.");
+        return Groups;
+    }
 
     internal bool Contains(Station row, string? groupKey = null) => InGroup(groupKey).Any(item => item.Url == row.Url);
 
@@ -149,4 +157,9 @@ internal sealed class FavouriteStore
     }
 }
 
-internal sealed record SharedFolderSettings(string Folder, SharedFavouriteCheckpoint? Checkpoint);
+internal sealed record SharedFolderSettings(string Folder, SharedFavouriteCheckpoint? Checkpoint, bool? Automatic = null)
+{
+    internal bool IsAutomatic(string defaultFolder) => Automatic ??
+        (Checkpoint != null || !string.Equals(Folder, defaultFolder,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+}

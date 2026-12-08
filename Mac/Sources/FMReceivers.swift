@@ -9,6 +9,8 @@ struct FMReceiver: Codable, Equatable, Sendable {
     let countryName: String
     let address: URL
 
+    var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
+
     var station: Station {
         Station(name: name, url: address.absoluteString, format: Self.mediaFormat, bitrate: nil,
                 foundOn: address.absoluteString)
@@ -16,8 +18,25 @@ struct FMReceiver: Codable, Equatable, Sendable {
 
     static func from(_ station: Station) -> FMReceiver? {
         guard station.format == mediaFormat, station.isTrack != true, Favourites.canSave(station),
-              let address = URL(string: station.url), address.scheme == "https" else { return nil }
+              let url = URL(string: station.url), url.scheme == "https",
+              let address = canonicalAddress(url) else { return nil }
         return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address)
+    }
+
+    private static func canonicalAddress(_ url: URL) -> URL? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.host = parts.host?.lowercased()
+        if parts.port == 443 { parts.port = nil }
+        parts.percentEncodedPath = parts.percentEncodedPath.replacingOccurrences(of: "/+$", with: "", options: .regularExpression) + "/"
+        return parts.url
+    }
+
+    static func preferredIndex(in rows: [FMReceiver], playing: URL?, fallback: URL?) -> Int? {
+        func index(_ address: URL?) -> Int? {
+            guard let address = address.flatMap(canonicalAddress) else { return nil }
+            return rows.firstIndex { $0.addressIdentity == address }
+        }
+        return index(playing) ?? index(fallback)
     }
 
     var description: String {
@@ -293,10 +312,12 @@ struct FMReceiverPickerState {
                                      selection: selected?.address)
     }
 
-    func present(on parent: NSWindow, restoring: FMReceiverPickerState, closed: @escaping () -> Void) {
+    func present(on parent: NSWindow, restoring: FMReceiverPickerState, pending: @escaping () -> URL?,
+                 closed: @escaping () -> Void) {
         filter.stringValue = restoring.query
         access.selectItem(at: restoring.access)
         sort.selectItem(at: restoring.sort)
+        panel.initialFirstResponder = filter
         parent.beginSheet(panel) { [self] _ in
             accessProbe?.cancel()
             panel.orderOut(nil)
@@ -316,7 +337,8 @@ struct FMReceiverPickerState {
                 if let index = countries.firstIndex(where: { $0.code == restoring.country }) {
                     country.selectItem(at: index + 1)
                 }
-                rebuildRows(preferring: playing(), fallback: restoring.selection, restoreFocus: filter.stringValue == restoring.query)
+                rebuildRows(preferring: playing() ?? pending(), fallback: restoring.selection,
+                            restoreFocus: filter.stringValue == restoring.query)
             }
             else { status.stringValue = "Could not load public FM receivers." }
         }
@@ -329,7 +351,7 @@ struct FMReceiverPickerState {
         if shownPlaying != current {
             let previous = shownPlaying
             shownPlaying = current
-            let changed = rows.indices.filter { rows[$0].address == previous || rows[$0].address == current }
+            let changed = rows.indices.filter { rows[$0].addressIdentity == previous || rows[$0].addressIdentity == current }
             if !changed.isEmpty {
                 list.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integer: 0))
             }
@@ -337,7 +359,7 @@ struct FMReceiverPickerState {
         play.isEnabled = selected != nil
         favourite.isEnabled = selected != nil
         play.title = selected.map(canTune) == true ? "Tune" : "Play"
-        random.isEnabled = rows.contains { $0.address != current }
+        random.isEnabled = rows.contains { $0.addressIdentity != current }
         check.isEnabled = !catalogue.isEmpty && accessProbe == nil
     }
 
@@ -373,11 +395,13 @@ struct FMReceiverPickerState {
             return first.name.localizedStandardCompare(second.name) == .orderedAscending
         }
         list.reloadData()
-        let restored = rows.firstIndex(where: { $0.address == previous }) ?? rows.firstIndex(where: { $0.address == fallback })
+        let restored = FMReceiver.preferredIndex(in: rows, playing: previous, fallback: fallback)
         if let index = restored ?? rows.indices.first {
             list.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             list.scrollRowToVisible(index)
-            if restoreFocus && restored != nil && panel.focusedView === filter { panel.makeFirstResponder(list) }
+            if restoreFocus && restored != nil && (panel.focusedView === filter || panel.focusedView == nil) {
+                panel.makeFirstResponder(list)
+            }
         }
         status.stringValue = rows.isEmpty ? "No matching FM receivers." : "\(rows.count) FM receivers."
         update()
@@ -385,7 +409,7 @@ struct FMReceiverPickerState {
 
     @objc private func playRandom() {
         let current = playing()
-        guard let row = rows.indices.filter({ rows[$0].address != current }).randomElement() else { return }
+        guard let row = rows.indices.filter({ rows[$0].addressIdentity != current }).randomElement() else { return }
         list.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         list.scrollRowToVisible(row)
         panel.makeFirstResponder(list)
@@ -432,7 +456,7 @@ struct FMReceiverPickerState {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        NSTextField(labelWithString: (rows[row].address == shownPlaying ? "Playing " : "") + rows[row].description)
+        NSTextField(labelWithString: (rows[row].addressIdentity == shownPlaying ? "Playing " : "") + rows[row].description)
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) { update() }

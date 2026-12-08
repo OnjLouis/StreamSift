@@ -237,6 +237,7 @@ internal sealed partial class MainForm
         if (visibleResults.Length > 0) results.Focus();
         else if (showingFavourites) favouritePlaylists.Focus();
         else status.Focus();
+        if (showingFavourites) CheckSharedFavourites();
     }
 
     private void ToggleFavourite()
@@ -311,8 +312,7 @@ internal sealed partial class MainForm
 
     private void CheckSharedFavourites()
     {
-        // Establish the first checkpoint explicitly before exchanging changes in the background.
-        if (!closing && !syncingFavourites && favourites.SharedFolder?.Checkpoint != null)
+        if (!closing && !syncingFavourites && favourites.SharedFolder?.IsAutomatic(Preferences.DefaultPlaylistFolder) == true)
             _ = SyncSharedFavourites(this, FavouriteSyncFeedback.Automatic);
     }
 
@@ -333,11 +333,15 @@ internal sealed partial class MainForm
         }
         try
         {
-            if (!string.Equals(favourites.SharedFolder?.Folder, folder, StringComparison.OrdinalIgnoreCase))
+            var previous = favourites.SharedFolder;
+            var checkpoint = string.Equals(previous?.Folder, folder, StringComparison.OrdinalIgnoreCase) ? previous?.Checkpoint : null;
+            var next = new SharedFolderSettings(folder, checkpoint, Automatic: !useDefault);
+            if (next != previous)
             {
-                favourites.SetSharedFolder(new(folder, null));
+                favourites.SetSharedFolder(next);
                 if (showingFavourites) UpdateSelection();
             }
+            CheckSharedFavourites();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -345,8 +349,7 @@ internal sealed partial class MainForm
         }
     }
 
-    private async Task SyncSharedFavourites(Form parent, FavouriteSyncFeedback feedback = FavouriteSyncFeedback.Settings,
-        bool merge = false)
+    private async Task SyncSharedFavourites(Form parent, FavouriteSyncFeedback feedback = FavouriteSyncFeedback.Settings)
     {
         if (closing || IsDisposed) return;
         if (syncingFavourites)
@@ -360,11 +363,11 @@ internal sealed partial class MainForm
         if (feedback != FavouriteSyncFeedback.Automatic) SetStatus("Syncing favourites.");
         try
         {
-            var groups = favourites.Groups;
+            var groups = favourites.ReadGroupsForSync();
             var synced = await Task.Run(() =>
             {
                 if (settings.Folder == Preferences.DefaultPlaylistFolder) Directory.CreateDirectory(settings.Folder);
-                return SharedFavouriteFolder.Sync(settings.Folder, groups, settings.Checkpoint, merge);
+                return SharedFavouriteFolder.Sync(settings.Folder, groups, settings.Checkpoint, mergeConflicts: true);
             });
             if (closing || IsDisposed || favourites.SharedFolder != previous) return;
             bool imported = !SharedFavouriteFolder.Matches(groups, synced.Checkpoint);
@@ -378,25 +381,8 @@ internal sealed partial class MainForm
             var next = settings with { Checkpoint = synced.Checkpoint };
             if (next != previous) favourites.SetSharedFolder(next);
             string summary = SharedFavouriteFolder.SyncSummary(favourites.Groups);
-            if (feedback != FavouriteSyncFeedback.Automatic || (imported && showingFavourites))
-                SetStatus(summary);
+            if (feedback != FavouriteSyncFeedback.Automatic) SetStatus(summary);
             if (feedback == FavouriteSyncFeedback.Settings) ReportSharedFavourites(parent, summary);
-        }
-        catch (SharedFavouriteConflictException)
-        {
-            if (closing || IsDisposed) return;
-            if (feedback == FavouriteSyncFeedback.Automatic)
-            {
-                const string notice = "Favourites changed on more than one device. Press F5 to review.";
-                if (showingFavourites && status.Text != notice) SetStatus(notice);
-                return;
-            }
-            using var confirmation = ConfirmFavouriteMerge();
-            if (confirmation.ShowDialog(parent.Visible && !parent.IsDisposed ? parent : this) == DialogResult.OK)
-            {
-                syncingFavourites = false;
-                await SyncSharedFavourites(parent, feedback, merge: true);
-            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
@@ -410,10 +396,6 @@ internal sealed partial class MainForm
             if (!closing && !IsDisposed) UpdateSelection();
         }
     }
-
-    internal static TextDialog ConfirmFavouriteMerge() => new("Shared Favourites",
-        "Favourites changed on both devices. Merge the copies to keep entries from both? For entries in both copies, this PC’s names and order take priority. An entry deleted on only one device may return.",
-        primaryAction: "&Yes", closeCaption: "No");
 
     private void ReportSharedFavourites(Form parent, string message)
     {
@@ -439,22 +421,36 @@ internal sealed partial class MainForm
         Directory.CreateDirectory(folder);
         try
         {
-            var initial = SharedFavouriteFolder.Sync(folder, favourites.Groups, null);
-            favourites.SetSharedFolder(new(folder, initial.Checkpoint));
             var otherDevice = sample with { Name = "From the other device", Url = new Uri("https://example.org/remote") };
-            var remote = SharedFavouriteFolder.Sync(folder, [.. initial.Groups, new("Remote playlist", [otherDevice])],
-                initial.Checkpoint);
+            var remote = SharedFavouriteFolder.Sync(folder, [new("Remote playlist", [otherDevice])], null);
+            favourites.SetSharedFolder(new(folder, null));
+            const string quietStatus = "Status before automatic sync.";
+            SetStatus(quietStatus);
+            CheckSharedFavourites();
+            if (!FinishSync() || !favourites.Contains(otherDevice) || favourites.SharedFolder?.Checkpoint == null ||
+                status.Text != quietStatus)
+                return false;
+
             showFavouritesCommand.PerformClick();
+            if (!FinishSync()) return false;
+            var synced = SharedFavouriteFolder.Sync(folder, remote.Groups, remote.Checkpoint);
+            var extra = otherDevice with { Name = "Refresh from another device", Url = new Uri("https://example.org/refresh") };
+            remote = SharedFavouriteFolder.Sync(folder, [.. synced.Groups, new("Refresh", [extra])], synced.Checkpoint);
             refreshCommand.PerformClick();
-            if (!FinishSync() || !favourites.Contains(otherDevice) || favourites.SharedFolder?.Checkpoint != remote.Checkpoint)
+            if (!FinishSync() || !favourites.Contains(extra) || favourites.SharedFolder?.Checkpoint != remote.Checkpoint)
                 return false;
 
             var local = sample with { Name = "Saved on this device", Url = new Uri("https://example.org/local") };
+            var removed = SharedFavouriteFolder.Sync(folder, remote.Groups.Where(group => group.Key != "Remote playlist").ToArray(),
+                remote.Checkpoint);
             favourites.Merge([local]);
+            SetStatus(quietStatus);
             CheckSharedFavourites();
-            if (!FinishSync()) return false;
-            var updated = SharedFavouriteFolder.Sync(folder, remote.Groups, remote.Checkpoint);
-            return updated.Groups.SelectMany(group => group.Stations).Any(station => station.Url == local.Url);
+            if (!FinishSync() || favourites.Contains(otherDevice) || !favourites.Contains(local) || status.Text != quietStatus)
+                return false;
+            var updated = SharedFavouriteFolder.Sync(folder, removed.Groups, removed.Checkpoint);
+            return updated.Groups.SelectMany(group => group.Stations).Any(station => station.Url == local.Url) &&
+                updated.Groups.All(group => group.Key != "Remote playlist");
         }
         finally
         {
