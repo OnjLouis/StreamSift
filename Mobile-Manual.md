@@ -10,7 +10,7 @@ StreamSift finds live radio, podcasts and public audio files and plays them in t
 2. Press **Search** on your phone's keyboard. Use **Cancel** to stop an active search.
 3. Choose a verified result to play it. The spinner and **Searching…** show that StreamSift is still checking for more. Tap the playing item again to pause or resume.
 
-Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca** or **Hindustani** to find live radio. Open **Browse Genres** in the toolbar for the alphabetical list. Type in **Filter genres** to narrow the list, then choose a genre. To find a specific station, try its full name or call sign, such as **Jazz FM**, **FIP** or **BBC Radio 4**.
+Type a genre such as **Afrobeats**, **Drum and Bass**, **Soca** or **Hindustani** to find live radio. Open **Browse Genres** or **Genres and FM** in the toolbar for the alphabetical list. Type in **Filter genres** to narrow the list, then choose a genre. To find a specific station, try its full name or call sign, such as **Jazz FM**, **FIP** or **BBC Radio 4**.
 
 Try **StroongeCast** for a podcast. StreamSift checks radio directories in parallel and can also look for public podcast feeds using [Podcast Index](https://podcastindex.org/) and Apple Podcasts. An exact podcast title can come back while station checks continue. You can also type part of a title, such as **Casefile True Crim**. If several shows match, **Choose a Podcast** lists their titles and publishers. Choose a show to open its feed. Use **Filter and Sort → Choose Another Podcast** to return to the picker.
 
@@ -19,6 +19,18 @@ You can also search a direct audio link, a media directory, a podcast feed or a 
 Use **Filter and Sort** to choose a format or change the order. A new sort brings the first result into view. Podcast episodes show their duration and publication date when the feed provides them. You can sort by either value, or choose **Played first** or **Unplayed first**. Finished episodes get a checkmark and are announced as **Played**. Open **Episode Details** from a result's actions to read a longer episode comment.
 
 **Play Random** picks from the results you're viewing. **Recent Searches** lets you repeat a successful search. Pull down from the top of the results, or choose **Refresh Results** in Filter and Sort, to refresh the current search or podcast feed. Refresh keeps the existing list visible while it runs. **Clear Results** removes the displayed and saved list.
+
+## FM receivers and podcast subscriptions
+
+These controls are available in StreamSift 1.4.9 for Android and in the current iPhone TestFlight build.
+
+Open **Genres and FM → FM Receivers** or search for **fmdx.org**. Type a receiver name or location, or open **Filter and Sort Receivers** to choose a country, check guest tuning access or change the order. **Play Random** uses the filtered list.
+
+While a receiver is playing, open **Tune** from its picker, the main playback controls or Now Playing. Tune is available when that receiver permits guest control. Choose a frequency step, then adjust the frequency or enter a number directly. The tuner shows the live frequency and any available station name. Tuning affects everyone listening to that receiver.
+
+Open a podcast feed and choose **Subscribe** at the top of its filter and sort panel. Open **Searches and Podcasts → Podcasts** to return to it. The **Searches** tab keeps your recent queries. Both tabs remember where you left off.
+
+In **Now Playing**, use **Remove from Favourites** to remove a saved item. **Play Random** uses the active playback queue, which StreamSift can restore after relaunch.
 
 ## Playback and timers
 
