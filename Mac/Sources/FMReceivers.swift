@@ -2,11 +2,23 @@ import AppKit
 import Carbon.HIToolbox
 
 struct FMReceiver: Codable, Equatable, Sendable {
+    static let mediaFormat = "FM receiver"
     let name: String
     let city: String
     let country: String
     let countryName: String
     let address: URL
+
+    var station: Station {
+        Station(name: name, url: address.absoluteString, format: Self.mediaFormat, bitrate: nil,
+                foundOn: address.absoluteString)
+    }
+
+    static func from(_ station: Station) -> FMReceiver? {
+        guard station.format == mediaFormat, station.isTrack != true, Favourites.canSave(station),
+              let address = URL(string: station.url), address.scheme == "https" else { return nil }
+        return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address)
+    }
 
     var description: String {
         [name, city, country].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -146,19 +158,27 @@ final class FMReceiverSession: @unchecked Sendable {
     }
 }
 
+struct FMReceiverPickerState {
+    var query = ""
+    var country: String?
+    var access = 0
+    var sort = 0
+    var selection: URL?
+}
+
 @MainActor final class FMReceiverPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 390),
         styleMask: [.titled], backing: .buffered, defer: false)
     private let filter = NSSearchField()
     private let list = NSTableView()
     private let play = NSButton()
-    private let tune = NSButton()
     private let cancel = NSButton()
     private let random = NSButton()
     private let country = NSPopUpButton(frame: .zero, pullsDown: false)
     private let access = NSPopUpButton(frame: .zero, pullsDown: false)
     private let sort = NSPopUpButton(frame: .zero, pullsDown: false)
     private let check = NSButton()
+    private let favourite = NSButton()
     private let status = NSTextField(labelWithString: "Loading public FM receivers…")
     private var catalogue: [FMReceiver] = []
     private var rows: [FMReceiver] = []
@@ -168,19 +188,22 @@ final class FMReceiverSession: @unchecked Sendable {
     private let playing: () -> URL?
     private let guestAccess: (FMReceiver) -> FMGuestAccess
     private let checkAccess: @MainActor @Sendable (FMReceiver) async -> Bool
+    private let saveFavourite: (FMReceiver) -> Void
     private var countries: [(code: String, name: String)] = []
     private var shownPlaying: URL?
 
     init(playReceiver: @escaping (FMReceiver) -> Void, tuneReceiver: @escaping (FMReceiver, NSWindow) -> Void,
          canTune: @escaping (FMReceiver) -> Bool, playing: @escaping () -> URL?,
          guestAccess: @escaping (FMReceiver) -> FMGuestAccess,
-         checkAccess: @escaping @MainActor @Sendable (FMReceiver) async -> Bool) {
+         checkAccess: @escaping @MainActor @Sendable (FMReceiver) async -> Bool,
+         saveFavourite: @escaping (FMReceiver) -> Void) {
         self.playReceiver = playReceiver
         self.tuneReceiver = tuneReceiver
         self.canTune = canTune
         self.playing = playing
         self.guestAccess = guestAccess
         self.checkAccess = checkAccess
+        self.saveFavourite = saveFavourite
         super.init()
         panel.title = "FM Receivers"
         filter.placeholderString = "Filter FM receivers"
@@ -195,13 +218,10 @@ final class FMReceiverSession: @unchecked Sendable {
         list.delegate = self
         list.target = self
         list.doubleAction = #selector(playSelected)
-        label("FM receivers", for: list, hint: "Return plays this receiver. Shift+Return tunes the receiver you are listening to.")
+        label("FM receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Shift+Return only tunes.")
         play.title = "Play"
         play.target = self
         play.action = #selector(playSelected)
-        tune.title = "Tune"
-        tune.target = self
-        tune.action = #selector(tuneSelected)
         cancel.title = "Cancel"
         cancel.target = self
         cancel.action = #selector(dismiss)
@@ -211,6 +231,11 @@ final class FMReceiverSession: @unchecked Sendable {
         check.title = "Check Tuning Access"
         check.target = self
         check.action = #selector(probeAccess)
+        favourite.title = "Add to Favourites"
+        favourite.target = self
+        favourite.action = #selector(saveSelectedFavourite)
+        favourite.keyEquivalent = "d"
+        favourite.keyEquivalentModifierMask = .command
         for (menu, items, name) in [
             (country, ["All countries"], "Country"), (access, ["Any guest access", "Tuning allowed", "Tuning unavailable", "Tuning not verified"], "Guest tuning"),
             (sort, ["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"], "Sort order")
@@ -222,7 +247,7 @@ final class FMReceiverSession: @unchecked Sendable {
         }
         let scroller = scroll(list)
         let options = NSStackView(views: [country, access, sort])
-        let buttons = NSStackView(views: [play, tune, random, check, cancel])
+        let buttons = NSStackView(views: [play, random, check, favourite, cancel])
         let stack = NSStackView(views: [filter, options, scroller, status, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -237,17 +262,16 @@ final class FMReceiverSession: @unchecked Sendable {
             guard let self else { return [] }
             var order: [NSView] = [self.filter, self.list]
             if self.play.isEnabled { order.append(self.play) }
-            if self.tune.isEnabled { order.append(self.tune) }
             return order + [self.cancel, self.country, self.access, self.sort] +
-                [self.random, self.check].filter { $0.isEnabled }
+                [self.random, self.check, self.favourite].filter { $0.isEnabled }
         }
         panel.enter = { [weak self] shifted in
             guard let self else { return false }
             if shifted { self.tuneSelected() }
             else if self.panel.focusedView === self.cancel { self.dismiss() }
-            else if self.panel.focusedView === self.tune { self.tuneSelected() }
             else if self.panel.focusedView === self.random { self.playRandom() }
             else if self.panel.focusedView === self.check { self.probeAccess() }
+            else if self.panel.focusedView === self.favourite { self.saveSelectedFavourite() }
             else if self.panel.focusedView is NSPopUpButton { return false }
             else { self.playSelected() }
             return true
@@ -261,7 +285,18 @@ final class FMReceiverSession: @unchecked Sendable {
         update()
     }
 
-    func present(on parent: NSWindow, closed: @escaping () -> Void) {
+    var state: FMReceiverPickerState {
+        let countryIndex = country.indexOfSelectedItem - 1
+        return FMReceiverPickerState(query: filter.stringValue,
+                                     country: countries.indices.contains(countryIndex) ? countries[countryIndex].code : nil,
+                                     access: access.indexOfSelectedItem, sort: sort.indexOfSelectedItem,
+                                     selection: selected?.address)
+    }
+
+    func present(on parent: NSWindow, restoring: FMReceiverPickerState, closed: @escaping () -> Void) {
+        filter.stringValue = restoring.query
+        access.selectItem(at: restoring.access)
+        sort.selectItem(at: restoring.sort)
         parent.beginSheet(panel) { [self] _ in
             accessProbe?.cancel()
             panel.orderOut(nil)
@@ -278,7 +313,10 @@ final class FMReceiverSession: @unchecked Sendable {
                     return (code, !name.isEmpty ? name : code.isEmpty ? "Country not listed" : code)
                 }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
                 country.addItems(withTitles: countries.map(\.name))
-                reload()
+                if let index = countries.firstIndex(where: { $0.code == restoring.country }) {
+                    country.selectItem(at: index + 1)
+                }
+                rebuildRows(preferring: playing(), fallback: restoring.selection, restoreFocus: filter.stringValue == restoring.query)
             }
             else { status.stringValue = "Could not load public FM receivers." }
         }
@@ -297,7 +335,8 @@ final class FMReceiverSession: @unchecked Sendable {
             }
         }
         play.isEnabled = selected != nil
-        tune.isEnabled = selected.map(canTune) ?? false
+        favourite.isEnabled = selected != nil
+        play.title = selected.map(canTune) == true ? "Tune" : "Play"
         random.isEnabled = rows.contains { $0.address != current }
         check.isEnabled = !catalogue.isEmpty && accessProbe == nil
     }
@@ -311,8 +350,9 @@ final class FMReceiverSession: @unchecked Sendable {
         return catalogue.filter { (code == nil || $0.country == code) && $0.matches(filter.stringValue) }
     }
 
-    @objc private func reload() {
-        let previous = selected?.address ?? playing()
+    @objc private func reload() { rebuildRows(preferring: selected?.address) }
+
+    private func rebuildRows(preferring previous: URL?, fallback: URL? = nil, restoreFocus: Bool = false) {
         let requested: [FMGuestAccess?] = [nil, .allowed, .denied, .unknown]
         let choice = requested[max(0, access.indexOfSelectedItem)]
         rows = locationMatches.filter { choice == nil || guestAccess($0) == choice }
@@ -333,9 +373,11 @@ final class FMReceiverSession: @unchecked Sendable {
             return first.name.localizedStandardCompare(second.name) == .orderedAscending
         }
         list.reloadData()
-        if let index = rows.firstIndex(where: { $0.address == previous }) ?? rows.indices.first {
+        let restored = rows.firstIndex(where: { $0.address == previous }) ?? rows.firstIndex(where: { $0.address == fallback })
+        if let index = restored ?? rows.indices.first {
             list.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             list.scrollRowToVisible(index)
+            if restoreFocus && restored != nil && panel.focusedView === filter { panel.makeFirstResponder(list) }
         }
         status.stringValue = rows.isEmpty ? "No matching FM receivers." : "\(rows.count) FM receivers."
         update()
@@ -395,7 +437,12 @@ final class FMReceiverSession: @unchecked Sendable {
 
     func tableViewSelectionDidChange(_ notification: Notification) { update() }
 
-    @objc private func playSelected() { if let selected { playReceiver(selected) } }
+    @objc private func playSelected() {
+        guard let selected else { return }
+        if canTune(selected) { tuneReceiver(selected, panel) }
+        else { playReceiver(selected) }
+    }
+    @objc private func saveSelectedFavourite() { if let selected { saveFavourite(selected) } }
     @objc private func tuneSelected() {
         if let selected, canTune(selected) { tuneReceiver(selected, panel) }
     }
@@ -425,19 +472,24 @@ final class FMReceiverSession: @unchecked Sendable {
 }
 
 @MainActor final class FMTuningSheet: NSObject, NSTextFieldDelegate {
-    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 185),
+    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 250),
         styleMask: [.titled], backing: .buffered, defer: false)
     private let step = NSPopUpButton()
     private let field = NSTextField()
+    private let mono = NSButton(checkboxWithTitle: "Force mono", target: nil, action: nil)
     private let tune = NSButton()
     private let close = NSButton()
     private let feedback = NSTextField(wrappingLabelWithString: "Reading current frequency…")
+    private let audioStatus = NSTextField(wrappingLabelWithString: "")
     private let session: FMReceiverSession
     private let steps = [10, 25, 50, 100, 200]
     private let saveStep: (Int) -> Void
     private var frequency = Decimal(0)
     private var pending: (Decimal, Bool)?
     private var tuning = false
+    private var changingMode = false
+    private var forcedMono: Bool?
+    private var modeRevision = 0
     private var ready = false
     private var tuneRevision = 0
     private var renderedFrequency = ""
@@ -463,19 +515,34 @@ final class FMReceiverSession: @unchecked Sendable {
         close.title = "Close"
         close.target = self
         close.action = #selector(dismiss)
-        let notice = NSTextField(wrappingLabelWithString: "Frequency changes affect everyone listening to this receiver.")
+        mono.target = self
+        mono.action = #selector(changeAudioMode)
+        mono.isHidden = true
+        label("Force mono", for: mono, hint: "Switches this shared receiver between forced mono and automatic stereo.")
+        feedback.isSelectable = true
+        feedback.setAccessibilityLabel("Tuner status")
+        audioStatus.isSelectable = true
+        audioStatus.isHidden = true
+        audioStatus.setAccessibilityLabel("Audio mode status")
+        let notice = NSTextField(wrappingLabelWithString: "Frequency and audio mode changes affect everyone listening to this receiver.")
         let row = NSStackView(views: [NSTextField(labelWithString: "Frequency (MHz)"), field])
         let buttons = NSStackView(views: [tune, close])
-        let stack = NSStackView(views: [step, row, feedback, notice, buttons])
+        let stack = NSStackView(views: [step, row, mono, notice, buttons, audioStatus, feedback])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         panel.contentView = stack
-        for view in [feedback, notice] { view.widthAnchor.constraint(lessThanOrEqualToConstant: 390).isActive = true }
+        for view in [feedback, audioStatus, notice] { view.widthAnchor.constraint(lessThanOrEqualToConstant: 390).isActive = true }
         panel.keyOrder = { [weak self] in
             guard let self else { return [] }
-            return self.ready ? [self.step, self.field, self.tune, self.close] : [self.close]
+            var order: [NSView] = self.ready ? [self.step, self.field] : []
+            if !self.mono.isHidden && self.mono.isEnabled { order.append(self.mono) }
+            if self.ready { order.append(self.tune) }
+            order.append(self.close)
+            if !self.audioStatus.isHidden { order.append(self.audioStatus) }
+            order.append(self.feedback)
+            return order
         }
         panel.spin = { [weak self] direction in
             guard let self, self.ready, self.panel.focusedView === self.field else { return false }
@@ -491,7 +558,9 @@ final class FMReceiverSession: @unchecked Sendable {
         }
         panel.enter = { [weak self] shifted in
             guard let self, !shifted else { return false }
+            if self.panel.focusedView === self.feedback || self.panel.focusedView === self.audioStatus { return false }
             if self.panel.focusedView === self.close { self.dismiss() }
+            else if self.panel.focusedView === self.mono { self.changeAudioMode() }
             else { self.apply() }
             return true
         }
@@ -511,18 +580,23 @@ final class FMReceiverSession: @unchecked Sendable {
         Task {
             let reply = await session.request("current")
             guard panel.sheetParent != nil else { return }
-            guard let reply, reply.hasPrefix("frequency "),
-                  let current = Decimal(string: String(reply.dropFirst(10)), locale: Locale(identifier: "en_US_POSIX")) else {
+            guard let state = Self.readState(reply) else {
                 feedback.stringValue = reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) : "Could not read the current frequency."
                 return
             }
-            frequency = min(108, max(64, current))
+            frequency = state.frequency
+            stationName = state.station
+            if state.hasMode {
+                mono.isHidden = false
+                audioStatus.isHidden = false
+                updateAudioMode(state.mono)
+            }
             ready = true
             field.isEnabled = true
             tune.isEnabled = true
             step.isEnabled = true
             showFrequency()
-            feedback.stringValue = "Receiver ready to tune."
+            showFeedback("Frequency: \(renderedFrequency) MHz.", announce: false)
             panel.makeFirstResponder(field)
             field.selectText(nil)
             followFrequency()
@@ -551,21 +625,69 @@ final class FMReceiverSession: @unchecked Sendable {
         field.currentEditor()?.string = renderedFrequency
     }
 
+    private static func readState(_ reply: String?) -> (frequency: Decimal, station: String, hasMode: Bool, mono: Bool?)? {
+        guard let reply, reply.hasPrefix("frequency ") else { return nil }
+        let fields = reply.dropFirst(10).split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+        guard let first = fields.first,
+              let frequency = Decimal(string: String(first), locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        let mode = fields.count == 3 ? fields[2] : ""
+        return (frequency, fields.count >= 2 ? String(fields[1]) : "", !mode.isEmpty,
+                mode == "1" ? true : mode == "0" ? false : nil)
+    }
+
+    private func updateAudioMode(_ reported: Bool?) {
+        if forcedMono != reported || audioStatus.stringValue.isEmpty {
+            audioStatus.stringValue = reported.map { $0 ? "Forced mono." : "Automatic stereo." } ??
+                "The receiver has not reported its audio mode."
+        }
+        forcedMono = reported
+        mono.allowsMixedState = reported == nil
+        mono.state = reported.map { $0 ? .on : .off } ?? .mixed
+        mono.isEnabled = reported != nil
+    }
+
+    @objc private func changeAudioMode() {
+        guard let active = forcedMono else { return }
+        updateAudioMode(active)
+        guard !changingMode, panel.sheetParent != nil else { return }
+        changingMode = true
+        modeRevision += 1
+        let target = !active
+        let command = target ? "mono 1" : "mono 0"
+        audioStatus.stringValue = target ? "Requesting forced mono…" : "Requesting automatic stereo…"
+        Task {
+            defer { changingMode = false }
+            let reply = await session.request(command)
+            guard panel.sheetParent != nil else { return }
+            let message: String
+            if reply == command {
+                updateAudioMode(target)
+                message = target ? "Forced mono." : "Automatic stereo."
+            } else {
+                message = reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) :
+                    "The receiver did not confirm the audio mode."
+            }
+            audioStatus.stringValue = message
+            announce(message, from: audioStatus)
+        }
+    }
+
     private func followFrequency() {
         frequencyMonitor = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) }
                 catch { return }
                 guard let self, panel.sheetParent != nil, !Task.isCancelled else { return }
-                if tuning { continue }
+                if tuning || changingMode { continue }
                 let revision = tuneRevision
+                let audioRevision = modeRevision
                 let reply = await session.request("frequency")
                 guard !Task.isCancelled, panel.sheetParent != nil else { return }
-                guard !tuning, revision == tuneRevision, let reply, reply.hasPrefix("frequency ") else { continue }
-                let fields = reply.dropFirst(10).split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-                guard let first = fields.first,
-                      let reported = Decimal(string: String(first), locale: Locale(identifier: "en_US_POSIX")) else { continue }
-                let station = fields.count == 2 ? String(fields[1]) : ""
+                guard let state = Self.readState(reply) else { continue }
+                if !mono.isHidden, !changingMode, audioRevision == modeRevision { updateAudioMode(state.mono) }
+                guard !tuning, revision == tuneRevision else { continue }
+                let reported = state.frequency
+                let station = state.station
                 let frequencyChanged = reported != frequency
                 if !frequencyChanged && station == stationName { continue }
                 let draft = field.currentEditor()?.string
@@ -604,12 +726,13 @@ final class FMReceiverSession: @unchecked Sendable {
 
     private func showFeedback(_ message: String, announce: Bool, spoken: String? = nil) {
         feedback.stringValue = stationName.isEmpty ? message : "\(message) Station: \(stationName)."
-        feedback.setAccessibilityLabel(spoken.map { stationName.isEmpty ? $0 : "\($0). Station: \(stationName)." })
-        if announce {
-            NSAccessibility.post(element: feedback, notification: .announcementRequested, userInfo: [
-                .announcement: spoken ?? message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
-            ])
-        }
+        if announce { self.announce(spoken ?? message, from: feedback) }
+    }
+
+    private func announce(_ message: String, from control: NSView) {
+        NSAccessibility.post(element: control, notification: .announcementRequested, userInfo: [
+            .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
     }
 
     @objc func dismiss() { panel.sheetParent?.endSheet(panel) }

@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj" />
-    <Compile Include="../Windows/FmdxCatalogue.cs;../Windows/FmdxRelay.cs;../Windows/FmdxTuner.cs" />
+    <Compile Include="../Windows/FmdxCatalogue.cs;../Windows/FmdxConnection.cs;../Windows/FmdxRelay.cs;../Windows/FmdxTuner.cs" />
   </ItemGroup>
 </Project>

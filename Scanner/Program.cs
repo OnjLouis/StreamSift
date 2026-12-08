@@ -17,6 +17,12 @@ static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, r
     row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
     row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment);
 
+static string FmStateReply(FmdxLiveState state, bool supportsMono = true)
+{
+    string mode = supportsMono ? state.ForcedMono switch { true => "1", false => "0", _ => "?" } : "";
+    return FormattableString.Invariant($"frequency {state.Frequency:0.###}\t{state.StationName}\t{mode}");
+}
+
 if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
 {
     try
@@ -62,15 +68,20 @@ if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
             {
                 if (command == "current")
                 {
-                    await FmdxTuner.EnsureTuningAllowedAsync(fmClient, receiver, tuningDeadline.Token);
-                    var current = await FmdxTuner.CurrentAsync(fmClient, receiver, tuningDeadline.Token);
-                    Console.WriteLine(FormattableString.Invariant($"frequency {current:0.###}"));
+                    bool supportsMono = await FmdxTuner.VerifyGuestControlsAsync(fmClient, receiver, tuningDeadline.Token);
+                    var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
+                    Console.WriteLine(state is { } current ? FmStateReply(current, supportsMono) : "error Frequency unavailable.");
                 }
                 else if (command == "frequency")
                 {
                     var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
-                    Console.WriteLine(state is { } reported
-                        ? FormattableString.Invariant($"frequency {reported.Frequency:0.###}\t{reported.StationName}") : "error Frequency unavailable.");
+                    Console.WriteLine(state is { } reported ? FmStateReply(reported) : "error Frequency unavailable.");
+                }
+                else if (command is "mono 0" or "mono 1")
+                {
+                    bool confirmed = await FmdxTuner.SetForcedMonoAsync(fmClient, receiver, command == "mono 1",
+                        () => relay.IsPlaying, tuningDeadline.Token);
+                    Console.WriteLine(confirmed ? command : "error The receiver did not confirm the audio mode.");
                 }
                 else if (command.StartsWith("tune ", StringComparison.Ordinal) &&
                     FmdxTuner.TryFrequency(command[5..], out var mhz) &&
@@ -83,7 +94,8 @@ if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
             catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException or
                 System.Net.WebSockets.WebSocketException or JsonException)
             {
-                Console.WriteLine("error The receiver did not confirm tuning.");
+                Console.WriteLine(command.StartsWith("mono ", StringComparison.Ordinal)
+                    ? "error The receiver did not confirm the audio mode." : "error The receiver did not confirm tuning.");
             }
         }
         return 0;

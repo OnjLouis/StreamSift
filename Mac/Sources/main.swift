@@ -48,6 +48,7 @@ import UniformTypeIdentifiers
     private var favouriteResultQuery = ""
     private var lastPlayed: String?
     private var fmPicker: FMReceiverPicker?
+    private var fmPickerState = FMReceiverPickerState()
     private var fmGuestAccess: [URL: (value: FMGuestAccess, until: Date)] = [:]
     private var fmGuestChecks: Set<URL> = []
     private var fmSession: FMReceiverSession?
@@ -301,7 +302,7 @@ import UniformTypeIdentifiers
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
             item("Browse Genres...", #selector(showGenres), "g", modifiers: [.command, .option]),
-            item("Browse FM Receivers...", #selector(browseFMReceivers)),
+            item("Browse FM Receivers...", #selector(browseFMReceivers), "m", modifiers: [.command, .shift]),
             item("Tune FM Receiver...", #selector(tuneFMReceiver)),
             item("Find with Browser", #selector(findWithBrowser), "\r", modifiers: [.command, .shift]),
             item("Refresh Results", #selector(refreshResults), "r"),
@@ -1005,6 +1006,10 @@ import UniformTypeIdentifiers
 
     private func play(_ selection: [Station], random: Bool = false) {
         guard let first = selection.first, window.attachedSheet == nil else { return }
+        if selection.count == 1, let receiver = FMReceiver.from(first) {
+            startFMPlayback(receiver)
+            return
+        }
         if selection.count > 1 && !selection.allSatisfy({ $0.isTrack == true }) {
             setStatus("Select one result to play it, or press Shift+Return to save and open the selection.")
             return
@@ -1060,9 +1065,28 @@ import UniformTypeIdentifiers
             canTune: { [weak self] in self?.canTuneFM($0) == true },
             playing: { [weak self] in self?.fmPlaying == true ? self?.fmSession?.receiver.address : nil },
             guestAccess: { [weak self] in self?.currentFMGuestAccess($0) ?? .unknown },
-            checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true })
+            checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true },
+            saveFavourite: { [weak self] in self?.saveFMFavourite($0) })
         fmPicker = picker
-        picker.present(on: window) { [weak self] in self?.fmPicker = nil }
+        picker.present(on: window, restoring: fmPickerState) { [weak self, weak picker] in
+            guard let self else { return }
+            if let picker { fmPickerState = picker.state }
+            fmPicker = nil
+        }
+    }
+
+    private func saveFMFavourite(_ receiver: FMReceiver) {
+        let station = receiver.station
+        if favouriteGroups.contains(where: { $0.stations.contains(where: { $0.url == station.url }) }) {
+            fmPicker?.setStatus("Already in Favourites.")
+            return
+        }
+        let addition = Favourites.adding([station], to: favouriteGroups, key: "")
+        guard addition.added > 0 else { fmPicker?.setStatus("Could not add this receiver to Favourites."); return }
+        do {
+            try saveFavourites(addition.groups)
+            fmPicker?.setStatus("Added to Favourites.")
+        } catch { fmPicker?.setStatus("Could not save Favourites.") }
     }
 
     private func currentFMGuestAccess(_ receiver: FMReceiver) -> FMGuestAccess {

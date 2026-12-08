@@ -8,7 +8,8 @@ internal sealed class ResultDialog : AppearanceForm
     private readonly Action openManual;
     private readonly (Control Input, string Help)[] fields;
     private readonly Button primary;
-    private Button? shiftEnterAction;
+    private Func<Task>? shiftEnterAction;
+    private Action? favouriteAction;
     private Control? searchField;
     private Control? InitialFocus { get; set; }
 
@@ -153,15 +154,16 @@ internal sealed class ResultDialog : AppearanceForm
         Predicate<FmdxReceiver> canTune, out Action refreshTuning,
         Func<FmdxReceiver, FmdxGuestAccess>? guestAccess = null,
         Func<IEnumerable<FmdxReceiver>, CancellationToken, Task<int>>? probe = null,
-        Func<Uri?>? playing = null)
+        Func<Uri?>? playing = null, FmPickerState? initial = null, Action<FmPickerState>? remember = null,
+        Action<FmdxReceiver, Action<string>>? saveFavourite = null)
     {
-        var filter = new TextBox { AccessibleName = "Filter FM receivers", MaxLength = 120 };
+        var filter = new TextBox { AccessibleName = "Filter FM receivers", MaxLength = 120, Text = initial?.Query ?? "" };
         var list = new TypeAheadListBox { AccessibleName = "FM receivers", Height = 220, HorizontalScrollbar = true };
         var resultCount = new Label { AutoSize = true };
         var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0) };
         var dialog = new ResultDialog("Browse FM receivers", "Play receiver", openManual, 425,
             ("Filter FM receivers (F3):", filter, "Type a receiver name, city, country or country code. F3 returns to this filter. Down Arrow moves to the results."),
-            ("FM &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver. Once your player is receiving its audio, Shift+Enter opens tuning. Escape closes the picker."),
+            ("FM &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Shift+Enter only opens tuning. Escape closes the picker."),
             ("Matches:", resultCount, "The current number of matching public FM receivers."),
             ("Status:", feedback, "Shows playback and tuning status."));
         dialog.searchField = filter;
@@ -174,55 +176,70 @@ internal sealed class ResultDialog : AppearanceForm
                     AutomationNotificationProcessing.MostRecent, message);
         }
         dialog.primary.DialogResult = DialogResult.None;
-        dialog.primary.Click += (_, _) =>
+        bool tuning = false;
+        dialog.primary.Click += async (_, _) =>
         {
-            if (list.SelectedItem is FmdxReceiver selected) play(dialog, selected, Report);
+            if (list.SelectedItem is not FmdxReceiver selected) return;
+            if (canTune(selected)) await TuneSelected();
+            else play(dialog, selected, Report);
         };
-        var tuneButton = new ShortcutButton { Text = "Tune receiver", ShortcutText = "Shift+Enter", AutoSize = true, TabIndex = 1, Enabled = false };
         var actions = dialog.primary.Parent!;
-        actions.Controls.Add(tuneButton);
-        actions.Controls.SetChildIndex(tuneButton, 1);
-        ((Control)dialog.CancelButton!).TabIndex = 2;
-        var random = new Button { Text = "Play ran&dom", AutoSize = true, TabIndex = 3 };
-        var options = new Button { Text = "Filter and s&ort receivers…", AutoSize = true, TabIndex = 4 };
+        var random = new Button { Text = "Play ran&dom", AutoSize = true, TabIndex = 2 };
+        var options = new Button { Text = "Filter and s&ort receivers…", AutoSize = true, TabIndex = 3 };
         actions.Controls.Add(random);
         actions.Controls.Add(options);
-        var view = new FmReceiverView();
+        if (saveFavourite != null)
+        {
+            var favourite = new Button { Text = "Add to Fa&vourites", AutoSize = true, TabIndex = 4 };
+            void SaveSelected() { if (list.SelectedItem is FmdxReceiver selected) saveFavourite(selected, Report); }
+            favourite.Click += (_, _) => SaveSelected();
+            list.SelectedIndexChanged += (_, _) => favourite.Enabled = list.SelectedIndex >= 0;
+            favourite.Enabled = list.SelectedIndex >= 0;
+            dialog.favouriteAction = SaveSelected;
+            actions.Controls.Add(favourite);
+        }
+        var view = initial?.View ?? default;
         FmdxReceiver[] matches = [];
         guestAccess ??= _ => FmdxGuestAccess.Unknown;
-        dialog.shiftEnterAction = tuneButton;
-        bool tuning = false;
-        void UpdateTuneButton() => tuneButton.Enabled = !tuning && list.SelectedItem is FmdxReceiver selected && canTune(selected);
+        dialog.shiftEnterAction = TuneSelected;
+        void UpdateTuneButton()
+        {
+            var selected = list.SelectedItem as FmdxReceiver;
+            dialog.primary.Text = selected != null && canTune(selected) ? "Tune receiver" : "Play receiver";
+            dialog.primary.Enabled = !tuning && selected != null;
+        }
         refreshTuning = UpdateTuneButton;
-        tuneButton.Click += async (_, _) =>
+        async Task TuneSelected()
         {
             if (tuning || list.SelectedItem is not FmdxReceiver selected || !canTune(selected)) return;
             tuning = true;
-            tuneButton.Enabled = false;
+            UpdateTuneButton();
             try { await tune(dialog, selected, Report); }
             finally
             {
                 tuning = false;
                 if (!dialog.IsDisposed) UpdateTuneButton();
             }
-        };
-        void FilterResults()
+        }
+        int FilterResults()
         {
-            var previous = (list.SelectedItem as FmdxReceiver)?.Address ?? playing?.Invoke();
+            var previous = (list.SelectedItem as FmdxReceiver)?.Address;
             matches = view.Apply(receivers, filter.Text, guestAccess);
+            int index = previous != null ? FmPickerState.Selection(matches, previous) :
+                FmPickerState.Selection(matches, playing?.Invoke(), initial?.Selected);
             list.BeginUpdate();
             try
             {
                 list.Items.Clear();
                 list.Items.AddRange(matches);
                 if (matches.Length > 0)
-                    list.SelectedIndex = Math.Max(0, Array.FindIndex(matches, receiver => receiver.Address == previous));
+                    list.SelectedIndex = Math.Max(0, index);
             }
             finally { list.EndUpdate(); }
-            dialog.primary.Enabled = list.SelectedIndex >= 0;
             random.Enabled = matches.Length > 0;
             UpdateTuneButton();
             resultCount.Text = matches.Length == 0 ? "No matching receivers" : matches.Length == 1 ? "1 receiver" : $"{matches.Length} receivers";
+            return index;
         }
         random.Click += (_, _) =>
         {
@@ -242,7 +259,8 @@ internal sealed class ResultDialog : AppearanceForm
             if (picker.ShowDialog(dialog) == DialogResult.OK) view = read();
             if (!dialog.IsDisposed) FilterResults();
         };
-        FilterResults();
+        if (FilterResults() >= 0) dialog.InitialFocus = list;
+        dialog.FormClosed += (_, _) => remember?.Invoke(new(filter.Text, view, (list.SelectedItem as FmdxReceiver)?.Address));
         filter.TextChanged += (_, _) => FilterResults();
         list.SelectedIndexChanged += (_, _) => UpdateTuneButton();
         filter.PreviewKeyDown += (_, e) => { if (e.KeyData == Keys.Down) e.IsInputKey = true; };
@@ -326,8 +344,15 @@ internal sealed class ResultDialog : AppearanceForm
         {
             Text = "Force &mono", AccessibleName = "Force mono", AutoSize = true, AutoCheck = false, ThreeState = true
         };
-        var feedback = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = $"Frequency: {current:0.###} MHz." };
-        var audioFeedback = new Label { Name = "AudioModeStatus", AutoSize = true, MaximumSize = new(320, 0) };
+        var feedback = new TextBox
+        {
+            Name = "TunerStatus", AccessibleName = "Tuner status", ReadOnly = true, Multiline = true, Height = 38,
+            Text = $"Frequency: {current:0.###} MHz."
+        };
+        var audioFeedback = new TextBox
+        {
+            Name = "AudioModeStatus", AccessibleName = "Audio mode status", ReadOnly = true, Multiline = true, Height = 38
+        };
         string sharedWarning = setForcedMono == null ? "Changing frequency affects everyone listening to this receiver." :
             "Frequency and audio mode changes affect everyone listening.";
         var notice = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = sharedWarning };
@@ -348,12 +373,19 @@ internal sealed class ResultDialog : AppearanceForm
             mono.Dispose();
             audioFeedback.Dispose();
         }
-        rows.Add(("Status:", feedback, "Shows the reported frequency or the result of a receiver command."));
+        rows.Add(("Stat&us:", feedback, "Shows the reported frequency, station name and tuning response. Alt+U moves here."));
         rows.Add(("Shared receiver:", notice, sharedWarning));
         var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320, rows.ToArray());
         ((Button)dialog.CancelButton!).Text = "Close";
         dialog.primary.DialogResult = DialogResult.None;
         dialog.InitialFocus = frequency;
+        var grid = (TableLayoutPanel)dialog.primary.Parent!.Parent!;
+        int reviewTab = dialog.primary.Parent.TabIndex + 1;
+        foreach (var status in setForcedMono != null ? new[] { audioFeedback, feedback } : new[] { feedback })
+        {
+            grid.GetControlFromPosition(0, grid.GetRow(status))!.TabIndex = reviewTab++;
+            status.TabIndex = reviewTab++;
+        }
         bool tuning = false;
         int tuneRevision = 0;
         int audioModeRevision = 0;
@@ -423,7 +455,6 @@ internal sealed class ResultDialog : AppearanceForm
                 while (pendingTune is { } next && !dialog.IsDisposed && dialog.DialogResult == DialogResult.None)
                 {
                     pendingTune = null;
-                    feedback.AccessibleName = null;
                     feedback.Text = $"Tuning to {next.Frequency:0.###} MHz…";
                     var (message, confirmed) = await apply(next.Frequency);
                     if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None || pendingTune.HasValue)
@@ -471,7 +502,6 @@ internal sealed class ResultDialog : AppearanceForm
                         var station = stationName != null ? $" Station: {stationName}." : "";
                         var number = displayedFrequency.ToString("0.###");
                         feedback.Text = $"Frequency: {number} MHz.{station}";
-                        feedback.AccessibleName = number + station;
                         if (frequencyChanged && dialog.ContainsFocus && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
                             feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
                                 AutomationNotificationProcessing.MostRecent, number);
@@ -564,7 +594,12 @@ internal sealed class ResultDialog : AppearanceForm
         }
         if (keyData == (Keys.Shift | Keys.Enter) && shiftEnterAction is { } secondary)
         {
-            if (secondary.Enabled) secondary.PerformClick();
+            _ = secondary();
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.D) && favouriteAction is { } saveFavourite)
+        {
+            saveFavourite();
             return true;
         }
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);

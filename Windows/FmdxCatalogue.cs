@@ -6,6 +6,15 @@ namespace StreamSift;
 
 internal sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address)
 {
+    internal const string MediaFormat = "FM receiver";
+
+    internal Station ToStation() => new(Name, Address, MediaFormat, null, Address, false);
+
+    internal static FmdxReceiver? FromStation(Station row) =>
+        row is { Format: MediaFormat, IsTrack: false, IsHls: false, IsVideo: false } &&
+        PublicNetwork.TryUrl(row.Url.AbsoluteUri, null, out var safe) && safe.Scheme == Uri.UriSchemeHttps &&
+        safe.Query.Length == 0 ? new(row.Name, "", "", "", safe) : null;
+
     public override string ToString() => string.Join(", ", new[] { Name, City, Country }
         .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
 

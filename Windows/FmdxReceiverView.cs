@@ -2,6 +2,17 @@ namespace StreamSift;
 
 internal enum FmReceiverOrder { Name, NameDescending, Country, City, GuestTuning }
 
+internal sealed record FmPickerState(string Query, FmReceiverView View, Uri? Selected)
+{
+    internal static FmPickerState Empty { get; } = new("", default, null);
+
+    internal static int Selection(FmdxReceiver[] matches, Uri? preferred, Uri? fallback = null)
+    {
+        int index = Array.FindIndex(matches, receiver => receiver.Address == preferred);
+        return index >= 0 ? index : Array.FindIndex(matches, receiver => receiver.Address == fallback);
+    }
+}
+
 internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order)
 {
     private static readonly StringComparer NameComparer = StringComparer.CurrentCultureIgnoreCase;

@@ -10,6 +10,7 @@ internal sealed partial class MainForm
     private FmdxRelay? fmdxRelay;
     private FmdxRelay? pendingFmRelay;
     private FmdxReceiver? playingReceiver;
+    private FmPickerState fmPickerState = FmPickerState.Empty;
     private int fmdxStepKhz = FmdxTuner.DefaultStepKHz;
     private readonly ToolStripMenuItem tuneFmCommand;
     private event Action? fmPlaybackChanged;
@@ -65,18 +66,35 @@ internal sealed partial class MainForm
         using var dialog = ResultDialog.FmReceiverPicker(receivers, OpenManual, PlayFmReceiver, TuneFmReceiverAsync,
             CanTuneReceiver, out Action refreshTuning, fmAccess.Access,
             (selection, token) => fmAccess.CheckAsync(client, selection, token, RefreshFmTuning),
-            () => playingReceiver?.Address);
+            () => fmdxRelay is { IsPlaying: true } ? playingReceiver?.Address : null,
+            fmPickerState, state => fmPickerState = state, SaveFmFavourite);
         fmPlaybackChanged += refreshTuning;
         try { dialog.ShowDialog(this); }
         finally { fmPlaybackChanged -= refreshTuning; }
     }
 
-    private async void PlayFmReceiver(ResultDialog picker, FmdxReceiver receiver, Action<string> report)
+    private void SaveFmFavourite(FmdxReceiver receiver, Action<string> report)
+    {
+        var station = receiver.ToStation();
+        try
+        {
+            if (favourites.Contains(station)) { report("Already in Favourites."); return; }
+            if (favourites.Merge([station], skipExisting: true) == 0) { report("Could not add this receiver to Favourites."); return; }
+            RefreshFavourites();
+            report("Added to Favourites.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            report("Could not save Favourites.");
+        }
+    }
+
+    private async void PlayFmReceiver(Form owner, FmdxReceiver receiver, Action<string> report)
     {
         var player = StreamPreview.FindPlayer(preferences.MediaPlayer, preferences.CustomPlayerPath);
         if (player == null || player.ShellPlaylist)
         {
-            ShowText("Play FM receiver", "Choose a media player such as Foobar2000 or VLC in Preferences, then try again.", picker);
+            ShowText("Play FM receiver", "Choose a media player such as Foobar2000 or VLC in Preferences, then try again.", owner);
             return;
         }
         fmdxPlay?.Cancel();
@@ -111,6 +129,7 @@ internal sealed partial class MainForm
                         fmdxRelay?.Dispose();
                         fmdxRelay = next;
                         playingReceiver = receiver;
+                        lastPlayed = receiver.Address;
                         RefreshFmTuning();
                         Status($"Playing {receiver.Name} through {player.Name}.");
                     }

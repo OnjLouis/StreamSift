@@ -26,6 +26,10 @@ internal static class FmdxChecks
             """u8.ToArray());
         check(receivers.Length == 2, "FMDX keeps distinct public HTTPS receivers and rejects locked, offline and unsafe entries.");
         var chosen = receivers.Single(receiver => receiver.City == "Winchester");
+        var imported = FavouritePlaylist.Parse(FavouritePlaylist.Export([chosen.ToStation()])).Stations.Single();
+        check(FmdxReceiver.FromStation(imported) is { } restored && restored.Address == chosen.Address &&
+            restored.Name == chosen.Name && FmdxReceiver.FromStation(imported with { IsTrack = true }) == null,
+            "An FM favourite round-trips through a playlist as a receiver rather than a direct audio address.");
         check(chosen.ToString() == "Hörne Receiver, Winchester, GB" &&
             chosen.Address.AbsolutePath == "/receiver/" && chosen.Matches("horne gb") &&
             chosen.Matches("United Kingdom") && !chosen.Matches("London"),

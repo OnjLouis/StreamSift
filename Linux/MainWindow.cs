@@ -1025,6 +1025,11 @@ internal sealed partial class MainWindow
     private void Play(Station[] selection, bool random = false)
     {
         if (selection.Length == 0) return;
+        if (selection is [var station] && FmdxReceiver.FromStation(station) is { } receiver)
+        {
+            _ = PlayFMAsync(receiver, SetStatus);
+            return;
+        }
         if (selection.Length > 1 && !selection.All(row => row.IsTrack))
         {
             SetStatus("Select one result to play it, or press Shift+Enter to save and open the selection.");

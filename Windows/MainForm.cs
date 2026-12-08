@@ -999,6 +999,11 @@ internal sealed partial class MainForm : AppearanceForm
     private void Play(Station[] selection, bool random = false)
     {
         if (selection.Length == 0) return;
+        if (selection is [var station] && FmdxReceiver.FromStation(station) is { } receiver)
+        {
+            PlayFmReceiver(this, receiver, _ => { });
+            return;
+        }
         if (selection.Length > 1 && !selection.All(row => row.IsTrack))
         {
             SetStatus("Select one result to play it, or press Shift+Enter to save and open the selection.");
@@ -1181,11 +1186,18 @@ internal sealed partial class MainForm : AppearanceForm
             var step = grid.Controls.OfType<ComboBox>().SingleOrDefault();
             var frequency = grid.Controls.OfType<NumericUpDown>().SingleOrDefault();
             var mono = grid.Controls.OfType<CheckBox>().SingleOrDefault();
-            var audioStatus = grid.Controls.OfType<Label>().SingleOrDefault(label => label.Name == "AudioModeStatus");
+            var audioStatus = grid.Controls.OfType<TextBox>().SingleOrDefault(field => field.Name == "AudioModeStatus");
+            var tunerStatus = grid.Controls.OfType<TextBox>().SingleOrDefault(field => field.Name == "TunerStatus");
+            var statusLabel = grid.Controls.OfType<Label>().SingleOrDefault(label => label.Text == "Stat&us:");
             if (step == null || frequency == null || step.TabIndex >= frequency.TabIndex ||
                 mono == null || !mono.Checked || !mono.Enabled || mono.AutoCheck ||
                 mono.AccessibilityObject.Name != "Force mono" || mono.TabIndex <= frequency.TabIndex ||
-                audioStatus?.AccessibilityObject.Name != "Forced mono." || audioStatus.TabStop ||
+                audioStatus is not { ReadOnly: true, TabStop: true, Text: "Forced mono." } ||
+                tunerStatus is not { ReadOnly: true, TabStop: true } ||
+                tunerStatus.AccessibilityObject.Name != "Tuner status" ||
+                statusLabel == null || tunerStatus.TabIndex != statusLabel.TabIndex + 1 ||
+                tunerStatus.TabIndex != grid.Controls.Cast<Control>().Max(control => control.TabIndex) ||
+                tuning.CancelButton is not Control close || close.Parent == null || close.Parent.TabIndex >= audioStatus.TabIndex ||
                 step.AccessibilityObject.Name != "Frequency step" ||
                 frequency.AccessibilityObject.Name != "Frequency in megahertz" ||
                 frequency.Increment != 0.1m ||
@@ -1212,13 +1224,15 @@ internal sealed partial class MainForm : AppearanceForm
         FmdxReceiver other = new("Other receiver", "Other city", "US", "United States", new Uri("https://other.example.org/"));
         FmdxReceiver? playing = null;
         using (var picker = ResultDialog.FmReceiverPicker([sample, other], () => { }, (_, _, _) => { },
-            (_, _, _) => Task.CompletedTask, receiver => receiver == playing, out Action refreshTuning))
+            (_, _, _) => Task.CompletedTask, receiver => receiver == playing, out Action refreshTuning,
+            initial: new("receiver", new(null, null, FmReceiverOrder.NameDescending), sample.Address)))
         {
             var grid = picker.Controls.OfType<TableLayoutPanel>().Single();
             var filter = grid.Controls.OfType<TextBox>().Single();
             var receiverList = grid.Controls.OfType<ListBox>().Single();
             var playReceiver = (Button)picker.AcceptButton!;
-            var tuneReceiver = playReceiver.Parent!.Controls.OfType<ShortcutButton>().Single(button => button.Text == "Tune receiver");
+            if (filter.Text != "receiver" || receiverList.Items[0] as FmdxReceiver != other ||
+                receiverList.SelectedItem as FmdxReceiver != sample) return 1;
             var mnemonicLabels = grid.Controls.OfType<Label>().Select(label => label.Text)
                 .Concat(playReceiver.Parent!.Controls.OfType<Button>().Select(button => button.Text));
             if ("ABCDEFGHIJKLMNOPQRSTUVWXYZ".Any(key => mnemonicLabels.Count(label => Control.IsMnemonic(key, label)) > 1))
@@ -1228,25 +1242,25 @@ internal sealed partial class MainForm : AppearanceForm
             }
             _ = filter.Handle;
             _ = receiverList.Handle;
-            if (tuneReceiver.Enabled)
+            if (playReceiver.Text != "Play receiver")
             {
                 Console.Error.WriteLine("Tune must be disabled before a receiver starts playing.");
                 return 1;
             }
             playing = sample;
             refreshTuning();
-            if (!tuneReceiver.Enabled)
+            if (playReceiver.Text != "Tune receiver")
             {
                 Console.Error.WriteLine("Tune must become available when the selected receiver starts playing.");
                 return 1;
             }
             receiverList.SelectedItem = other;
-            if (tuneReceiver.Enabled) return 1;
+            if (playReceiver.Text != "Play receiver") return 1;
             receiverList.SelectedItem = sample;
-            if (!tuneReceiver.Enabled) return 1;
+            if (playReceiver.Text != "Tune receiver") return 1;
             playing = null;
             refreshTuning();
-            if (tuneReceiver.Enabled) return 1;
+            if (playReceiver.Text != "Play receiver") return 1;
             filter.Text = "hidden result";
             if (receiverList.Items.Count != 0 || playReceiver.Enabled)
             {
@@ -1262,9 +1276,7 @@ internal sealed partial class MainForm : AppearanceForm
                 playReceiver.DialogResult != DialogResult.None ||
                 picker.CancelButton is not Button { Text: "Cancel", DialogResult: DialogResult.Cancel } cancelReceiver ||
                 cancelReceiver.AccessibilityObject.KeyboardShortcut != "Esc" ||
-                tuneReceiver.AccessibilityObject.KeyboardShortcut != "Shift+Enter" ||
-                playReceiver.Parent != cancelReceiver.Parent || playReceiver.TabIndex >= tuneReceiver.TabIndex ||
-                tuneReceiver.TabIndex >= cancelReceiver.TabIndex ||
+                playReceiver.Parent != cancelReceiver.Parent || playReceiver.TabIndex >= cancelReceiver.TabIndex ||
                 receiverList.TabIndex >= playReceiver.Parent!.TabIndex ||
                 !picker.HelpFor(filter).Contains("Down Arrow", StringComparison.Ordinal))
             {
