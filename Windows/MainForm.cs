@@ -1224,6 +1224,13 @@ internal sealed partial class MainForm : AppearanceForm
             var receiverList = grid.Controls.OfType<ListBox>().Single();
             var playReceiver = (Button)picker.AcceptButton!;
             var tuneReceiver = playReceiver.Parent!.Controls.OfType<ShortcutButton>().Single(button => button.Text == "Tune receiver");
+            var mnemonicLabels = grid.Controls.OfType<Label>().Select(label => label.Text)
+                .Concat(playReceiver.Parent!.Controls.OfType<Button>().Select(button => button.Text));
+            if ("ABCDEFGHIJKLMNOPQRSTUVWXYZ".Any(key => mnemonicLabels.Count(label => Control.IsMnemonic(key, label)) > 1))
+            {
+                Console.Error.WriteLine("FM receiver picker access keys must be unique.");
+                return 1;
+            }
             _ = filter.Handle;
             _ = receiverList.Handle;
             if (tuneReceiver.Enabled)

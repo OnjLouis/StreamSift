@@ -190,7 +190,7 @@ internal sealed class ResultDialog : AppearanceForm
         actions.Controls.Add(tuneButton);
         actions.Controls.SetChildIndex(tuneButton, 1);
         ((Control)dialog.CancelButton!).TabIndex = 2;
-        var random = new Button { Text = "Play &random", AutoSize = true, TabIndex = 3 };
+        var random = new Button { Text = "Play ran&dom", AutoSize = true, TabIndex = 3 };
         var options = new Button { Text = "Filter and s&ort receivers…", AutoSize = true, TabIndex = 4 };
         actions.Controls.Add(random);
         actions.Controls.Add(options);
