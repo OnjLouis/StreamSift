@@ -5,18 +5,22 @@ using System.Text.Json;
 namespace StreamSift;
 
 internal sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address,
-    KiwiBand? Kiwi = null, bool Local = false)
+    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false)
 {
     internal const string MediaFormat = "FM receiver";
     internal const string KiwiMediaFormat = "KiwiSDR receiver";
-    internal string Provider => Kiwi == null ? "FM-DX" : "KiwiSDR";
+    internal bool HasSessionTuning => OpenWebRx || Kiwi != null;
+    internal string Provider => OpenWebRx ? OpenWebRxPage.Provider : Kiwi == null ? "FM-DX" : "KiwiSDR";
 
-    internal Station ToStation() => new(Name, Address, Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : KiwiMediaFormat,
+    internal Station ToStation() => new(Name, Address, OpenWebRx ? OpenWebRxPage.MediaFormat :
+        Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : KiwiMediaFormat,
         null, Address, false) { LocalOnly = Local };
 
     internal static FmdxReceiver? FromStation(Station row) =>
         row is { IsTrack: false, IsHls: false, IsVideo: false } ? row.Format switch
         {
+            OpenWebRxPage.MediaFormat when LocalMedia.TryPlaybackAddress(row, out var web) && web.Query.Length == 0 =>
+                new(row.Name, "", "", "", web, Local: row.LocalOnly, OpenWebRx: true),
             MediaFormat when PublicNetwork.TryUrl(row.Url.AbsoluteUri, null, out var fm) &&
                 fm.Scheme == Uri.UriSchemeHttps && fm.Query.Length == 0 => new(row.Name, "", "", "", fm),
             KiwiMediaFormat when KiwiCatalogue.TryAddress(row.Url.AbsoluteUri, out var kiwi) =>
@@ -26,7 +30,7 @@ internal sealed record FmdxReceiver(string Name, string City, string Country, st
             _ => null
         } : null;
 
-    public override string ToString() => string.Join(", ", new[] { Name, City, Country, Kiwi == null ? "" : $"KiwiSDR, {Kiwi}" }
+    public override string ToString() => string.Join(", ", new[] { Name, City, Country, OpenWebRx ? Provider : Kiwi == null ? "" : $"KiwiSDR, {Kiwi}" }
         .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
 
     internal bool Matches(string query)
@@ -80,8 +84,13 @@ internal sealed class FmdxCatalogue
             var directory = new UriBuilder(address) { Path = address.AbsolutePath.TrimEnd('/') + "/" }.Uri;
             string name = Text(entry, "name", 180);
             if (name.Length == 0) continue;
-            receivers.TryAdd(directory, new(name, Text(entry, "city", 100), Text(entry, "country", 32).ToUpperInvariant(),
-                Text(entry, "countryName", 180), directory));
+            string country = Text(entry, "country", 32).ToUpperInvariant();
+            string countryName = Text(entry, "countryName", 180);
+            // The directory can publish a UK name with an IE code for a receiver in Northern Ireland.
+            if (country is "GB" or "UK" || countryName.Equals("United Kingdom", StringComparison.OrdinalIgnoreCase) ||
+                countryName.StartsWith("United Kingdom of Great Britain and Northern Ireland", StringComparison.OrdinalIgnoreCase))
+                (country, countryName) = ("GB", "United Kingdom");
+            receivers.TryAdd(directory, new(name, Text(entry, "city", 100), country, countryName, directory));
         }
         return receivers.Values.OrderBy(receiver => receiver.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
@@ -136,6 +145,7 @@ internal static class FmdxAudio
 
     internal static async Task<ReceiverAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
     {
+        if (receiver.OpenWebRx) return await OpenWebRxAudio.OpenAsync(receiver, token).ConfigureAwait(false);
         if (receiver.Kiwi != null) return await KiwiAudio.OpenAsync(receiver, token).ConfigureAwait(false);
         using (var pageClient = PublicNetwork.CreateClient())
             await ReadPlayerPageAsync(pageClient, receiver, token).ConfigureAwait(false);

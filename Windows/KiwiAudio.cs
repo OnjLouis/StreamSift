@@ -1,14 +1,27 @@
 using System.Globalization;
+using System.Buffers.Binary;
 using System.Net.WebSockets;
 using System.Text;
 
 namespace StreamSift;
 
-internal enum KiwiMode { AM, LSB, USB, CW }
+internal enum KiwiMode { AM, LSB, USB, CW, NFM, WFM }
 
-internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : ReceiverAudioStream
+internal interface ISessionReceiverTuning
 {
+    KiwiBand Band { get; }
+    decimal Frequency { get; }
+    KiwiMode Mode { get; }
+    IReadOnlyList<KiwiMode> SupportedModes { get; }
+    int? SignalDbm { get; }
+    Task TuneAsync(decimal frequency, KiwiMode mode, CancellationToken token);
+}
+
+internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : ReceiverAudioStream, ISessionReceiverTuning
+{
+    internal static readonly IReadOnlyList<KiwiMode> Modes = [KiwiMode.AM, KiwiMode.LSB, KiwiMode.USB, KiwiMode.CW];
     private const int SoundHeaderBytes = 10;
+    private const int SignalOffset = 8, SignalBias = 127;
     private const byte UnsupportedSoundFlags = 0x08 | 0x10; // Stereo/IQ or compressed audio.
     private const byte LittleEndianSound = 0x80;
     private readonly SemaphoreSlim sends = new(1);
@@ -21,9 +34,18 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
     private long nextKeepAlive;
     private volatile int frequencyHz = (int)(band.Start * 1000000m);
     private volatile KiwiMode mode;
+    private volatile int signalDbm = int.MinValue;
+    internal bool NarrowBandwidth { get; private set; }
     internal decimal Frequency => frequencyHz / 1000000m;
     internal KiwiBand Band => band;
     internal KiwiMode Mode => mode;
+    KiwiBand ISessionReceiverTuning.Band => Band;
+    decimal ISessionReceiverTuning.Frequency => Frequency;
+    KiwiMode ISessionReceiverTuning.Mode => Mode;
+    IReadOnlyList<KiwiMode> ISessionReceiverTuning.SupportedModes => Modes;
+    public int? SignalDbm => signalDbm == int.MinValue ? null : signalDbm;
+    Task ISessionReceiverTuning.TuneAsync(decimal frequency, KiwiMode selectedMode, CancellationToken token) =>
+        TuneAsync(frequency, selectedMode, token);
     protected override int PrerollBytes => 4096;
 
     internal static async Task<ReceiverAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
@@ -102,7 +124,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
         return range;
     }
 
-    internal static string TuneCommand(decimal mhz, KiwiMode mode)
+    internal static string TuneCommand(decimal mhz, KiwiMode mode, bool narrowBandwidth = false)
     {
         var (name, low, high) = mode switch
         {
@@ -111,15 +133,36 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
             KiwiMode.CW => ("cw", 400, 1000),
             _ => ("am", -3500, 3500)
         };
+        if (narrowBandwidth)
+        {
+            int margin = (high - low) / 8;
+            low += margin;
+            high -= margin;
+        }
         return FormattableString.Invariant($"SET mod={name} low_cut={low} high_cut={high} freq={mhz * 1000:0.000}");
     }
 
-    internal async Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token)
+    internal Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token) =>
+        SendTuningAsync(mhz, selectedMode, null, token);
+
+    internal Task SetBandwidthAsync(bool narrow, CancellationToken token) =>
+        SendTuningAsync(null, null, narrow, token);
+
+    private async Task SendTuningAsync(decimal? frequency, KiwiMode? selectedMode, bool? narrow, CancellationToken token)
     {
-        if (!band.Contains(mhz)) throw new InvalidDataException($"Enter a frequency from {band}.");
-        await SendAsync(TuneCommand(mhz, selectedMode), token).ConfigureAwait(false);
-        frequencyHz = (int)(mhz * 1000000m);
-        mode = selectedMode;
+        await sends.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            decimal mhz = frequency ?? Frequency;
+            KiwiMode nextMode = selectedMode ?? Mode;
+            bool useNarrow = narrow ?? NarrowBandwidth;
+            if (!band.Contains(mhz)) throw new InvalidDataException($"Enter a frequency from {band}.");
+            await WriteAsync(TuneCommand(mhz, nextMode, useNarrow), token).ConfigureAwait(false);
+            frequencyHz = (int)(mhz * 1000000m);
+            mode = nextMode;
+            NarrowBandwidth = useNarrow;
+        }
+        finally { sends.Release(); }
     }
 
     protected override async ValueTask<int> ReadAudioAsync(Memory<byte> output, CancellationToken token)
@@ -166,6 +209,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
                 await ApplyMessageAsync(Encoding.UTF8.GetString(frame, 4, length - 4), token).ConfigureAwait(false);
             if (!configured || length <= SoundHeaderBytes || !frame.AsSpan(0, 3).SequenceEqual("SND"u8) ||
                 (frame[3] & UnsupportedSoundFlags) != 0 || (length - SoundHeaderBytes) % 2 != 0) continue;
+            signalDbm = (int)Math.Round(BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(SignalOffset)) / 10d - SignalBias);
             if ((frame[3] & LittleEndianSound) != 0)
                 for (int i = SoundHeaderBytes; i < length; i += 2) (frame[i], frame[i + 1]) = (frame[i + 1], frame[i]);
             position = SoundHeaderBytes;
@@ -197,13 +241,12 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
     private async Task SendAsync(string command, CancellationToken token)
     {
         await sends.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            await connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(), WebSocketMessageType.Text,
-                true, token).ConfigureAwait(false);
-        }
+        try { await WriteAsync(command, token).ConfigureAwait(false); }
         finally { sends.Release(); }
     }
+
+    private ValueTask WriteAsync(string command, CancellationToken token) =>
+        connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(), WebSocketMessageType.Text, true, token);
 
     public override void Dispose() => connection.Dispose();
 }

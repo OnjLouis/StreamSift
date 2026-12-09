@@ -543,6 +543,22 @@ var emptyIndex = await new SearchSequence(fixtureClient).FindAsync("https://file
 Require(emptyIndex.Result.EntryWasFileIndex && emptyIndex.Result.Stations.Count == 0 && emptyIndex.Attempts == 1,
     "An index with no supported files reports an empty track listing without other search methods.");
 
+const string mediaListing = "https://files.example/catalogue.html";
+handler.Text(mediaListing, "<title>Music and videos</title>" +
+    string.Concat(Enumerable.Range(1, 45).Select(i => $"<a href='songs/song{i}.mp3'>Song {i}</a>")) +
+    "<a href='videos/listen-live.mp4'>First video</a><a href='https://other.example/song.mp3'>External</a>" +
+    "<a href='songs/private.mp3?token=fixture'>Signed</a>");
+var linkedMedia = await engine.FindAsync(new Uri(mediaListing), CancellationToken.None);
+Require(linkedMedia is { EntryWasFileIndex: true, Requests: 1 } && linkedMedia.Stations.Count == 46 &&
+    linkedMedia.Stations[44].Name == "Song 45" && linkedMedia.Stations[45] is { Name: "First video", IsVideo: true, IsTrack: true },
+    "A large public media listing returns its same-origin audio and video files without probing every link.");
+
+const string largeTagFile = "https://files.example/large-tag.mp3";
+handler.LargeTagAudio(largeTagFile);
+var largeTagResult = await engine.FindAsync(new Uri(largeTagFile), CancellationToken.None);
+Require(largeTagResult.Stations is [{ Format: "MP3", IsTrack: true }] && largeTagResult.Requests == 2,
+    "A direct MP3 with a large ID3 tag is verified with a small range after the tag.");
+
 const string podcastPage = "https://podcast.example/show/";
 const string podcastFeed = podcastPage + "index.php?xml_feed=y";
 handler.Text(podcastPage, """
@@ -1090,12 +1106,27 @@ try
         !PublicNetwork.TryUrl("https://listen.di.fm/trance?%6cisten_key=fixture", null, out _) &&
         PublicNetwork.TryUrl("https://elsewhere.example/live?token=public-selector", null, out _),
         "Keep known DI.FM subscriber routes out of verification without stripping public stream parameters.");
+    const string xiphExport = "https://dir.xiph.org/yp.xml";
+    const string xiphMount = "https://radio.example/xiph-only";
+    handler.Text(xiphExport, """
+        <directory>
+          <entry><server_name>Xiph only radio</server_name><listen_url>https://radio.example/xiph-only</listen_url></entry>
+          <entry><server_name>Xiph only radio</server_name><listen_url>http://127.0.0.1/private</listen_url></entry>
+          <entry><server_name>Xiph only radio</server_name><listen_url></listen_url></entry>
+          <entry><server_name>WTEST from Xiph</server_name><listen_url>https://radio.example/xiph-wtest</listen_url></entry>
+          <entry><server_name>Guitar Station</server_name><genre>Blues, Soul</genre><listen_url>https://radio.example/xiph-blues</listen_url></entry>
+          <entry><server_name>Unrelated radio</server_name><listen_url>https://radio.example/unrelated</listen_url></entry>
+        </directory>
+        """, "application/xml");
+    handler.Audio(xiphMount, mp3);
+    handler.Audio("https://radio.example/xiph-wtest", mp3);
+    handler.Audio("https://radio.example/xiph-blues", mp3);
     int beforeName = handler.Seen.Count;
     var byName = await lookup.FindByNameAsync("wtest", CancellationToken.None);
-    Require(byName.Stations.Select(station => station.Name).ToHashSet().SetEquals(["WTEST", "WTEST-FM Harbour"]) &&
+    Require(byName.Stations.Select(station => station.Name).ToHashSet().SetEquals(["WTEST", "WTEST-FM Harbour", "WTEST from Xiph"]) &&
         byName.Stations[0].FoundOn.IdnHost == "iprd-org.github.io" &&
-        handler.Seen.Skip(beforeName).SequenceEqual([iprdApi, "https://radio.example/wtest-extra", "https://radio.example/wtest-live"]),
-        "Search both catalogues locally, rank exact matches first, preserve the source and do not resend duplicate streams.");
+        handler.Seen.Skip(beforeName).SequenceEqual([xiphExport, iprdApi, "https://radio.example/wtest-extra", "https://radio.example/wtest-live", "https://radio.example/xiph-wtest"]),
+        "Search all three catalogues, rank exact matches first, preserve the source and do not resend duplicate streams.");
     int beforeWarmName = handler.Seen.Count;
     await lookup.FindByNameAsync("WTEST", CancellationToken.None);
     Require(!handler.Seen.Skip(beforeWarmName).Contains(iprdApi) &&
@@ -1131,27 +1162,16 @@ try
     int beforeEmptyGenre = handler.Seen.Count;
     var blues = await genreSearch.FindStationAsync("Blues", CancellationToken.None,
         preferHttpsPlayback: true, includePodcasts: true);
-    Require(blues.Method == SearchMethod.Directory && blues.Result.Stations.Count == 0 &&
-        handler.Seen.Skip(beforeEmptyGenre).SequenceEqual([bluesQuery]),
-        "An empty genre must not trigger a podcast lookup.");
+    Require(blues.Method == SearchMethod.Directory && blues.Result.Stations is [{ Name: "Guitar Station" }] &&
+        handler.Seen.Skip(beforeEmptyGenre).SequenceEqual([bluesQuery, "https://radio.example/xiph-blues"]),
+        "Xiph genre tags supply a station when Radio Browser has no match, without starting a podcast lookup.");
 
-    const string xiphExport = "https://dir.xiph.org/yp.xml";
-    const string xiphMount = "https://radio.example/xiph-only";
-    handler.Text(xiphExport, """
-        <directory>
-          <entry><server_name>Xiph only radio</server_name><listen_url>https://radio.example/xiph-only</listen_url></entry>
-          <entry><server_name>Xiph only radio</server_name><listen_url>http://127.0.0.1/private</listen_url></entry>
-          <entry><server_name>Xiph only radio</server_name><listen_url></listen_url></entry>
-          <entry><server_name>Unrelated radio</server_name><listen_url>https://radio.example/unrelated</listen_url></entry>
-        </directory>
-        """, "application/xml");
-    handler.Audio(xiphMount, mp3);
     int beforeXiph = handler.Seen.Count;
     var xiph = await lookup.FindByNameAsync("Xiph only radio", CancellationToken.None);
     Require(xiph.Stations is [{ Name: "Xiph only radio", IsTrack: false }] &&
         xiph.Stations[0].FoundOn.AbsoluteUri == "https://dir.xiph.org/" &&
-        handler.Seen.Skip(beforeXiph).SequenceEqual([xiphExport, xiphMount]),
-        "Use the public Icecast catalogue only after the other catalogues miss, verifying only safe matching streams.");
+        handler.Seen.Skip(beforeXiph).SequenceEqual([xiphMount]),
+        "Verify safe matching streams from the public Icecast catalogue even when no primary directory matches.");
     int beforeWarmXiph = handler.Seen.Count;
     var warmXiph = await lookup.FindByNameAsync("xiph only radio", CancellationToken.None);
     Require(warmXiph.Stations.Count == 1 && handler.Seen.Skip(beforeWarmXiph).SequenceEqual([xiphMount]),
@@ -1298,7 +1318,7 @@ try
         !SearchSequence.CanSearchStation("https://127.0.0.1/path"),
         "Recognize a podcast title with ordinary punctuation without turning a private address into a name search.");
 
-    var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v1.json.gz");
+    var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v2.json.gz");
     var previousXiph = File.ReadAllBytes(xiphCache);
     File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));
     handler.Text(xiphExport, """
@@ -1640,6 +1660,8 @@ sealed class Fixture : HttpMessageHandler
     public List<string> Seen { get; } = [];
     public Dictionary<string, string> Forms { get; } = [];
     public Action? OnRequest { get; set; }
+    private string? largeTagAudio;
+    public void LargeTagAudio(string uri) => largeTagAudio = uri;
     public void Text(string uri, string text, string type = "text/html") => fixtures[uri] = () =>
         new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, type) };
     public void Audio(string uri, byte[] bytes, string? name = null, string? br = null,
@@ -1675,9 +1697,31 @@ sealed class Fixture : HttpMessageHandler
         Seen.Add(path);
         if (request.Method == HttpMethod.Post && request.Content != null)
             Forms[path] = await request.Content.ReadAsStringAsync(token);
-        var response = fixtures.TryGetValue(path, out var create) ? create() : new(HttpStatusCode.NotFound);
+        var response = path == largeTagAudio ? LargeTagResponse(request) :
+            fixtures.TryGetValue(path, out var create) ? create() : new(HttpStatusCode.NotFound);
         response.RequestMessage = request;
         return response;
+    }
+
+    private static HttpResponseMessage LargeTagResponse(HttpRequestMessage request)
+    {
+        const int offset = 1048586, size = offset + 4096;
+        byte[] bytes = new byte[4096];
+        var range = request.Headers.Range?.Ranges.Single();
+        if (range == null)
+        {
+            "ID3"u8.CopyTo(bytes);
+            bytes[3] = 4;
+            bytes[7] = 64; // 1 MiB of tag content.
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes)
+                { Headers = { ContentLength = size, ContentType = new("audio/mpeg") } } };
+        }
+        if (range.From != offset || range.To != size - 1) return new(HttpStatusCode.RequestedRangeNotSatisfiable);
+        byte[] frame = [0xff, 0xfb, 0x90, 0x64];
+        frame.CopyTo(bytes, 0);
+        frame.CopyTo(bytes, 417);
+        return new(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(bytes)
+            { Headers = { ContentType = new("audio/mpeg"), ContentRange = new(offset, size - 1, size) } } };
     }
 
     private sealed class NetworkBody(byte[] data) : MemoryStream(data)

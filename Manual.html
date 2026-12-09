@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.4.15</p>
+<p id="current-version">Version 1.4.18</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -28,6 +28,21 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.18</h3>
+<ul>
+<li>Narrow bandwidth takes effect when toggled on KiwiSDR and OpenWebRX receivers.</li>
+</ul>
+<h3>1.4.17</h3>
+<ul>
+<li>Radio receivers show signal strength when available. More Tuning Options adds bandwidth, and OpenWebRX adds squelch and supported text decoders.</li>
+<li>Large public audio and video listings can be read without fetching each file. StreamSift can verify an MP3 beyond a large ID3 tag by requesting a small part of the file.</li>
+<li>Improves foreground activation when restoring StreamSift from the Windows desktop or system tray.</li>
+</ul>
+<h3>1.4.16</h3>
+<ul>
+<li>Paste a guest OpenWebRX or OpenWebRX+ receiver page into search to play it and tune within its active band. Radio Receivers has an OpenWebRX filter and a link to Receiverbook.</li>
+<li>Show a single United Kingdom choice in the receiver country filter.</li>
+</ul>
 <h3>1.4.15</h3>
 <ul>
 <li>With Minimise to the system tray enabled, minimising keeps receiver playback connected. Alt+F4 quits.</li>
@@ -183,7 +198,7 @@ dd { margin-bottom: .5rem; }
 <p>To browse a streaming server, enter its main address or public status page. StreamSift checks the advertised audio in batches. Large listings may take longer, and some channels may be off air or unavailable in your region. Opening a direct stream address only checks that stream.</p>
 <p>You can paste a TuneIn station page, such as <code>tunein.com/radio/WNYC-FM-939-s21606/</code>. StreamSift checks the public stream addresses for that station and skips entries labelled as a different station.</p>
 <p>Keep the port number when entering a streaming server. For an address such as <code>radio.example:8000</code>, the website search tries HTTPS first and can retry HTTP if it cannot connect. Provide <code>http://</code> explicitly for a server you know uses plain HTTP. An explicit HTTPS address is not changed.</p>
-<p>Enter a station name or call sign, such as <code>WNYC</code>, and use Find Streams and Files. If the name matches a recent successful website search, StreamSift checks that site again. Otherwise it looks in Radio Browser and the <a href="https://iprd-org.github.io/iprd/">International Public Radio Directory</a> (IPRD), verifies the audio, and shows the source in Details. If those sources yield no playable match, StreamSift also checks the <a href="https://dir.xiph.org/">Xiph Icecast directory</a>. A bare <code>.mp3</code> name is a station-name hint, not a requirement for MP3 audio. Use Look up in radio directory to search only for radio. If you have the station website address, you can search that directly. The first directory search may take longer while the catalogues download. Browser-assisted search requires a website address.</p>
+<p>Enter a station name or call sign, such as <code>WNYC</code>, and use Find Streams and Files. If the name matches a recent successful website search, StreamSift checks that site again. Otherwise it checks Radio Browser, the <a href="https://iprd-org.github.io/iprd/">International Public Radio Directory</a> (IPRD), and the <a href="https://dir.xiph.org/">Xiph Icecast directory</a> in parallel, then verifies the audio and shows the source in Details. Genre searches use Radio Browser and Xiph Icecast. You can also search a station website or an individual Icecast or SHOUTcast server address. The first directory search can take longer while the catalogues download.</p>
 <p>Some streaming servers offer an alternate address for media players. When StreamSift verifies that the alternate carries the same live MP3 station at the same bitrate, it can show that address instead of listing both versions.</p>
 <p>The <strong>Look up in radio directory</strong> button (Ctrl+Shift+D) checks the Radio Browser directory for the website and verifies matching stream addresses. The command is also in Actions. The first lookup downloads a public catalogue, which is cached for up to a day. A channel page only matches entries for that page. To look for other stations on the same network, enter its homepage instead. Directory entries can be out of date.</p>
 <h3>Browse radio genres</h3>
@@ -279,6 +294,9 @@ dd { margin-bottom: .5rem; }
 <p>Press <kbd>Ctrl+M</kbd> to browse FM-DX and KiwiSDR together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Enter to play the selected receiver in your media player. After it starts playing, press Enter again or use <kbd>Shift+Enter</kbd> to open Tune. Press <kbd>Ctrl+D</kbd> to save the receiver to Favourites.</p>
 <p>While a tunable receiver is playing, <kbd>Ctrl+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune receiver</strong> or press <kbd>Alt+T</kbd>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
 <p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, LSB, USB and CW. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
+<p>To use a guest OpenWebRX or OpenWebRX+ receiver, paste the receiver's page address into the search field. Play the result and press <kbd>Ctrl+T</kbd> when the player starts. You can change frequency and demodulation within the receiver's active band for your listening session. Your player needs to support live FLAC over HTTP, as it does for KiwiSDR.</p>
+<p>Choose <strong>OpenWebRX</strong> in <strong>Filter and Sort Receivers</strong> to see OpenWebRX receivers from your current search or Favourites. <strong>Open Receiverbook</strong> in the same dialog opens the public directory in your browser.</p>
+<p><strong>Signal strength</strong> is available in Tune when the receiver reports it. In <strong>More Tuning Options</strong>, <strong>Narrow bandwidth</strong> takes effect immediately. OpenWebRX uses its full filter while a decoder is active. OpenWebRX also offers squelch and any text decoders advertised by the active receiver and compatible with USB or LSB. Use <strong>Apply</strong> for squelch, decoder and tone changes. <strong>Read latest</strong> moves to the newest line. <strong>Pause updates</strong> freezes the display while audio continues.</p>
 <p>Use Up and Down to tune, or type a frequency and press Enter. If the receiver supports it, check <strong>Force mono</strong> to reduce noise on a weak signal. Press <kbd>Alt+U</kbd> to read the tuner status, or reach it at the end of the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <h2 id="credits">Credits and support</h2>
 <p>Artwork by Alice Louis</p>

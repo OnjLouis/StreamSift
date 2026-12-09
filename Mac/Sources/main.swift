@@ -212,7 +212,7 @@ import UniformTypeIdentifiers
         cancel.target = self
         cancel.action = #selector(cancelSearch)
         label("Find Streams and Files", for: find, hint: "Search a public address, a station name or call sign, or a podcast title.")
-        label("Radio Receivers", for: browseReceivers, hint: "Browses and plays public FM-DX and KiwiSDR receivers.")
+        label("Radio Receivers", for: browseReceivers, hint: "Browses and plays public radio receivers.")
         label("Browse Genres", for: browseGenres, hint: "Choose a music genre and find live radio stations. You can also press Command+Option+G.")
         label("Cancel", for: cancel, hint: "Stop the current search. You can also press Escape.")
         let entry = NSStackView(views: [caption, address])
@@ -1130,8 +1130,10 @@ import UniformTypeIdentifiers
             checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true },
             saveFavourite: { [weak self] in self?.saveFMFavourite($0) })
         fmPicker = picker
+        let discovered = (allStations + favourites).compactMap(FMReceiver.from).filter { $0.openWebRx == true } +
+            [fmSession?.receiver, pendingFM?.receiver].compactMap { $0 }.filter { $0.openWebRx == true }
         picker.present(on: window, restoring: fmPickerState,
-                       pending: { [weak self] in self?.pendingFM?.receiver.address }) { [weak self, weak picker] in
+                       pending: { [weak self] in self?.pendingFM?.receiver.address }, discovered: discovered) { [weak self, weak picker] in
             guard let self else { return }
             if let picker { fmPickerState = picker.state }
             fmPicker = nil
@@ -1153,13 +1155,13 @@ import UniformTypeIdentifiers
     }
 
     private func currentFMGuestAccess(_ receiver: FMReceiver) -> FMGuestAccess {
-        if receiver.kiwi != nil { return .allowed }
+        if receiver.hasSessionTuning { return .allowed }
         guard let cached = fmGuestAccess[receiver.addressIdentity], cached.until > Date() else { return .unknown }
         return cached.value
     }
 
     private func checkFMGuestAccess(_ receiver: FMReceiver) async -> Bool {
-        if receiver.kiwi != nil { return false }
+        if receiver.hasSessionTuning { return false }
         let address = receiver.addressIdentity
         if let cached = fmGuestAccess[address], cached.until > Date() { return false }
         guard fmGuestChecks.insert(address).inserted else { return false }
@@ -1196,8 +1198,8 @@ import UniformTypeIdentifiers
 
     private func showFMTuning(_ receiver: FMReceiver, parent: NSWindow) {
         guard fmTuning == nil, canTuneFM(receiver), let session = fmSession else { return }
-        let tuning = FMTuningSheet(session: session, stepIndex: receiver.kiwi == nil ? fmStep : kiwiStep) { [weak self] value in
-            if receiver.kiwi == nil { self?.fmStep = value }
+        let tuning = FMTuningSheet(session: session, stepIndex: receiver.hasSessionTuning ? kiwiStep : fmStep) { [weak self] value in
+            if !receiver.hasSessionTuning { self?.fmStep = value }
             else { self?.kiwiStep = value }
         }
         fmTuning = tuning

@@ -16,7 +16,7 @@ internal sealed class FmdxRelay : IDisposable
     private readonly string name;
     private readonly Func<CancellationToken, Task<string?>>? readTitle;
     private ReceiverAudioStream? primed;
-    private volatile KiwiAudio? activeKiwi;
+    private volatile ISessionReceiverTuning? activeSession;
     private readonly bool kiwi;
     private readonly Action<bool>? playbackChanged;
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -44,7 +44,7 @@ internal sealed class FmdxRelay : IDisposable
 
     internal Uri Address { get; }
     internal bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
-    internal KiwiAudio? PlayingKiwi => IsPlaying ? activeKiwi : null;
+    internal ISessionReceiverTuning? PlayingSession => IsPlaying ? activeSession : null;
 
     private async Task RunAsync(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed, CancellationToken token)
     {
@@ -162,7 +162,7 @@ internal sealed class FmdxRelay : IDisposable
                     }
                     if (!deliveringAudio)
                     {
-                        activeKiwi = audio as KiwiAudio;
+                        activeSession = audio as ISessionReceiverTuning;
                         audioStarted = true;
                         Volatile.Write(ref deliveringAudio, true);
                         playbackChanged?.Invoke(true);
@@ -177,7 +177,7 @@ internal sealed class FmdxRelay : IDisposable
             finally
             {
                 metadata.Cancel();
-                activeKiwi = null;
+                activeSession = null;
                 if (deliveringAudio)
                 {
                     Volatile.Write(ref deliveringAudio, false);

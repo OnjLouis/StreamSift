@@ -3,7 +3,7 @@ using System.Windows.Forms.Automation;
 
 namespace StreamSift;
 
-internal sealed class ResultDialog : AppearanceForm
+internal sealed partial class ResultDialog : AppearanceForm
 {
     private readonly Action openManual;
     private readonly (Control Input, string Help)[] fields;
@@ -241,7 +241,14 @@ internal sealed class ResultDialog : AppearanceForm
             finally { list.EndUpdate(); }
             random.Enabled = matches.Length > 0;
             UpdateTuneButton();
-            resultCount.Text = matches.Length == 0 ? "No matching receivers" : matches.Length == 1 ? "1 receiver" : $"{matches.Length} receivers";
+            resultCount.Text = matches.Length switch
+            {
+                0 when view.Provider == OpenWebRxPage.Provider && !receivers.Any(receiver => receiver.OpenWebRx) =>
+                    "Paste an OpenWebRX receiver page into Search. Find receivers through Receiverbook in Filter and Sort.",
+                0 => "No matching receivers",
+                1 => "1 receiver",
+                _ => $"{matches.Length} receivers"
+            };
             return index;
         }
         random.Click += (_, _) =>
@@ -301,12 +308,23 @@ internal sealed class ResultDialog : AppearanceForm
         var sort = Choice("Sort order", ["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"], (int)view.Order);
         var check = new Button { Text = "Check &tuning access", AutoSize = true, Enabled = probe != null };
         var status = new Label { AutoSize = true };
+        var directory = new LinkLabel { Text = "Open Receiverbook", AutoSize = true, TabStop = true };
+        directory.LinkClicked += (_, _) =>
+        {
+            try
+            {
+                using var browser = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    OpenWebRxPage.DirectoryUrl) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception) { status.Text = "Could not open Receiverbook."; }
+        };
         var dialog = new ResultDialog("Filter and Sort Receivers", "Apply", openManual, 400,
             ("Receiver t&ype:", provider, "Shows all receivers or only the selected receiver platform."),
             ("&Country:", country, "Limits receivers to the selected country."),
             ("&Guest tuning:", access, "Filters by the last tuning access check."),
             ("&Sort order:", sort, "Changes the order of the receiver list."),
             ("Tuning access:", check, "Checks public tuning controls for receivers in this country and search."),
+            ("OpenWebRX directory:", directory, "Opens Receiverbook in your browser. Paste a receiver page into StreamSift to listen."),
             ("Status:", status, "Shows the number of receivers checked."));
         FmReceiverView Read() => new(country.SelectedIndex == 0 ? null : countries[country.SelectedIndex - 1].Code,
             accessValues[access.SelectedIndex], (FmReceiverOrder)sort.SelectedIndex,
@@ -332,9 +350,12 @@ internal sealed class ResultDialog : AppearanceForm
         int stepKhz, Action<int> setStep, Func<decimal, Task<(string Message, bool Confirmed)>> apply,
         Func<CancellationToken, Task<FmdxLiveState?>>? readLive = null,
         Func<bool, Task<(string Message, bool Confirmed)>>? setForcedMono = null, bool? initialForcedMono = null,
-        KiwiMode kiwiMode = KiwiMode.AM, Func<decimal, KiwiMode, Task<(string Message, bool Confirmed)>>? applyKiwiMode = null)
+        KiwiMode kiwiMode = KiwiMode.AM, Func<decimal, KiwiMode, Task<(string Message, bool Confirmed)>>? applyKiwiMode = null,
+        KiwiBand? sessionBand = null, IReadOnlyList<KiwiMode>? supportedModes = null,
+        Func<string?>? readSignal = null, Action<Form>? openListeningOptions = null)
     {
-        var kiwi = receiver.Kiwi;
+        var kiwi = sessionBand ?? receiver.Kiwi;
+        var modes = (supportedModes ?? KiwiAudio.Modes).ToArray();
         decimal minimum = kiwi?.Minimum ?? FmdxTuner.MinimumFm, maximum = kiwi?.Maximum ?? FmdxTuner.MaximumFm;
         int[] steps = kiwi != null ? [1, 5, 9, 10, 100] : [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
         var step = new ComboBox { AccessibleName = "Frequency step", DropDownStyle = ComboBoxStyle.DropDownList };
@@ -375,9 +396,9 @@ internal sealed class ResultDialog : AppearanceForm
         if (applyKiwiMode != null)
         {
             mode = new ComboBox { AccessibleName = "Demodulation mode", DropDownStyle = ComboBoxStyle.DropDownList };
-            mode.Items.AddRange(Enum.GetNames<KiwiMode>());
-            mode.SelectedIndex = (int)kiwiMode;
-            rows.Add(("&Demodulation mode:", mode, "Choose AM, lower sideband, upper sideband or CW for this listening session."));
+            mode.Items.AddRange(modes.Select(value => value.ToString()).ToArray());
+            mode.SelectedIndex = Math.Max(0, Array.IndexOf(modes, kiwiMode));
+            rows.Add(("&Demodulation mode:", mode, "Choose the demodulation mode for this listening session."));
         }
         if (setForcedMono != null)
         {
@@ -391,9 +412,34 @@ internal sealed class ResultDialog : AppearanceForm
             mono.Dispose();
             audioFeedback.Dispose();
         }
+        if (openListeningOptions != null)
+        {
+            var more = new Button { Text = "More tuning &options…", AutoSize = true };
+            more.Click += (_, _) => openListeningOptions(more.FindForm()!);
+            rows.Add(("Listening options:", more, "Adjust bandwidth and squelch. Supported decoders and decoded text are also here."));
+        }
+        TextBox? signal = null;
+        if (readSignal != null)
+        {
+            signal = new TextBox { AccessibleName = "Signal strength", ReadOnly = true };
+            rows.Add(("Si&gnal strength:", signal, "Read the latest signal level. It stays steady while you review it."));
+        }
         rows.Add(("Stat&us:", feedback, "Shows the reported frequency, station name and tuning response. Alt+U moves here."));
         rows.Add((kiwi == null ? "Shared receiver:" : "Tuning range:", notice, sharedWarning));
         var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320, rows.ToArray());
+        if (signal != null)
+        {
+            void RefreshSignal()
+            {
+                if (signal.ContainsFocus) return;
+                var text = readSignal!() ?? "Signal level unavailable.";
+                if (signal.Text != text) signal.Text = text;
+            }
+            var signalTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            signalTimer.Tick += (_, _) => RefreshSignal();
+            dialog.Shown += (_, _) => { RefreshSignal(); signalTimer.Start(); };
+            dialog.Disposed += (_, _) => signalTimer.Dispose();
+        }
         ((Button)dialog.CancelButton!).Text = "Close";
         dialog.primary.DialogResult = DialogResult.None;
         dialog.InitialFocus = frequency;
@@ -477,7 +523,7 @@ internal sealed class ResultDialog : AppearanceForm
                     pendingTune = null;
                     feedback.Text = $"Tuning to {next.Frequency:0.######} MHz…";
                     var (message, confirmed) = applyKiwiMode != null && mode != null
-                        ? await applyKiwiMode(next.Frequency, (KiwiMode)mode.SelectedIndex) : await apply(next.Frequency);
+                        ? await applyKiwiMode(next.Frequency, modes[mode.SelectedIndex]) : await apply(next.Frequency);
                     if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None || pendingTune.HasValue)
                         continue;
 

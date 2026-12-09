@@ -22,16 +22,25 @@ struct FMReceiver: Codable, Equatable, Sendable {
     let address: URL
     var kiwi: KiwiBand? = nil
     var local: Bool = false
+    var openWebRx: Bool? = nil
 
     var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
-    var provider: String { kiwi == nil ? "FM-DX" : "KiwiSDR" }
+    var hasSessionTuning: Bool { kiwi != nil || openWebRx == true }
+    var provider: String { openWebRx == true ? "OpenWebRX" : kiwi == nil ? "FM-DX" : "KiwiSDR" }
 
     var station: Station {
-        Station(name: name, url: address.absoluteString, format: kiwi == nil ? Self.mediaFormat : "KiwiSDR receiver", bitrate: nil,
-                foundOn: address.absoluteString)
+        Station(name: name, url: address.absoluteString, format: hasSessionTuning ? provider + " receiver" : Self.mediaFormat,
+                bitrate: nil, foundOn: address.absoluteString, localOnly: local ? true : nil)
     }
 
     static func from(_ station: Station) -> FMReceiver? {
+        if station.format == "OpenWebRX receiver", station.isTrack != true, let url = URL(string: station.url),
+           url.query == nil, let address = canonicalAddress(url),
+           address.scheme == "https" && Favourites.canSave(station) ||
+             station.localOnly == true && ["http", "https"].contains(address.scheme ?? "") {
+            return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address,
+                              local: station.localOnly == true, openWebRx: true)
+        }
         if station.localOnly == true, station.format == "Local FM receiver", let url = URL(string: station.url),
            let address = canonicalAddress(url) {
             return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address, local: true)
@@ -64,7 +73,8 @@ struct FMReceiver: Codable, Equatable, Sendable {
     }
 
     var description: String {
-        [name, city, country, kiwi.map { "KiwiSDR, " + $0.description } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        [name, city, country, openWebRx == true ? provider : kiwi.map { "KiwiSDR, " + $0.description } ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     func matches(_ query: String) -> Bool {
@@ -178,12 +188,13 @@ final class FMReceiverSession: @unchecked Sendable {
                     try self.input.fileHandleForWriting.write(contentsOf: bytes + Data([10]))
                     var reply = Data()
                     // The scanner keeps this pipe open for subsequent commands, so read available bytes until the reply's newline.
-                    while reply.count < 4096 {
+                    let limit = command?.hasPrefix("listening ") == true ? 131072 : 4096
+                    while reply.count < limit {
                         let part = self.output.fileHandleForReading.availableData
                         if part.isEmpty { break }
                         reply.append(part)
                         if let end = reply.firstIndex(of: 10) {
-                            guard end < 4096 else { break }
+                            guard end < limit else { break }
                             continuation.resume(returning: String(data: reply[..<end], encoding: .utf8))
                             return
                         }
@@ -343,6 +354,7 @@ struct FMReceiverPickerState {
     }
 
     func present(on parent: NSWindow, restoring: FMReceiverPickerState, pending: @escaping () -> URL?,
+                 discovered: [FMReceiver] = [],
                  closed: @escaping () -> Void) {
         filter.stringValue = restoring.query
         access.selectItem(at: restoring.access)
@@ -357,11 +369,12 @@ struct FMReceiverPickerState {
         Task {
             let result = await FMReceiverSession.receivers()
             guard panel.sheetParent != nil else { return }
-            if let result {
-                catalogue = result.rows
-                provider.addItems(withTitles: Set(result.rows.map(\.provider)).sorted())
+            if result != nil || !discovered.isEmpty {
+                var seen = Set<URL>()
+                catalogue = ((result?.rows ?? []) + discovered).filter { seen.insert($0.addressIdentity).inserted }
+                provider.addItems(withTitles: Set(catalogue.map(\.provider)).sorted())
                 if let type = restoring.provider { provider.selectItem(withTitle: type) }
-                countries = Dictionary(grouping: result.rows, by: \.country).map { code, group in
+                countries = Dictionary(grouping: catalogue, by: \.country).map { code, group in
                     let name = group.first?.countryName ?? ""
                     return (code, !name.isEmpty ? name : code.isEmpty ? "Country not listed" : code)
                 }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
@@ -371,7 +384,7 @@ struct FMReceiverPickerState {
                 }
                 rebuildRows(preferring: playing() ?? pending(), fallback: restoring.selection,
                             restoreFocus: filter.stringValue == restoring.query)
-                status.stringValue = result.status
+                if let result { status.stringValue = result.status }
             }
             else { status.stringValue = "Could not load public radio receivers." }
         }
@@ -538,6 +551,7 @@ struct FMReceiverPickerState {
     private let mono = NSButton(checkboxWithTitle: "Force mono", target: nil, action: nil)
     private let tune = NSButton()
     private let close = NSButton()
+    private let listening = NSButton()
     private let feedback = readOnlyText("Tuner status", hint: "Read the frequency, station name and tuning messages.")
     private let audioStatus = readOnlyText("Audio mode status", hint: "Read the confirmed audio mode.")
     private lazy var audioStatusView = scroll(audioStatus)
@@ -561,7 +575,7 @@ struct FMReceiverPickerState {
     init(session: FMReceiverSession, stepIndex: Int, saveStep: @escaping (Int) -> Void) {
         self.session = session
         self.kiwiBand = session.receiver.kiwi
-        steps = session.receiver.kiwi == nil ? [10, 25, 50, 100, 200] : [1, 5, 9, 10, 100]
+        steps = session.receiver.hasSessionTuning ? [1, 5, 9, 10, 100] : [10, 25, 50, 100, 200]
         self.saveStep = saveStep
         super.init()
         panel.title = "Tune " + session.receiver.name
@@ -591,16 +605,20 @@ struct FMReceiverPickerState {
             view.widthAnchor.constraint(equalToConstant: 390).isActive = true
             view.heightAnchor.constraint(equalToConstant: height).isActive = true
         }
-        let notice = NSTextField(wrappingLabelWithString: kiwiBand == nil
-            ? "Frequency and audio mode changes affect everyone listening to this receiver."
-            : "Tuning applies to your listening session.")
+        let notice = NSTextField(wrappingLabelWithString: session.receiver.hasSessionTuning
+            ? "Tuning applies to your listening session."
+            : "Frequency and audio mode changes affect everyone listening to this receiver.")
         mode.addItems(withTitles: ["AM", "LSB", "USB", "CW"])
-        mode.isHidden = kiwiBand == nil
+        mode.isHidden = !session.receiver.hasSessionTuning
         mode.target = self
         mode.action = #selector(modeChanged)
-        label("Demodulation mode", for: mode, hint: "Choose AM, lower sideband, upper sideband or CW.")
+        label("Demodulation mode", for: mode, hint: "Choose one of the modes supported by this receiver.")
         let row = NSStackView(views: [NSTextField(labelWithString: "Frequency (MHz)"), field])
-        let buttons = NSStackView(views: [tune, close])
+        listening.title = session.receiver.hasSessionTuning ? "Listening Options" : "Read Signal Level"
+        listening.target = self
+        listening.action = #selector(openListeningOptions)
+        listening.isEnabled = false
+        let buttons = NSStackView(views: [tune, listening, close])
         let stack = NSStackView(views: [step, row, mode, mono, notice, buttons, audioStatusView, feedbackView])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -613,7 +631,7 @@ struct FMReceiverPickerState {
             var order: [NSView] = self.ready ? [self.step, self.field] : []
             if self.ready && !self.mode.isHidden { order.append(self.mode) }
             if !self.mono.isHidden && self.mono.isEnabled { order.append(self.mono) }
-            if self.ready { order.append(self.tune) }
+            if self.ready { order += [self.tune, self.listening] }
             order.append(self.close)
             if !self.audioStatusView.isHidden { order.append(self.audioStatus) }
             order.append(self.feedback)
@@ -636,6 +654,7 @@ struct FMReceiverPickerState {
             if self.panel.focusedView === self.feedback || self.panel.focusedView === self.audioStatus ||
                 self.panel.focusedView === self.mode { return false }
             if self.panel.focusedView === self.close { self.dismiss() }
+            else if self.panel.focusedView === self.listening { self.openListeningOptions() }
             else if self.panel.focusedView === self.mono { self.changeAudioMode() }
             else { self.apply() }
             return true
@@ -660,10 +679,15 @@ struct FMReceiverPickerState {
             if let reply, reply.hasPrefix("kiwi ") {
                 let fields = reply.dropFirst(5).split(separator: "\t")
                 let locale = Locale(identifier: "en_US_POSIX")
-                if fields.count == 4, let current = Decimal(string: String(fields[0]), locale: locale),
+                if fields.count == 5, let current = Decimal(string: String(fields[0]), locale: locale),
                    let minimum = Decimal(string: String(fields[1]), locale: locale),
                    let maximum = Decimal(string: String(fields[2]), locale: locale) {
                     kiwiBand = KiwiBand(minimum: minimum, maximum: maximum)
+                    let modes = fields[4].split(separator: ",").map(String.init)
+                    if !modes.isEmpty {
+                        mode.removeAllItems()
+                        mode.addItems(withTitles: modes)
+                    }
                     mode.selectItem(withTitle: String(fields[3]))
                     state = (current, "", false, nil)
                 } else { state = nil }
@@ -680,6 +704,7 @@ struct FMReceiverPickerState {
                 updateAudioMode(state.mono)
             }
             ready = true
+            listening.isEnabled = true
             field.isEnabled = true
             tune.isEnabled = true
             step.isEnabled = true
@@ -696,6 +721,21 @@ struct FMReceiverPickerState {
     @objc private func stepChanged() { saveStep(step.indexOfSelectedItem) }
 
     @objc private func modeChanged() { if ready { apply() } }
+
+    @objc private func openListeningOptions() {
+        guard ready, panel.sheetParent != nil, panel.attachedSheet == nil else { return }
+        if session.receiver.hasSessionTuning {
+            FMListeningSheet(session: session).present(on: panel)
+            return
+        }
+        Task {
+            let reading = await session.request("signal")
+            if panel.sheetParent != nil {
+                showFeedback(reading?.hasPrefix("Signal level") == true ? reading! : "Signal level unavailable.",
+                    announce: true)
+            }
+        }
+    }
 
     @objc private func apply() {
         guard ready else { return }
@@ -836,6 +876,7 @@ struct FMReceiverPickerState {
 
 extension FMTuningSheet {
     static func checkKeyboardNavigation(receiver: FMReceiver) throws {
+        try FMListeningSheet.checkControls(receiver: receiver)
         let sheet = FMTuningSheet(session: FMReceiverSession(receiver), stepIndex: 0, saveStep: { _ in })
         sheet.ready = true
         for control in [sheet.step, sheet.field, sheet.tune] as [NSControl] { control.isEnabled = true }
@@ -870,4 +911,245 @@ extension FMTuningSheet {
             guard sheet.panel.focusedView === control else { throw UpdateFailure.invalid("Shift+Tab did not reach \(label)") }
         }
     }
+}
+
+@MainActor private final class FMListeningSheet: NSObject {
+    private struct State: Decodable {
+        struct Decoder: Decodable { let key: String; let name: String }
+        let signalDbm: Int?
+        let narrowBandwidth: Bool
+        let squelchDbm: Int?
+        let decoder: String?
+        let toneHz: Int?
+        let decoders: [Decoder]
+        let revision: Int
+        let transcript: String?
+        let error: String?
+    }
+
+    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 415),
+        styleMask: [.titled], backing: .buffered, defer: false)
+    private let session: FMReceiverSession
+    private let narrow = NSButton(checkboxWithTitle: "Narrow bandwidth", target: nil, action: nil)
+    private let signal = NSButton(title: "Read Signal Level", target: nil, action: nil)
+    private let close = NSButton(title: "Close", target: nil, action: nil)
+    private let squelch = NSSlider(value: -150, minValue: -150, maxValue: 0, target: nil, action: nil)
+    private let decoder = NSPopUpButton()
+    private let tone = NSSlider(value: 1000, minValue: 400, maxValue: 2300, target: nil, action: nil)
+    private let apply = NSButton(title: "Apply Squelch and Decoder", target: nil, action: nil)
+    private let pause = NSButton(checkboxWithTitle: "Pause decoded text updates", target: nil, action: nil)
+    private let latest = NSButton(title: "Read Latest", target: nil, action: nil)
+    private let copy = NSButton(title: "Copy Decoded Text", target: nil, action: nil)
+    private let transcript = readOnlyText("Decoded text", hint: "Review the receiver’s decoded text.")
+    private let status = readOnlyText("Listening status", hint: "Read the latest signal level and messages.")
+    private let squelchCaption = NSTextField(labelWithString: "Squelch threshold (dBm)")
+    private let toneCaption = NSTextField(labelWithString: "Decoder tone (Hz)")
+    private let webControls = NSStackView()
+    private let decoderControls = NSStackView()
+    private var decoders: [State.Decoder] = []
+    private var appliedBandwidth = false
+    private var sendingBandwidth = false
+    private var revision = -1
+    private var monitor: Task<Void, Never>?
+
+    init(session: FMReceiverSession) {
+        self.session = session
+        super.init()
+        panel.title = "Listening Options"
+        signal.target = self
+        signal.action = #selector(readSignal)
+        narrow.target = self
+        narrow.action = #selector(changeBandwidth)
+        narrow.isEnabled = false
+        label("Narrow bandwidth", for: narrow,
+            hint: "Changes bandwidth immediately. OpenWebRX keeps the full filter while decoding.")
+        close.target = self
+        close.action = #selector(dismiss)
+        close.keyEquivalent = "\u{1b}"
+        apply.target = self
+        apply.action = #selector(applyOptions)
+        decoder.target = self
+        decoder.action = #selector(updateTone)
+        label("Squelch threshold", for: squelch, hint: "Minus 150 dBm keeps the squelch open.")
+        label("Decoder", for: decoder, hint: "Choose a decoder the receiver offers for this audio mode.")
+        label("Decoder tone", for: tone, hint: "Sets the audio frequency followed by the decoder.")
+        latest.target = self
+        latest.action = #selector(readLatest)
+        copy.target = self
+        copy.action = #selector(copyText)
+
+        let transcriptView = scroll(transcript)
+        transcriptView.heightAnchor.constraint(equalToConstant: 95).isActive = true
+        transcriptView.widthAnchor.constraint(equalToConstant: 450).isActive = true
+        let statusView = scroll(status)
+        statusView.borderType = .noBorder
+        statusView.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        statusView.widthAnchor.constraint(equalToConstant: 450).isActive = true
+        for control in [squelch, tone] { control.widthAnchor.constraint(equalToConstant: 300).isActive = true }
+        let textButtons = NSStackView(views: [latest, copy])
+        for view in [decoder, toneCaption, tone, transcriptView, pause, textButtons] { decoderControls.addArrangedSubview(view) }
+        for view in [squelchCaption, squelch, decoderControls, apply] { webControls.addArrangedSubview(view) }
+        for stack in [webControls, decoderControls] { stack.orientation = .vertical; stack.alignment = .leading }
+        webControls.isHidden = true
+        let stack = NSStackView(views: [signal, narrow, webControls, close, statusView])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        panel.contentView = stack
+        panel.keyOrder = { [weak self] in
+            guard let self else { return [] }
+            var order: [NSView] = [self.signal]
+            if self.narrow.isEnabled { order.append(self.narrow) }
+            if !self.webControls.isHidden {
+                order.append(self.squelch)
+                if !self.decoderControls.isHidden {
+                    order.append(self.decoder)
+                    if !self.tone.isHidden { order.append(self.tone) }
+                    order += [self.transcript, self.pause, self.latest, self.copy]
+                }
+                if self.apply.isEnabled { order.append(self.apply) }
+            }
+            return order + [self.close, self.status]
+        }
+        panel.cancel = { [weak self] in self?.dismiss(); return true }
+    }
+
+    func present(on parent: NSWindow) {
+        parent.beginSheet(panel) { [self] _ in
+            monitor?.cancel()
+            monitor = nil
+            panel.orderOut(nil)
+        }
+        Task {
+            guard let state = await readState(revision: -1), panel.sheetParent != nil else {
+                if panel.sheetParent != nil { report("Play this receiver to use listening options.") }
+                return
+            }
+            appliedBandwidth = state.narrowBandwidth
+            narrow.state = appliedBandwidth ? .on : .off
+            narrow.isEnabled = true
+            if let threshold = state.squelchDbm {
+                webControls.isHidden = false
+                squelch.integerValue = threshold
+                tone.integerValue = state.toneHz ?? 1000
+                decoders = state.decoders
+                decoder.addItems(withTitles: ["Off"] + decoders.map(\.name))
+                decoder.selectItem(at: decoders.firstIndex { $0.key == state.decoder }.map { $0 + 1 } ?? 0)
+                decoderControls.isHidden = decoders.isEmpty
+                apply.title = decoders.isEmpty ? "Apply Squelch" : "Apply Squelch and Decoder"
+                updateTone()
+                if !decoders.isEmpty { followTranscript() }
+            }
+            report(signalReading(state), announce: false)
+        }
+    }
+
+    private func readState(revision: Int) async -> State? {
+        guard let result = await session.request("listening \(revision)") else { return nil }
+        return try? JSONDecoder().decode(State.self, from: Data(result.utf8))
+    }
+
+    private func signalReading(_ value: State?) -> String {
+        guard let dbm = value?.signalDbm else { return "Signal level unavailable." }
+        return "Signal level \(dbm < 0 ? "minus " : "")\(abs(dbm)) dBm."
+    }
+
+    @objc private func readSignal() {
+        Task {
+            let value = await readState(revision: revision)
+            if panel.sheetParent != nil { report(signalReading(value)) }
+        }
+    }
+
+    @objc private func changeBandwidth() {
+        guard !sendingBandwidth else { return }
+        sendingBandwidth = true
+        Task {
+            defer { sendingBandwidth = false }
+            while panel.sheetParent != nil && (narrow.state == .on) != appliedBandwidth {
+                let requested = narrow.state == .on
+                let command = requested ? "bandwidth 1" : "bandwidth 0"
+                let result = await session.request(command)
+                guard panel.sheetParent != nil else { return }
+                if result == command { appliedBandwidth = requested }
+                else {
+                    narrow.state = appliedBandwidth ? .on : .off
+                    report("The bandwidth change could not be sent.")
+                    return
+                }
+            }
+        }
+    }
+
+    @objc private func updateTone() { tone.isHidden = decoder.indexOfSelectedItem < 1; toneCaption.isHidden = tone.isHidden }
+
+    @objc private func applyOptions() {
+        let index = decoder.indexOfSelectedItem - 1
+        let selection = decoders.indices.contains(index) ? decoders[index].key : "off"
+        apply.isEnabled = false
+        Task {
+            let result = await session.request("configure \(squelch.integerValue) \(selection) \(tone.integerValue)")
+            guard panel.sheetParent != nil else { return }
+            apply.isEnabled = true
+            report(result.map { $0.hasPrefix("error ") ? String($0.dropFirst(6)) : $0 } ?? "The listening options could not be sent.")
+        }
+    }
+
+    private func followTranscript() {
+        monitor = Task {
+            while !Task.isCancelled && panel.sheetParent != nil {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled || panel.sheetParent == nil { return }
+                if pause.state != .on && panel.focusedView !== transcript { await updateTranscript(requested: false) }
+            }
+        }
+    }
+
+    private func updateTranscript(requested: Bool) async {
+        let state = await readState(revision: requested ? -1 : revision)
+        guard panel.sheetParent != nil else { return }
+        if let state {
+            revision = state.revision
+            if let text = state.transcript, transcript.string != text { transcript.string = text }
+        }
+        if requested {
+            if transcript.string.isEmpty { report(state?.error ?? "No decoded text yet.") }
+            else {
+                panel.makeFirstResponder(transcript)
+                transcript.scrollToEndOfDocument(nil)
+            }
+        }
+    }
+
+    @objc private func readLatest() { Task { await updateTranscript(requested: true) } }
+
+    @objc private func copyText() {
+        guard !transcript.string.isEmpty else { report("No decoded text yet."); return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(transcript.string, forType: .string)
+        report("Decoded text copied.")
+    }
+
+    private func report(_ text: String, announce: Bool = true) {
+        status.string = text
+        if announce { NSAccessibility.post(element: status, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue]) }
+    }
+
+    static func checkControls(receiver: FMReceiver) throws {
+        let sheet = FMListeningSheet(session: FMReceiverSession(receiver))
+        sheet.narrow.isEnabled = true
+        sheet.report("Signal level minus 84 dBm.", announce: false)
+        guard let ordered = sheet.panel.keyOrder?(), ordered.count == 4,
+              ordered[0] === sheet.signal, ordered[1] === sheet.narrow,
+              ordered[2] === sheet.close, ordered[3] === sheet.status,
+              sheet.narrow.accessibilityLabel() == "Narrow bandwidth",
+              sheet.signal.title == "Read Signal Level",
+              sheet.status.accessibilityValue() == "Signal level minus 84 dBm." else {
+            throw UpdateFailure.invalid("Listening Options controls or accessibility order are incorrect")
+        }
+    }
+
+    @objc private func dismiss() { panel.sheetParent?.endSheet(panel) }
 }

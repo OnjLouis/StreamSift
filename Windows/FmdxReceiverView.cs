@@ -53,7 +53,7 @@ internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess?
             .OrderBy(country => country.Item2, NameComparer).ToArray();
 
     internal static string[] Providers(IEnumerable<FmdxReceiver> catalogue) =>
-        catalogue.Select(row => row.Provider).Distinct().OrderBy(name => name, NameComparer).ToArray();
+        catalogue.Select(row => row.Provider).Append(OpenWebRxPage.Provider).Distinct().OrderBy(name => name, NameComparer).ToArray();
 }
 
 internal sealed class FmdxGuestChecks
@@ -75,7 +75,7 @@ internal sealed class FmdxGuestChecks
 
     internal FmdxGuestAccess Access(FmdxReceiver receiver)
     {
-        if (receiver.Kiwi != null) return FmdxGuestAccess.Allowed;
+        if (receiver.HasSessionTuning) return FmdxGuestAccess.Allowed;
         IsCached(receiver, out var access);
         return access;
     }
@@ -84,7 +84,7 @@ internal sealed class FmdxGuestChecks
 
     internal async Task CheckAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token, Action changed)
     {
-        if (receiver.Kiwi != null || IsCached(receiver, out _) || !checking.Add(receiver.Address)) return;
+        if (receiver.HasSessionTuning || IsCached(receiver, out _) || !checking.Add(receiver.Address)) return;
         try
         {
             var result = await FmdxTuner.ReadGuestAccessAsync(client, receiver, token);
@@ -98,7 +98,7 @@ internal sealed class FmdxGuestChecks
     internal async Task<int> CheckAsync(HttpClient client, IEnumerable<FmdxReceiver> receivers,
         CancellationToken token, Action changed)
     {
-        var pending = receivers.Where(row => row.Kiwi == null && !IsCached(row, out _) && !checking.Contains(row.Address)).Take(BatchSize).ToArray();
+        var pending = receivers.Where(row => !row.HasSessionTuning && !IsCached(row, out _) && !checking.Contains(row.Address)).Take(BatchSize).ToArray();
         foreach (var chunk in pending.Chunk(Concurrency))
         {
             if (token.IsCancellationRequested) break;

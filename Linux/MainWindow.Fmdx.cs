@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     private event Action? FmPlaybackChanged;
 
     private bool CanTuneFM(FmdxReceiver receiver) => fmRelay is { IsPlaying: true } relay && playingFM?.Address == receiver.Address &&
-        (receiver.Kiwi == null ? fmAccess.CanTune(receiver) : relay.PlayingKiwi != null);
+        (receiver.HasSessionTuning ? relay.PlayingSession != null : fmAccess.CanTune(receiver));
 
     private void TunePlayingReceiver()
     {
@@ -301,8 +301,8 @@ internal sealed partial class MainWindow
             });
             var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => firstAudio.TrySetException(
                 new IOException("The receiver did not start sending audio.")), receiver.Name,
-                receiver.Kiwi == null ? token => FmdxTuner.TitleAsync(client, receiver, token) : null, audio, changes.Report,
-                kiwi: receiver.Kiwi != null);
+                receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(client, receiver, token), audio, changes.Report,
+                kiwi: receiver.HasSessionTuning);
             pendingFM = relay;
             audio = null;
             Launch(Players.ReceiverCommand(player, relay));
@@ -336,7 +336,7 @@ internal sealed partial class MainWindow
     private async Task TuneFMAsync(Gtk.Window owner, FmdxReceiver receiver)
     {
         if (!CanTuneFM(receiver) || fmRelay is not { } relay) return;
-        var kiwi = relay.PlayingKiwi;
+        var kiwi = relay.PlayingSession;
         using var lifetime = new CancellationTokenSource();
         var dialog = new ModalDialog<bool>(owner, "Tune " + receiver.Name, 420);
         int[] steps = kiwi == null ? [10, 25, 50, 100, 200] : [1, 5, 9, 10, 100];
@@ -358,10 +358,11 @@ internal sealed partial class MainWindow
         dialog.Content.Append(field);
         dialog.Content.Append(mono);
         Gtk.DropDown? modes = null;
+        var supportedModes = kiwi?.SupportedModes.ToArray() ?? [];
         if (kiwi != null)
         {
-            modes = Gtk.DropDown.NewFromStrings(Enum.GetNames<KiwiMode>());
-            modes.Selected = (uint)kiwi.Mode;
+            modes = Gtk.DropDown.NewFromStrings(supportedModes.Select(mode => mode.ToString()).ToArray());
+            modes.Selected = (uint)Math.Max(0, Array.IndexOf(supportedModes, kiwi.Mode));
             dialog.Content.Append(ModalDialog<bool>.Caption("_Demodulation mode:", modes));
             dialog.Content.Append(modes);
         }
@@ -461,7 +462,7 @@ internal sealed partial class MainWindow
                     {
                         if (kiwi != null && modes != null)
                         {
-                            var mode = (KiwiMode)modes.Selected;
+                            var mode = supportedModes[modes.Selected];
                             await kiwi.TuneAsync(next, mode, timeout.Token);
                             result = $"Tuning sent for {next:0.######} MHz, {mode}.";
                         }
@@ -492,6 +493,23 @@ internal sealed partial class MainWindow
         }
         var tune = dialog.AddButton("_Tune", Apply, isDefault: true);
         field.ActivatesDefault = true;
+        decimal? signalLevel = null;
+        Gtk.Button? signal = null;
+        if (kiwi is { } listening)
+            dialog.AddButton("_Listening Options", () => _ = ReceiverListeningAsync(dialog.Window, receiver, relay, listening));
+        else
+        {
+            signal = dialog.AddButton("Read _Signal Level", () =>
+            {
+                string reading = CanTuneFM(receiver) && signalLevel is decimal dbf
+                    ? $"Signal level {(dbf < 0 ? "minus " : "")}{Math.Abs(dbf):0.#} dBf."
+                    : "Signal level unavailable.";
+                feedback.SetText(reading);
+                try { feedback.Announce(reading, Gtk.AccessibleAnnouncementPriority.Medium); }
+                catch (EntryPointNotFoundException) { }
+            });
+            signal.Visible = false;
+        }
         dialog.AddButton("_Close", () => dialog.Finish(false));
         tune.Sensitive = field.Sensitive = false;
         void LostPlayback()
@@ -535,6 +553,8 @@ internal sealed partial class MainWindow
                         UpdateAudioMode(mode.ForcedMono);
                     if (shown.IsCompleted || lifetime.IsCancellationRequested || sending || revision != tuneRevision ||
                         !CanTuneFM(receiver) || reported is not { } value) continue;
+                    signalLevel = value.SignalLevel;
+                    if (signal != null) signal.Visible = signalLevel != null;
                     bool frequencyChanged = value.Frequency != frequency;
                     if (!frequencyChanged && value.StationName == stationName) continue;
                     frequency = value.Frequency;
@@ -574,6 +594,8 @@ internal sealed partial class MainWindow
                 stationName = state.StationName;
                 if (!shown.IsCompleted)
                 {
+                    signalLevel = state.SignalLevel;
+                    if (signal != null) signal.Visible = signalLevel != null;
                     tune.Sensitive = field.Sensitive = true;
                     if (supportsMono)
                     {

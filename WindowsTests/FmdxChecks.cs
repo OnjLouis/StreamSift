@@ -13,6 +13,17 @@ internal static class FmdxChecks
     internal static async Task Run(Action<bool, string> check)
     {
         CheckKiwi(check);
+        await CheckOpenWebRxAsync(check);
+        var countries = FmdxCatalogue.Read("""
+            {"dataset":[
+                {"status":1,"name":"Bangor","country":"ie","countryName":"United Kingdom of Great Britain and Northern Ireland","url":"https://bangor.example.org/"},
+                {"status":1,"name":"Cheltenham","country":"gb","countryName":"United Kingdom of Great Britain and Northern Ireland (the)","url":"https://cheltenham.example.org/"},
+                {"status":1,"name":"Dublin","country":"ie","countryName":"Ireland","url":"https://dublin.example.org/"}
+            ]}
+            """u8.ToArray());
+        check(FmReceiverView.Countries(countries).SequenceEqual(new[] { ("IE", "Ireland"), ("GB", "United Kingdom") }) &&
+            new FmReceiverView("GB", null, FmReceiverOrder.Name).MatchesLocation(countries, "").Count() == 2,
+            "The long United Kingdom label and conflicting upstream country code yield one country filter.");
         var receivers = FmdxCatalogue.Read("""
             {"dataset":[
               {"status":1,"name":" Hörne Receiver ","city":"Winchester","country":"gb","countryName":"United Kingdom","url":"https://dx.example.org/receiver"},
@@ -104,6 +115,141 @@ internal static class FmdxChecks
         await CheckHttpsUpgradeAsync(check);
     }
 
+    private static async Task CheckOpenWebRxAsync(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var address = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/rx/");
+        Task server = ServeAsync();
+        using var searchClient = PublicNetwork.CreateClient();
+        var results = await new SearchSequence(searchClient).FindAsync(address.AbsoluteUri, SearchMethod.Passive, false, token);
+        var receiver = FmdxReceiver.FromStation(results.Result.Stations.Single());
+        check(receiver is { OpenWebRx: true, Local: true, HasSessionTuning: true } && receiver.Address == address,
+            "An explicit local OpenWebRX page is recognised as a receiver.");
+        using var audio = await FmdxAudio.OpenAsync(receiver!, token);
+        var tuning = (OpenWebRxAudio)audio;
+        check(tuning.Band == new KiwiBand(99.5m, 100.5m) && tuning.Frequency == 100m &&
+            tuning.Mode == KiwiMode.WFM && tuning.SupportedModes.Contains(KiwiMode.NFM),
+            "OpenWebRX uses the receiver's active band, frequency and mode.");
+        check(tuning.SignalDbm == -83 &&
+            tuning.Controls.Decoders is [{ Key: "rtty170", Usb: true, Lsb: false }],
+            "OpenWebRX reads signal strength and exposes only advertised, supported text decoders.");
+        byte[] output = new byte[4096];
+        int header = await audio.ReadAsync(output, token);
+        int frame = await audio.ReadAsync(output.AsMemory(header), token);
+        check(output.AsSpan(0, 4).SequenceEqual("fLaC"u8) && frame > 1024 && output[header] == 0xff &&
+            output.AsSpan(header + 7, 4).SequenceEqual(new byte[] { 0, 101, 0, 102 }),
+            "The receiver's compressed audio becomes a playable FLAC stream.");
+        await tuning.TuneAsync(100.1m, KiwiMode.NFM, token);
+        await tuning.SetBandwidthAsync(true, token);
+        check(tuning.Controls.Options.NarrowFilter && tuning.Frequency == 100.1m && tuning.Mode == KiwiMode.NFM,
+            "Narrowing immediately changes the filter while retaining the selected frequency and mode.");
+        try
+        {
+            await tuning.TuneAsync(100.6m, KiwiMode.AM, token);
+            check(false, "OpenWebRX rejects frequencies outside the active band.");
+        }
+        catch (InvalidDataException)
+        {
+            check(tuning.Frequency == 100.1m, "OpenWebRX rejects frequencies outside the active band.");
+        }
+        await tuning.TuneAsync(100.1m, KiwiMode.USB, token);
+        await tuning.ConfigureListeningAsync(-100, "rtty170", 1200, token);
+        for (int i = 0; i < 6 && tuning.Controls.ReadTranscript(-1).Text != "CQ TEST\n"; i++)
+            await audio.ReadAsync(output, token);
+        check(tuning.Controls.ReadTranscript(-1).Text == "CQ TEST\n",
+            "Receive plain text alongside audio, ignoring structured data and terminal control characters.");
+        await tuning.ConfigureListeningAsync(-100, null, 1200, token);
+        check(tuning.Controls.Options.NarrowFilter, "Applying other listening options preserves the live bandwidth selection.");
+        await tuning.SetBandwidthAsync(false, token);
+        check(tuning.Controls.Options is { NarrowFilter: false, SquelchDbm: -100, Decoder: null, ToneHz: 1200 },
+            "Restoring standard bandwidth preserves the applied listening settings.");
+        await server;
+
+        async Task ServeAsync()
+        {
+            const string html = """
+                <title>Fixture receiver</title><div id="openwebrx-frequency-container"></div>
+                <script src="compiled/receiver.js"></script>
+                """;
+            for (int request = 0; request < 3; request++)
+            {
+                using var peer = await listener.AcceptTcpClientAsync(token);
+                using var stream = peer.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                string? first = await reader.ReadLineAsync().WaitAsync(token);
+                string? key = null;
+                for (string? line; !string.IsNullOrEmpty(line = await reader.ReadLineAsync().WaitAsync(token));)
+                    if (line.StartsWith("Sec-WebSocket-Key: ", StringComparison.OrdinalIgnoreCase))
+                        key = line.Split(':', 2)[1].Trim();
+                if (request < 2)
+                {
+                    check(first == "GET /rx/ HTTP/1.1", "OpenWebRX preserves the receiver's subpath.");
+                    await WriteAsync($"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {html.Length}\r\nConnection: close\r\n\r\n" + html);
+                    continue;
+                }
+                check(first == "GET /rx/ws/ HTTP/1.1" && key != null, "OpenWebRX upgrades the receiver's own WebSocket.");
+                string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                await WriteAsync("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+                    $"Sec-WebSocket-Accept: {accept}\r\n\r\n");
+                using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.Zero);
+                byte[] command = new byte[1024];
+                check((await ReceiveAsync()).StartsWith("SERVER DE CLIENT", StringComparison.Ordinal) &&
+                    (await ReceiveAsync()).Contains("\"type\":\"connectionproperties\"", StringComparison.Ordinal),
+                    "OpenWebRX starts an ordinary guest listening session.");
+                await SendAsync("CLIENT DE SERVER server=openwebrx");
+                await SendAsync("""{"type":"config","value":{"audio_compression":"adpcm"}}""");
+                await SendAsync("""{"type":"config","value":{"center_freq":100000000,"samp_rate":1000000,"start_mod":"wfm","start_offset_freq":0}}""");
+                await SendAsync("""
+                    {"type":"modes","value":[
+                        {"type":"digimode","modulation":"rtty170","underlying":["usb"]},
+                        {"type":"digimode","modulation":"ft8","underlying":["usb"]},
+                        {"type":"analog","modulation":"cwdecoder","underlying":["usb"]}
+                    ]}
+                    """);
+                await SendAsync("""{"type":"smeter","value":-82.7}""");
+                check((await ReceiveAsync()).Contains("\"mod\":\"wfm\"", StringComparison.Ordinal) &&
+                    (await ReceiveAsync()).Contains("\"action\":\"start\"", StringComparison.Ordinal),
+                    "OpenWebRX starts the active profile's audio without changing the SDR or its profile.");
+                byte[] packet = [4, .. "SYNC"u8.ToArray(), 0, 0, 100, 0, .. Enumerable.Repeat((byte)0x11, 1001)];
+                await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
+                string tune = await ReceiveAsync();
+                check(tune.Contains("\"type\":\"dspcontrol\"", StringComparison.Ordinal) &&
+                    tune.Contains("\"offset_freq\":100000", StringComparison.Ordinal) &&
+                    tune.Contains("\"mod\":\"nfm\"", StringComparison.Ordinal),
+                    "OpenWebRX tuning changes only the listening session's offset and demodulation.");
+                string narrow = await ReceiveAsync();
+                check(narrow.Contains("\"low_cut\":-3000", StringComparison.Ordinal) &&
+                    narrow.Contains("\"high_cut\":3000", StringComparison.Ordinal),
+                    "The live bandwidth toggle sends a narrower passband immediately.");
+                check((await ReceiveAsync()).Contains("\"mod\":\"usb\"", StringComparison.Ordinal),
+                    "OpenWebRX uses USB for the fixture's advertised RTTY decoder.");
+                string decoder = await ReceiveAsync();
+                check(decoder.Contains("\"secondary_mod\":\"rtty170\"", StringComparison.Ordinal) &&
+                    decoder.Contains("\"secondary_offset_freq\":1200", StringComparison.Ordinal),
+                    "OpenWebRX sends the advertised decoder ID and audio tone to the active session.");
+                await SendAsync("""{"type":"secondary_demod","value":{"mode":"FT8","message":"ignore"}}""");
+                await SendAsync("""{"type":"secondary_demod","value":"CQ \u001bTEST\n"}""");
+                await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
+                check((await ReceiveAsync()).Contains("\"secondary_mod\":false", StringComparison.Ordinal),
+                    "OpenWebRX turns the secondary decoder off while retaining audio.");
+                string standard = await ReceiveAsync();
+                check(standard.Contains("\"low_cut\":300", StringComparison.Ordinal) &&
+                    standard.Contains("\"high_cut\":2700", StringComparison.Ordinal) &&
+                    standard.Contains("\"squelch_level\":-100", StringComparison.Ordinal),
+                    "Restoring the standard passband retains the applied squelch level.");
+
+                async Task<string> ReceiveAsync() => Encoding.UTF8.GetString(command, 0,
+                    (await socket.ReceiveAsync(command.AsMemory(), token)).Count);
+                ValueTask SendAsync(string message) =>
+                    socket.SendAsync(Encoding.UTF8.GetBytes(message).AsMemory(), WebSocketMessageType.Text, true, token);
+                ValueTask WriteAsync(string message) => stream.WriteAsync(Encoding.ASCII.GetBytes(message).AsMemory(), token);
+            }
+        }
+    }
+
     private static void CheckKiwi(Action<bool, string> check)
     {
         var receivers = KiwiCatalogue.Read("""
@@ -118,8 +264,11 @@ internal static class FmdxChecks
             """u8.ToArray());
         var kiwi = receivers.Single();
         FmdxReceiver fm = new("Test FM", "Lincoln", "GB", "United Kingdom", new Uri("https://fm.example.org/"));
-        FmdxReceiver[] combined = [fm, kiwi];
-        check(FmReceiverView.Providers(combined).SequenceEqual(new[] { "FM-DX", "KiwiSDR" }) &&
+        var web = new FmdxReceiver("Test OpenWebRX", "", "", "", new Uri("https://web.example.org/"), OpenWebRx: true);
+        FmdxReceiver[] combined = [fm, kiwi, web];
+        check(FmReceiverView.Providers(combined).SequenceEqual(new[] { "FM-DX", "KiwiSDR", OpenWebRxPage.Provider }) &&
+            new FmReceiverView(null, null, FmReceiverOrder.Name, OpenWebRxPage.Provider)
+                .Apply(combined, "", _ => FmdxGuestAccess.Allowed).SequenceEqual(new[] { web }) &&
             new FmReceiverView(null, null, FmReceiverOrder.Name, "KiwiSDR").Apply(combined, "Lincoln", _ => FmdxGuestAccess.Allowed)
                 .SequenceEqual(new[] { kiwi }) &&
             new FmReceiverView("GB", null, FmReceiverOrder.Name, "FM-DX").Apply(combined, "Lincoln", _ => FmdxGuestAccess.Allowed)

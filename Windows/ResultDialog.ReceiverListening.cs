@@ -1,0 +1,168 @@
+namespace StreamSift;
+
+internal sealed partial class ResultDialog
+{
+    private const string BandwidthHelp = "Changes bandwidth immediately to reduce nearby interference.";
+
+    internal static ResultDialog KiwiBandwidth(KiwiAudio receiver, Action openManual, CancellationToken lifetime)
+    {
+        var filter = new CheckBox { Text = "&Narrow bandwidth", Checked = receiver.NarrowBandwidth, AutoSize = true };
+        var feedback = new TextBox { AccessibleName = "Listening options status", ReadOnly = true };
+        var dialog = new ResultDialog("Receiver listening options", "Close", openManual,
+            ("", filter, BandwidthHelp),
+            ("Stat&us:", feedback, "Reports whether StreamSift sent the change."));
+        ((Button)dialog.CancelButton!).Visible = false;
+        dialog.primary.DialogResult = DialogResult.Cancel;
+        dialog.CancelButton = dialog.primary;
+        WireBandwidth(dialog, filter, feedback, () => receiver.NarrowBandwidth, receiver.SetBandwidthAsync, lifetime);
+        return dialog;
+    }
+
+    private static void WireBandwidth(ResultDialog window, CheckBox filter, TextBox feedback,
+        Func<bool> read, Func<bool, CancellationToken, Task> send, CancellationToken lifetime)
+    {
+        bool sending = false;
+        filter.CheckedChanged += async (_, _) =>
+        {
+            if (sending) return;
+            sending = true;
+            try
+            {
+                // Use the latest switch position if it changes during a pending request.
+                while (!window.IsDisposed && filter.Checked != read())
+                {
+                    using var command = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+                    command.CancelAfter(TimeSpan.FromSeconds(5));
+                    await send(filter.Checked, command.Token);
+                    if (!window.IsDisposed) feedback.Text = "Bandwidth change sent.";
+                }
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or OperationCanceledException or ObjectDisposedException or
+                System.Net.WebSockets.WebSocketException)
+            {
+                if (window.IsDisposed) return;
+                filter.Checked = read();
+                feedback.Text = "The bandwidth change could not be sent.";
+            }
+            finally { sending = false; }
+        };
+    }
+
+    internal static ResultDialog ReceiverListening(OpenWebRxAudio receiver, Action openManual, CancellationToken lifetime)
+    {
+        var controls = receiver.Controls;
+        var current = controls.Options;
+        var decoders = controls.Decoders.Where(decoder => decoder.Supports(receiver.Mode)).ToArray();
+        var filter = new CheckBox { Text = "&Narrow bandwidth", Checked = current.NarrowFilter, AutoSize = true };
+        var squelch = new NumericUpDown
+        {
+            AccessibleName = "Squelch threshold in dBm", Minimum = ReceiverListeningOptions.OpenSquelch,
+            Maximum = 0, Value = current.SquelchDbm, Increment = 5
+        };
+        var rows = new List<(string Label, Control Input, string Help)>
+        {
+            ("", filter, BandwidthHelp + " OpenWebRX keeps the full filter while a decoder is active."),
+            ("S&quelch threshold:", squelch, "Set a threshold in dBm. Minus 150 keeps squelch open.")
+        };
+        var feedback = new TextBox { AccessibleName = "Listening options status", ReadOnly = true };
+        if (decoders.Length == 0)
+        {
+            if (controls.Decoders.Count > 0)
+                feedback.Text = "Choose USB or LSB in Tune to see available decoders.";
+            rows.Add(("Stat&us:", feedback, "Reports whether the receiver accepted the listening options."));
+            var basic = new ResultDialog("Receiver listening options", "Apply", openManual, 360, rows.ToArray());
+            WireApply(basic, () => ((int)squelch.Value, current.Decoder, current.ToneHz));
+            return basic;
+        }
+
+        var choice = new ComboBox { AccessibleName = "Decoder", DropDownStyle = ComboBoxStyle.DropDownList };
+        choice.Items.AddRange(["Off", .. decoders.Select(item => item.Name)]);
+        choice.SelectedIndex = Array.FindIndex(decoders, item => item.Key == current.Decoder) + 1;
+        var tone = new NumericUpDown
+        {
+            AccessibleName = "Decoder audio frequency in Hertz", Minimum = ReceiverListeningOptions.MinimumToneHz,
+            Maximum = ReceiverListeningOptions.MaximumToneHz, Value = current.ToneHz, Increment = 50
+        };
+        var decoded = new TextBox
+        {
+            AccessibleName = "Decoded text", Multiline = true, ReadOnly = true, Height = 112, ScrollBars = ScrollBars.Vertical
+        };
+        var pause = new CheckBox { Text = "&Pause updates", AutoSize = true };
+        var latest = new Button { Text = "&Read latest", AutoSize = true };
+        var copy = new Button { Text = "&Copy decoded text", AutoSize = true };
+        rows.Add(("D&ecoder:", choice, "Choose a decoder advertised by this receiver. Apply starts or stops decoding."));
+        rows.Add(("Decoder &tone (Hz):", tone, "Match the tone the decoder should follow inside the audio passband."));
+        rows.Add(("&Decoded text:", decoded, "Review decoded text with arrow keys. Incoming text does not move the cursor while you read."));
+        rows.Add(("", latest, "Fetch the latest text and move to the newest line."));
+        rows.Add(("", pause, "Freeze the displayed text while listening continues."));
+        rows.Add(("", copy, "Copy the currently displayed text."));
+        rows.Add(("Stat&us:", feedback, "Reports the latest listening option or decoder result."));
+
+        var dialog = new ResultDialog("Receiver listening options", "Apply", openManual, 360, rows.ToArray());
+        WireApply(dialog, () => ((int)squelch.Value,
+            choice.SelectedIndex > 0 ? decoders[choice.SelectedIndex - 1].Key : null, (int)tone.Value));
+        int revision = -1;
+        void Refresh(bool force = false)
+        {
+            if (!force && (pause.Checked || decoded.ContainsFocus)) return;
+            var snapshot = controls.ReadTranscript(force ? -1 : revision);
+            revision = snapshot.Revision;
+            if (snapshot.Text is { } text)
+            {
+                text = text.Replace("\n", Environment.NewLine, StringComparison.Ordinal);
+                if (decoded.Text != text) decoded.Text = text;
+                copy.Enabled = text.Length != 0;
+            }
+            if (snapshot.Error is { } error && !feedback.ContainsFocus && feedback.Text != error)
+                feedback.Text = error;
+        }
+        latest.Click += (_, _) =>
+        {
+            Refresh(force: true);
+            if (decoded.TextLength == 0) { feedback.Text = "No decoded text yet."; return; }
+            string text = decoded.Text.TrimEnd('\r', '\n');
+            decoded.Select(text.LastIndexOf('\n') + 1, 0);
+            decoded.ScrollToCaret();
+            decoded.Focus();
+        };
+        copy.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(decoded.Text); feedback.Text = "Decoded text copied."; }
+            catch (System.Runtime.InteropServices.ExternalException) { feedback.Text = "Could not copy decoded text."; }
+        };
+        var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        timer.Tick += (_, _) => Refresh();
+        dialog.Shown += (_, _) => { Refresh(); timer.Start(); };
+        dialog.Disposed += (_, _) => timer.Dispose();
+        return dialog;
+
+        void WireApply(ResultDialog window, Func<(int Squelch, string? Decoder, int Tone)> read)
+        {
+            WireBandwidth(window, filter, feedback, () => controls.Options.NarrowFilter, receiver.SetBandwidthAsync, lifetime);
+            ((Button)window.CancelButton!).Text = "Close";
+            window.primary.DialogResult = DialogResult.None;
+            window.primary.Click += async (_, _) =>
+            {
+                window.primary.Enabled = false;
+                using var command = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+                command.CancelAfter(TimeSpan.FromSeconds(5));
+                string result;
+                try
+                {
+                    var settings = read();
+                    await receiver.ConfigureListeningAsync(settings.Squelch, settings.Decoder, settings.Tone, command.Token);
+                    result = "Listening options sent.";
+                }
+                catch (InvalidDataException error) { result = error.Message; }
+                catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or
+                    System.Net.WebSockets.WebSocketException)
+                { result = "The listening options could not be sent."; }
+                if (!window.IsDisposed)
+                {
+                    feedback.Text = result;
+                    window.primary.Enabled = true;
+                }
+            };
+        }
+    }
+}

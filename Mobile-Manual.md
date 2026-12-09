@@ -28,6 +28,8 @@ While a receiver is playing, open **Tune** from its picker or **Now Playing** wh
 
 Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, LSB, USB and CW. Enter exact frequencies in MHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
 
+On iOS, **Read Signal Level** is at the top right of Tune for FM-DX receivers that report signal strength. For OpenWebRX and KiwiSDR, it is at the top right of **More Tuning Options**. Press it to hear the latest reading in VoiceOver. **Narrow bandwidth** changes the filter immediately, or as soon as the receiver reconnects. OpenWebRX keeps the full filter while a decoder is active. Use the Apply button for squelch, decoder and tone changes.
+
 Open a podcast feed and choose **Subscribe** at the top of its filter and sort panel. Open **Searches and Podcasts → Podcasts** to return to it. The **Searches** tab keeps your recent queries. Both tabs remember where you left off.
 
 In **Now Playing**, use **Remove from Favourites** to remove a saved item. **Play Random** uses the active playback queue, which StreamSift can restore after relaunch.

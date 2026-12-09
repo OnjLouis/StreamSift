@@ -22,7 +22,7 @@ internal sealed partial class MainForm
         playingReceiver?.Address == receiver.Address && fmdxRelay is { IsPlaying: true } relay ? relay : null;
 
     private bool CanTuneReceiver(FmdxReceiver receiver) => PlayingRelay(receiver) is { } relay &&
-        (receiver.Kiwi == null ? fmAccess.CanTune(receiver) : relay.PlayingKiwi != null);
+        (receiver.HasSessionTuning ? relay.PlayingSession != null : fmAccess.CanTune(receiver));
 
     private void RefreshFmTuning()
     {
@@ -72,8 +72,13 @@ internal sealed partial class MainForm
         }
 
         if (closing || IsDisposed || scan != null || updateCheck != null) return;
+        var webReceivers = searchResults.Concat(favourites.Items)
+            .Select(FmdxReceiver.FromStation).OfType<FmdxReceiver>().Where(receiver => receiver.OpenWebRx)
+            .Concat(playingReceiver is { OpenWebRx: true } current ? [current] : [])
+            .DistinctBy(receiver => receiver.Address).ToArray();
+        receivers = [.. receivers, .. webReceivers];
+        if (webReceivers.Length > 0) directoryStatus += $" OpenWebRX receivers from results and Favourites: {webReceivers.Length}.";
         SetStatus(directoryStatus);
-        if (receivers.Length == 0) { ShowText("Radio receivers", directoryStatus); return; }
         using var dialog = ResultDialog.FmReceiverPicker(receivers, OpenManual, PlayFmReceiver, TuneFmReceiverAsync,
             CanTuneReceiver, out Action refreshTuning, fmAccess.Access,
             (selection, token) => fmAccess.CheckAsync(client, selection, token, RefreshFmTuning),
@@ -158,8 +163,8 @@ internal sealed partial class MainForm
                 }
             });
             next = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => playback.Report(RelayUpdate.Failed),
-                receiver.Name, receiver.Kiwi == null ? token => FmdxTuner.TitleAsync(client, receiver, token) : null, primed,
-                playing => playback.Report(playing ? RelayUpdate.Playing : RelayUpdate.Stopped), kiwi: receiver.Kiwi != null);
+                receiver.Name, receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(client, receiver, token), primed,
+                playing => playback.Report(playing ? RelayUpdate.Playing : RelayUpdate.Stopped), kiwi: receiver.HasSessionTuning);
             primed = null;
             try
             {
@@ -211,7 +216,7 @@ internal sealed partial class MainForm
         SetTuneAvailability(true);
         try
         {
-            if (relay.PlayingKiwi is { } kiwi)
+            if (relay.PlayingSession is { } session)
             {
                 request.CancelAfter(Timeout.InfiniteTimeSpan);
                 async Task<(string, bool)> Send(decimal target, KiwiMode mode)
@@ -220,7 +225,7 @@ internal sealed partial class MainForm
                     command.CancelAfter(TimeSpan.FromSeconds(5));
                     try
                     {
-                        await kiwi.TuneAsync(target, mode, command.Token);
+                        await session.TuneAsync(target, mode, command.Token);
                         return ($"Tuning sent for {target:0.######} MHz, {mode}.", true);
                     }
                     catch (InvalidDataException error) { return (error.Message, false); }
@@ -228,11 +233,21 @@ internal sealed partial class MainForm
                         ObjectDisposedException or System.Net.WebSockets.WebSocketException)
                     { return ("The tuning request could not be sent.", false); }
                 }
-                using var kiwiPicker = ResultDialog.TuneFmReceiver(receiver with { Kiwi = kiwi.Band }, kiwi.Frequency,
-                    OpenManual, kiwiStepKhz, value => kiwiStepKhz = value, target => Send(target, kiwi.Mode),
-                    kiwiMode: kiwi.Mode, applyKiwiMode: Send);
-                tuneDialog = kiwiPicker;
-                kiwiPicker.ShowDialog(owner);
+                using var sessionPicker = ResultDialog.TuneFmReceiver(receiver, session.Frequency,
+                    OpenManual, kiwiStepKhz, value => kiwiStepKhz = value, target => Send(target, session.Mode),
+                    kiwiMode: session.Mode, applyKiwiMode: Send, sessionBand: session.Band,
+                    supportedModes: session.SupportedModes,
+                    readSignal: () => session.SignalDbm is int dbm
+                        ? $"{(dbm < 0 ? "minus " : "")}{Math.Abs(dbm)} dBm" : null,
+                    openListeningOptions: optionsOwner =>
+                    {
+                        using var options = session is OpenWebRxAudio web
+                            ? ResultDialog.ReceiverListening(web, OpenManual, request.Token)
+                            : ResultDialog.KiwiBandwidth((KiwiAudio)session, OpenManual, request.Token);
+                        options.ShowDialog(optionsOwner);
+                    });
+                tuneDialog = sessionPicker;
+                sessionPicker.ShowDialog(owner);
                 request.Cancel();
                 return;
             }
@@ -288,9 +303,16 @@ internal sealed partial class MainForm
                 }
             }
 
+            async Task<FmdxLiveState?> ReadLive(CancellationToken token)
+            {
+                var latest = await FmdxTuner.ReadLiveStateAsync(client, receiver, token);
+                if (latest.HasValue) state = latest;
+                return latest;
+            }
             using var picker = ResultDialog.TuneFmReceiver(receiver, frequency, OpenManual, fmdxStepKhz,
-                value => fmdxStepKhz = value, Apply, token => FmdxTuner.ReadLiveStateAsync(client, receiver, token),
-                hasMonoControl ? SetMono : null, state?.ForcedMono);
+                value => fmdxStepKhz = value, Apply, ReadLive, hasMonoControl ? SetMono : null, state?.ForcedMono,
+                readSignal: state?.SignalLevel != null ? () => state?.SignalLevel is decimal level
+                    ? $"{(level < 0 ? "minus " : "")}{Math.Abs(level):0.#} dBf" : null : null);
             tuneDialog = picker;
             picker.ShowDialog(owner);
             request.Cancel();

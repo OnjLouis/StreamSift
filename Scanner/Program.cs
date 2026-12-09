@@ -49,16 +49,16 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
             return 2;
         if (args[0] == "--fm-guest-access")
         {
-            var access = receiver.Kiwi == null ? await FmdxTuner.ReadGuestAccessAsync(fmClient, receiver, deadline.Token) :
-                FmdxGuestAccess.Allowed;
+            var access = receiver.HasSessionTuning ? FmdxGuestAccess.Allowed :
+                await FmdxTuner.ReadGuestAccessAsync(fmClient, receiver, deadline.Token);
             Console.WriteLine(access.ToString().ToLowerInvariant());
             return 0;
         }
         using var buffered = await FmdxAudio.OpenAsync(receiver, deadline.Token);
         await buffered.PrimeAsync(deadline.Token);
         using var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
-            receiver.Kiwi == null ? token => FmdxTuner.TitleAsync(fmClient, receiver, token) : null,
-            buffered, kiwi: receiver.Kiwi != null);
+            receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(fmClient, receiver, token),
+            buffered, kiwi: receiver.HasSessionTuning);
         Console.WriteLine(relay.Address.AbsoluteUri);
         while (await Console.In.ReadLineAsync() is { } command)
         {
@@ -75,18 +75,60 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
             using var tuningDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             try
             {
-                if (relay.PlayingKiwi is { } kiwi)
+                if (relay.PlayingSession is { } session)
                 {
                     if (command == "current")
-                        Console.WriteLine(FormattableString.Invariant($"kiwi {kiwi.Frequency:0.######}\t{kiwi.Band.Minimum:0.######}\t{kiwi.Band.Maximum:0.######}\t{kiwi.Mode}"));
-                    else if (command.Split(' ') is ["tune", var frequency, var mode] &&
-                        KiwiCatalogue.TryFrequency(frequency, kiwi.Band, out var target) &&
-                        Enum.TryParse<KiwiMode>(mode, out var selectedMode) && Enum.IsDefined(selectedMode))
+                        Console.WriteLine(FormattableString.Invariant($"kiwi {session.Frequency:0.######}\t{session.Band.Minimum:0.######}\t{session.Band.Maximum:0.######}\t{session.Mode}\t{string.Join(',', session.SupportedModes)}"));
+                    else if (command.Split(' ') is ["listening", var previous] &&
+                        int.TryParse(previous, out var revision) && revision >= -1)
                     {
-                        await kiwi.TuneAsync(target, selectedMode, tuningDeadline.Token);
+                        if (session is OpenWebRxAudio web)
+                        {
+                            var listeningOptions = web.Controls.Options;
+                            var transcript = web.Controls.ReadTranscript(revision);
+                            var decoders = web.Controls.Decoders.Where(value => value.Supports(web.Mode)).ToArray();
+                            var state = new ReceiverListeningReply(session.SignalDbm, listeningOptions.NarrowFilter,
+                                listeningOptions.SquelchDbm, listeningOptions.Decoder, listeningOptions.ToneHz, decoders,
+                                transcript.Revision, transcript.Text, transcript.Error);
+                            Console.WriteLine(JsonSerializer.Serialize(state, ScannerJson.Default.ReceiverListeningReply));
+                        }
+                        else
+                        {
+                            var state = new ReceiverListeningReply(session.SignalDbm,
+                                session is KiwiAudio { NarrowBandwidth: true }, null, null, null, [], 0, null, null);
+                            Console.WriteLine(JsonSerializer.Serialize(state, ScannerJson.Default.ReceiverListeningReply));
+                        }
+                    }
+                    else if (command is "bandwidth 0" or "bandwidth 1")
+                    {
+                        bool narrow = command == "bandwidth 1";
+                        if (session is OpenWebRxAudio web) await web.SetBandwidthAsync(narrow, tuningDeadline.Token);
+                        else if (session is KiwiAudio kiwi) await kiwi.SetBandwidthAsync(narrow, tuningDeadline.Token);
+                        else { Console.WriteLine("error This receiver does not support changing bandwidth."); continue; }
+                        Console.WriteLine(command);
+                    }
+                    else if (session is OpenWebRxAudio filter &&
+                        command.Split(' ') is ["configure", var squelch, var decoder, var tone] &&
+                        int.TryParse(squelch, out var threshold) && int.TryParse(tone, out var offset))
+                    {
+                        await filter.ConfigureListeningAsync(threshold, decoder == "off" ? null : decoder, offset, tuningDeadline.Token);
+                        Console.WriteLine("Listening options sent.");
+                    }
+                    else if (command.Split(' ') is ["tune", var frequency, var mode] &&
+                        KiwiCatalogue.TryFrequency(frequency, session.Band, out var target) &&
+                        Enum.TryParse<KiwiMode>(mode, out var selectedMode) && session.SupportedModes.Contains(selectedMode))
+                    {
+                        await session.TuneAsync(target, selectedMode, tuningDeadline.Token);
                         Console.WriteLine(FormattableString.Invariant($"sent {target:0.######}"));
                     }
-                    else Console.WriteLine("error Enter a frequency in the KiwiSDR range.");
+                    else Console.WriteLine("error Enter a frequency in the active receiver range.");
+                }
+                else if (command == "signal")
+                {
+                    var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
+                    Console.WriteLine(state?.SignalLevel is { } level
+                        ? FormattableString.Invariant($"Signal level {(level < 0 ? "minus " : "")}{Math.Abs(level):0.#} dBf.")
+                        : "Signal level unavailable.");
                 }
                 else if (command == "current")
                 {
@@ -116,8 +158,14 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
             catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException or
                 System.Net.WebSockets.WebSocketException or JsonException)
             {
-                Console.WriteLine(command.StartsWith("mono ", StringComparison.Ordinal)
-                    ? "error The receiver did not confirm the audio mode." : "error The receiver did not confirm tuning.");
+                Console.WriteLine(command.Split(' ', 2)[0] switch
+                {
+                    "mono" => "error The receiver did not confirm the audio mode.",
+                    "signal" => "Signal level unavailable.",
+                    "bandwidth" => "error The bandwidth change could not be sent.",
+                    "listening" or "configure" => "error The receiver's listening options are unavailable.",
+                    _ => "error The receiver did not confirm tuning."
+                });
             }
         }
         return 0;
@@ -298,6 +346,8 @@ internal sealed record SharedSyncGroup(string Key, ResultRow[] Stations);
 internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkpoint, string? Error = null,
     bool Conflict = false, string? Summary = null);
 internal sealed record ReceiverList(FmdxReceiver[] Rows, string Status);
+internal sealed record ReceiverListeningReply(int? SignalDbm, bool NarrowBandwidth, int? SquelchDbm,
+    string? Decoder, int? ToneHz, ReceiverDecoder[] Decoders, int Revision, string? Transcript, string? Error);
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
     bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
 
@@ -311,4 +361,5 @@ internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable
 [JsonSerializable(typeof(FmdxReceiver))]
 [JsonSerializable(typeof(FmdxReceiver[]))]
 [JsonSerializable(typeof(ReceiverList))]
+[JsonSerializable(typeof(ReceiverListeningReply))]
 internal sealed partial class ScannerJson : JsonSerializerContext;
