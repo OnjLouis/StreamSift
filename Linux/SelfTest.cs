@@ -83,7 +83,7 @@ internal static class SelfTest
 
         // Preferences.
         var settings = Path.Combine(scratch, "settings");
-        var preferred = new Preferences(SearchSounds: false, PlaylistFolder: "/srv/lists", AutomaticFallback: true,
+        var preferred = new Preferences(SearchSounds: false, PlaylistFolder: "/srv/lists",
             MediaPlayer: PlayerChoice.Mpv, Theme: Appearance.Dark, ShowToolbar: false, CheckForUpdates: false, SilentUpdates: true);
         preferred.Save(settings);
         Check(Preferences.Load(settings) == preferred, "Preferences, appearance and update choices round-trip.");

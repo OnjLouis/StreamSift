@@ -14,12 +14,13 @@ internal sealed partial class MainWindow
     private readonly Gtk.ComboBoxText url = Gtk.ComboBoxText.NewWithEntry();
     private readonly Gtk.Entry urlEntry;
     private readonly Gtk.Button find = Gtk.Button.NewWithLabel("Find streams and files");
-    private readonly Gtk.Button findDirectory = Gtk.Button.NewWithLabel("Look up in radio directory");
+    private readonly Gtk.Button browseReceivers = Gtk.Button.NewWithLabel("Radio Receivers");
     private readonly Gtk.Button browseGenres = Gtk.Button.NewWithLabel("Browse Genres");
     private readonly Gtk.Button cancel = Gtk.Button.NewWithLabel("Cancel");
     private readonly Gtk.ListBox results = Gtk.ListBox.New();
     private readonly Gtk.ListBox details = Gtk.ListBox.New();
     private readonly Gtk.Entry status = Gtk.Entry.New();
+    private readonly Gtk.Button tuneReceiver = Gtk.Button.NewWithMnemonic("_Tune receiver...");
     private readonly Gtk.Label resultsLabel = Gtk.Label.NewWithMnemonic("Re_sults:");
     private readonly Gtk.Label detailsLabel = Gtk.Label.NewWithMnemonic("_Details:");
     private readonly Gtk.Label statusLabel = Gtk.Label.NewWithMnemonic("Stat_us:");
@@ -74,21 +75,24 @@ internal sealed partial class MainWindow
         urlLabel.SetMnemonicWidget(urlEntry);
         urlEntry.OnActivate += (_, _) => _ = FindAsync();
         find.SetTooltipText("Ctrl+Enter");
-        findDirectory.SetTooltipText("Ctrl+Shift+D");
+        browseReceivers.SetTooltipText("Ctrl+M");
         browseGenres.SetTooltipText("Ctrl+G");
         cancel.SetTooltipText("Escape");
         cancel.Sensitive = false;
         find.OnClicked += (_, _) => _ = FindAsync();
-        findDirectory.OnClicked += (_, _) => _ = FindAsync(SearchMethod.Directory);
+        browseReceivers.OnClicked += (_, _) => BrowseFM();
         browseGenres.OnClicked += (_, _) => ShowGenres();
         cancel.OnClicked += (_, _) => scan?.Cancel();
+        tuneReceiver.Visible = false;
+        tuneReceiver.Sensitive = false;
+        tuneReceiver.OnClicked += (_, _) => TunePlayingReceiver();
 
         var entryRow = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
         entryRow.Append(urlLabel);
         entryRow.Append(url);
         var buttons = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
         buttons.Append(find);
-        buttons.Append(findDirectory);
+        buttons.Append(browseReceivers);
         buttons.Append(browseGenres);
         buttons.Append(cancel);
 
@@ -130,6 +134,8 @@ internal sealed partial class MainWindow
         layout.Append(Scrolled(details, 3));
         layout.Append(statusLabel);
         layout.Append(status);
+        tuneReceiver.Halign = Gtk.Align.Start;
+        layout.Append(tuneReceiver);
         var root = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
         root.Append(menubar);
         root.Append(toolbar);
@@ -144,10 +150,11 @@ internal sealed partial class MainWindow
 
         help[urlEntry] = "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
         help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
-        help[findDirectory] = "Look up a station name, genre, call sign or website in public radio directories and verify matching streams.";
+        help[browseReceivers] = "Browse and play public FM-DX and KiwiSDR receivers.";
         help[browseGenres] = "Choose a music genre and find live radio stations. You can also press Ctrl+G.";
         help[cancel] = "Stop the current search. You can also press Escape.";
         help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
+        help[tuneReceiver] = "Change the frequency of the receiver currently playing. You can also press Ctrl+T.";
 
         Window.OnCloseRequest += (_, _) => OnCloseRequest();
         Window.OnNotify += (_, args) =>
@@ -198,6 +205,13 @@ internal sealed partial class MainWindow
 
     private bool OnCloseRequest()
     {
+        if (!exitRequested && preferences.CloseToTray)
+        {
+            RememberLastResults();
+            if (trayIcon?.IsAvailable == true) Window.SetVisible(false);
+            else Window.Minimize();
+            return true;
+        }
         if (waitForScanOnClose && scan != null)
         {
             // Wait for a temporary browser to stop before leaving.
@@ -207,6 +221,7 @@ internal sealed partial class MainWindow
         }
         closing = true;
         StopFM();
+        DisposeTrayIcon();
         updateOperation?.Cancel();
         RememberLastResults();
         scan?.Cancel();
@@ -544,15 +559,17 @@ internal sealed partial class MainWindow
         bool keepResults = refreshing || selectedPodcast != null;
         var searchText = refreshInput ?? newInput ?? urlEntry.GetText();
         if (selectedPodcast == null && PublicNetwork.TryInput(searchText, out var fmAddress) &&
-            fmAddress.IdnHost is "fmdx.org" or "www.fmdx.org" or "servers.fmdx.org" &&
-            fmAddress.AbsolutePath == "/" && fmAddress.Query.Length == 0)
+            (fmAddress.IdnHost is "fmdx.org" or "www.fmdx.org" or "servers.fmdx.org" &&
+             fmAddress.AbsolutePath == "/" && fmAddress.Query.Length == 0 ||
+             fmAddress.IdnHost is "kiwisdr.com" or "www.kiwisdr.com" or "rx.kiwisdr.com"))
         {
             BrowseFM();
             return;
         }
         var requestedMethod = mode;
         bool nameInput = SearchSequence.CanSearchStation(searchText);
-        bool hasAddress = PublicNetwork.TryInput(searchText, out _) && !nameInput;
+        bool hasAddress = (PublicNetwork.TryInput(searchText, out _) || mode == SearchMethod.Passive &&
+            LocalMedia.TryInput(searchText, out _)) && !nameInput;
         bool stationSearch = nameInput && mode != SearchMethod.Browser;
         if (!hasAddress && !stationSearch)
         {
@@ -562,8 +579,8 @@ internal sealed partial class MainWindow
             return;
         }
         if (stationSearch) mode = SearchMethod.Directory;
-        var fallback = !stationSearch && preferences.AutomaticFallback;
-        if (mode == SearchMethod.Browser && !fallback && !BrowserDiscovery.IsAvailable)
+        var fallback = selectedPodcast == null && mode == SearchMethod.Passive;
+        if (mode == SearchMethod.Browser && !BrowserDiscovery.IsAvailable)
         {
             SetStatus("Find with browser requires Chrome, Chromium or Microsoft Edge.");
             status.GrabFocus();
@@ -574,13 +591,13 @@ internal sealed partial class MainWindow
         var operation = new CancellationTokenSource();
         scan = operation;
         waitForScanOnClose = fallback || mode != SearchMethod.Passive;
-        bool focusCancel = HasFocus(url) || HasFocus(find) || HasFocus(findDirectory) || HasFocus(browseGenres) || HasFocus(results) || HasFocus(details);
+        bool focusCancel = HasFocus(url) || HasFocus(find) || HasFocus(browseReceivers) || HasFocus(browseGenres) || HasFocus(results) || HasFocus(details);
         cancel.Sensitive = true;
         if (focusCancel) cancel.GrabFocus();
         if (refreshing || newInput != null) urlEntry.SetText(searchText);
         if (!keepResults) ClearResults();
         lastSearch = (searchText, requestedMethod);
-        url.Sensitive = find.Sensitive = findDirectory.Sensitive = false;
+        url.Sensitive = find.Sensitive = browseReceivers.Sensitive = false;
         UpdateSelection();
         SetStatus(refreshing ? "Refreshing results..." : selectedPodcast != null
             ? $"Reading episodes for {selectedPodcast.Title}..." : stationSearch && requestedMethod == SearchMethod.Passive
@@ -740,8 +757,8 @@ internal sealed partial class MainWindow
             else if (!closing)
             {
                 // Return focus from the search controls; leave it alone if the user moved elsewhere.
-                var focus = HasFocus(url) || HasFocus(cancel) || HasFocus(find) || HasFocus(findDirectory) || HasFocus(browseGenres) || Window.GetFocus() == null;
-                url.Sensitive = find.Sensitive = findDirectory.Sensitive = true;
+                var focus = HasFocus(url) || HasFocus(cancel) || HasFocus(find) || HasFocus(browseReceivers) || HasFocus(browseGenres) || Window.GetFocus() == null;
+                url.Sensitive = find.Sensitive = browseReceivers.Sensitive = true;
                 cancel.Sensitive = false;
                 UpdateSelection();
                 if (focus || focusSearch)
@@ -1162,6 +1179,7 @@ internal sealed partial class MainWindow
         {
             if (persist) chosen.Save(LinuxPaths.UserDirectory);
             preferences = chosen;
+            UpdateTrayIcon();
             sounds.Enabled = preferences.SearchSounds;
             SetStatus("Preferences saved.");
         });

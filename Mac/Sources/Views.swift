@@ -322,7 +322,7 @@ final class StreamTable: NSTableView {
     private let tabs = SettingsTabs()
     private let appearance = NSPopUpButton()
     private let sounds = NSButton(checkboxWithTitle: "Search sounds", target: nil, action: nil)
-    private let fallback = NSButton(checkboxWithTitle: "Automatically try other search methods", target: nil, action: nil)
+    private let closeToMenuBar = NSButton(checkboxWithTitle: "Keep running in the menu bar when closed", target: nil, action: nil)
     private let mediaPlayer = NSPopUpButton()
     private let choosePlayer = NSButton(title: "Choose Player...", target: nil, action: nil)
     private var customPlayerPath: String?
@@ -335,7 +335,6 @@ final class StreamTable: NSTableView {
     private let apply: (Preferences) -> Void
     private let manual: () -> Void
     private let soundsHint = "Play sounds when a search starts, succeeds or fails."
-    private let fallbackHint = "If the chosen method finds no playable stream or cannot finish, try the other methods. This can start a temporary browser and check the public directory. Escape cancels the whole search."
     private let folderHint = "Choose a shared folder for saved playlists and automatic favourites sync."
     private let playerHint = "Choose what plays a result when you press Return. Automatic uses your default playlist app when available. Use Choose Player to find an application manually."
     private let updateHint = "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless silent installation is enabled. Press Shift+F1 to check whenever you want."
@@ -363,7 +362,9 @@ final class StreamTable: NSTableView {
         appearance.selectItem(withTitle: current.appearance.title)
         label("Appearance", for: appearance, hint: "System follows your Mac's appearance. Light and Dark use that appearance in StreamSift.")
         sounds.state = current.sounds ? .on : .off
-        fallback.state = current.automaticFallback ? .on : .off
+        closeToMenuBar.state = current.closeToMenuBar ? .on : .off
+        label("Keep running in the menu bar when closed", for: closeToMenuBar,
+              hint: "Press Command-W in the main window to send StreamSift to the menu bar while playback continues. Use Open StreamSift in the menu bar to return. Command-Q quits the app.")
         customPlayerPath = current.customPlayerPath
         let choices = MediaPlayerChoice.choices(customPath: customPlayerPath)
         mediaPlayer.addItems(withTitles: choices.map(playerLabel))
@@ -379,7 +380,6 @@ final class StreamTable: NSTableView {
         folder.isSelectable = true
         folder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label("Search sounds", for: sounds, hint: soundsHint)
-        label("Automatically try other search methods", for: fallback, hint: fallbackHint)
         label("Check for updates at startup", for: updates, hint: updateHint)
         label("Install updates silently", for: silentUpdates, hint: silentUpdateHint)
         label("Playlists and Favourites Folder", for: folder, hint: folderHint)
@@ -404,7 +404,7 @@ final class StreamTable: NSTableView {
         appearanceLabel.setAccessibilityServesAsTitleForUIElements([appearance])
         let appearanceRow = NSStackView(views: [appearanceLabel, appearance])
         appearanceRow.alignment = .centerY
-        let general = NSStackView(views: [sounds, fallback, playerRow, appearanceRow])
+        let general = NSStackView(views: [sounds, playerRow, appearanceRow, closeToMenuBar])
         general.orientation = .vertical
         general.alignment = .leading
         general.edgeInsets = NSEdgeInsets(top: 15, left: 15, bottom: 15, right: 15)
@@ -442,7 +442,7 @@ final class StreamTable: NSTableView {
                 let controls: [NSView?] = [tabs, browse, reset, sync, cancel, ok]
                 return controls.compactMap { $0 }
             default:
-                return [tabs, sounds, fallback, mediaPlayer, choosePlayer, appearance, cancel, ok]
+                return [tabs, sounds, mediaPlayer, choosePlayer, appearance, closeToMenuBar, cancel, ok]
             }
         }
         window.initialFirstResponder = tabs
@@ -499,7 +499,7 @@ final class StreamTable: NSTableView {
         var chosen = current
         chosen.appearance = AppearanceChoice(rawValue: appearance.selectedItem?.representedObject as? String ?? "") ?? .system
         chosen.sounds = sounds.state == .on
-        chosen.automaticFallback = fallback.state == .on
+        chosen.closeToMenuBar = closeToMenuBar.state == .on
         chosen.startupUpdates = updates.state == .on
         chosen.installUpdatesSilently = silentUpdates.state == .on
         chosen.mediaPlayer = selected

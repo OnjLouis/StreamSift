@@ -30,7 +30,7 @@ internal static class Extraction
     private const string TritonRedirect = "/api/livestream-redirect/";
     private static readonly XNamespace TritonSchema = "http://provisioning.streamtheworld.com/player/livestream-1.9";
     internal sealed record Extracted(bool LiveHls, string[]? VideoCdnHosts, bool IsDirectory, List<Link> Links,
-        ServerListing? Server, FileIndex? FileIndex, bool IsArticle);
+        ServerListing? Server, FileIndex? FileIndex, bool IsArticle, Station? Receiver);
 
     internal static Uri? OfficialCatalogue(Uri page)
     {
@@ -65,6 +65,7 @@ internal static class Extraction
         bool directory = false, article = false;
         ServerListing? server = null;
         FileIndex? fileIndex = null;
+        Station? receiver = null;
         try
         {
             if (source.TuneInId != null && TuneIn.IsService(page))
@@ -97,7 +98,7 @@ internal static class Extraction
                 Html(trim);
         }
         catch (Exception e) when (e is RegexMatchTimeoutException or XmlException or JsonException) { }
-        return new(hls, videoCdnHosts, directory, links, server, fileIndex, article);
+        return new(hls, videoCdnHosts, directory, links, server, fileIndex, article, receiver);
 
         void Add(string? value, LinkKind kind, string? name = null, bool hint = false, Uri? relative = null,
             NameOrigin nameOrigin = NameOrigin.Inferred, Uri? wrapper = null, bool keepAddress = false, int? listeners = null,
@@ -153,6 +154,9 @@ internal static class Extraction
         void Html(string body)
         {
             var document = new HtmlParser().ParseDocument(body);
+            if (discoverPageMedia && page.Scheme == Uri.UriSchemeHttps &&
+                mime is "text/html" or "application/xhtml+xml" &&
+                (receiver = FmDxPage.Read(document, page)) != null) return;
             if (allowFileIndex && (fileIndex = FileIndex.Read(document, page, token)) != null) return;
             if (discoverPageMedia && TryRadioSverigesStation(document)) return;
             if (IsRadioPlayStationPage(page) && document.QuerySelector("script#__NEXT_DATA__") is IElement radioPlay)

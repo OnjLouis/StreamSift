@@ -17,7 +17,7 @@ enum RadioGenreCatalog {
     private let filter = NSTextField()
     private let list = NSTableView()
     private let confirm = NSButton(title: "Search", target: nil, action: nil)
-    private let fmReceivers = NSButton(title: "FM Receivers", target: nil, action: nil)
+    private let fmReceivers = NSButton(title: "Radio Receivers", target: nil, action: nil)
     private var matches = RadioGenreCatalog.names
 
     init(manual: @escaping () -> Void) {
@@ -47,7 +47,7 @@ enum RadioGenreCatalog {
         confirm.keyEquivalent = "\r"
         fmReceivers.target = self
         fmReceivers.action = #selector(openReceivers)
-        label("FM Receivers", for: fmReceivers, hint: "Browses public FM receivers.")
+        label("Radio Receivers", for: fmReceivers, hint: "Browses public FM-DX and KiwiSDR receivers.")
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(dismiss))
         cancel.keyEquivalent = "\u{1b}"
         let caption = NSTextField(labelWithString: "Filter genres:")

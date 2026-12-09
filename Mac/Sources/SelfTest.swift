@@ -38,7 +38,7 @@ func selfTest() throws {
     let defaults = UserDefaults(suiteName: store)!
     defer { defaults.removePersistentDomain(forName: store) }
     var prefs = Preferences(reading: defaults)
-    try require(prefs.appearance == .system && prefs.sounds && prefs.startupUpdates && !prefs.automaticFallback && prefs.mediaPlayer == .automatic &&
+    try require(prefs.appearance == .system && prefs.sounds && prefs.startupUpdates && prefs.mediaPlayer == .automatic &&
                 prefs.folder == Preferences.defaultFolder, "Initial settings")
     try require(AppearanceChoice.system.appKitAppearance == nil && AppearanceChoice.light.appKitAppearance?.name == .aqua &&
                 AppearanceChoice.dark.appKitAppearance?.name == .darkAqua, "System, Light and Dark map to native appearances")
@@ -48,7 +48,6 @@ func selfTest() throws {
     try require(!Preferences(reading: defaults).startupUpdates && !Preferences(reading: defaults).installUpdatesSilently,
                 "A startup update opt-out stays off and older settings do not opt in to silent updates")
     defaults.set(true, forKey: "CheckUpdatesAtStartup")
-    try require(!Preferences(reading: defaults).automaticFallback, "Older settings leave fallback off")
     let savedPlayerPath = root.appendingPathComponent("Portable Player.app").path
     defaults.set("custom", forKey: "MediaPlayer")
     defaults.set(savedPlayerPath, forKey: "CustomPlayerPath")
@@ -62,7 +61,6 @@ func selfTest() throws {
     prefs.sounds = false
     prefs.startupUpdates = true
     prefs.installUpdatesSilently = true
-    prefs.automaticFallback = true
     prefs.mediaPlayer = .vlc
     prefs.appearance = .dark
     prefs.customFolder = root.path

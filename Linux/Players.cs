@@ -71,7 +71,7 @@ internal static class Players
 
     internal static ProcessStartInfo Command(Player player, Station station, string? preparedPlaylist = null)
     {
-        if (!PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out var address))
+        if (!LocalMedia.TryPlaybackAddress(station, out var address))
             throw new InvalidDataException("The stream does not have a public HTTP or HTTPS address.");
         if ((player.NeedsPlaylist || preparedPlaylist != null) && (preparedPlaylist == null ||
             !Path.IsPathFullyQualified(preparedPlaylist) ||

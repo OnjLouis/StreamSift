@@ -28,7 +28,7 @@ internal static class PlaylistFile
         var playlist = new StringBuilder("#EXTM3U\r\n");
         foreach (var station in stations)
         {
-            if (!PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out var address))
+            if (!LocalMedia.TryPlaybackAddress(station, out var address))
                 throw new InvalidDataException("A stream does not have a public HTTP or HTTPS address.");
             string title = string.Concat(station.Name.Take(160).Select(c => char.IsControl(c) ? ' ' : c)).Trim();
             playlist.Append("#EXTINF:-1,").Append(title).Append("\r\n").Append(address.AbsoluteUri).Append("\r\n");

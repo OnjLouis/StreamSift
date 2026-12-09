@@ -97,7 +97,7 @@ internal sealed partial class MainWindow
         {
             using var client = AppUpdate.Client();
             await AppUpdate.StageAsync(client, offer, operation.Token);
-            if (!closing) Window.Close();
+            if (!closing) QuitApplication();
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException

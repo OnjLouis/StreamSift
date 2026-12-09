@@ -48,15 +48,15 @@ using (var sha = SHA256.Create())
 var prefsFolder = Path.Combine(directory, "prefs");
 Directory.CreateDirectory(prefsFolder);
 Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true, PlaylistFolder: null,
-        AutomaticFallback: false, MediaPlayer: PlayerChoice.Automatic } defaults &&
+        MediaPlayer: PlayerChoice.Automatic } defaults &&
     defaults.ExportFolder == Preferences.DefaultPlaylistFolder, "New install defaults.");
 File.WriteAllText(Path.Combine(prefsFolder, "SearchSounds.off"), "");
 Check(!Preferences.Load(prefsFolder).SearchSounds, "Prior muted build stays muted.");
 var exportFolder = Path.Combine(directory, "my playlists");
 File.WriteAllText(Path.Combine(prefsFolder, "Preferences.json"), """{"SearchSounds":true,"CheckUpdatesAtStartup":true}""");
-Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true, AutomaticFallback: false,
+Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true,
         MediaPlayer: PlayerChoice.Automatic, Appearance: AppearanceMode.System },
-    "Older preferences retain Automatic playback, system appearance and opt-out of automatic search fallback.");
+    "Older preferences retain Automatic playback, and system appearance.");
 string prefsFile = Path.Combine(prefsFolder, "Preferences.json");
 File.WriteAllText(prefsFile, """{"SearchSounds":false,"CheckUpdatesAtStartup":false,"MediaPlayer":2}""");
 Check(Preferences.Load(prefsFolder) is { CheckUpdatesAtStartup: false, InstallUpdatesSilently: false },
@@ -66,7 +66,7 @@ using (var saved = JsonDocument.Parse(File.ReadAllBytes(prefsFile)))
     Check(saved.RootElement.TryGetProperty("MediaPlayer", out var selectedPlayer) && selectedPlayer.GetInt32() == 2,
         "A specific media player survives reopening and saving Preferences.");
 File.WriteAllText(prefsFile, """{"SearchSounds":false,"AutomaticFallback":true,"MediaPlayer":99}""");
-Check(Preferences.Load(prefsFolder) is { SearchSounds: false, AutomaticFallback: true, MediaPlayer: PlayerChoice.Automatic },
+Check(Preferences.Load(prefsFolder) is { SearchSounds: false, MediaPlayer: PlayerChoice.Automatic },
     "An unknown player choice does not reset other preferences.");
 Check(Preferences.Load(prefsFolder).CheckUpdatesAtStartup, "Use the default when there is no stored update setting.");
 var savedPlayerPath = Path.Combine(directory, "Portable Player", "Player.exe");
@@ -76,7 +76,7 @@ using (var saved = JsonDocument.Parse(File.ReadAllBytes(prefsFile)))
     Check(saved.RootElement.GetProperty("MediaPlayer").GetInt32() == 4 &&
         saved.RootElement.TryGetProperty("CustomPlayerPath", out var path) && path.GetString() == savedPlayerPath,
         "A selected custom player survives saving even if the executable is currently unavailable.");
-var settings = new Preferences(true, true, exportFolder, AutomaticFallback: true, MediaPlayer: PlayerChoice.Vlc,
+var settings = new Preferences(true, true, exportFolder, MediaPlayer: PlayerChoice.Vlc,
     InstallUpdatesSilently: true);
 settings.Save(prefsFolder);
 Check(Preferences.Load(prefsFolder).ShowToolbar, "The toolbar is visible by default.");

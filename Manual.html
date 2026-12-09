@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.4.12</p>
+<p id="current-version">Version 1.4.13</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -23,11 +23,19 @@ dd { margin-bottom: .5rem; }
 <li><a href="#keys">Keyboard shortcuts</a></li>
 <li><a href="#updates">Updates</a></li>
 <li><a href="#limits">Limits and privacy</a></li>
-<li><a href="#fm-receivers">FM receivers</a></li>
+<li><a href="#fm-receivers">Radio receivers</a></li>
 <li><a href="#credits">Credits and support</a></li>
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.13</h3>
+<ul>
+<li>Open Radio Receivers on the main screen or press Ctrl+M to browse FM-DX and KiwiSDR. Filter by provider, country or tuning access.</li>
+<li>Tune an active receiver from the main window, including a receiver opened from Favourites or by its direct address. KiwiSDR supports AM, LSB, USB and CW.</li>
+<li>An empty website scan automatically tries the public radio directory, followed by a browser scan when available. You can still choose a single search method in Actions.</li>
+<li>Search a hashtag such as #StroongeCast. You can also open a media link or a receiver address on your own network.</li>
+<li>Use General preferences to keep the app in the system tray when the main window closes.</li>
+</ul>
 <h3>1.4.12</h3>
 <ul>
 <li>Shared favourites sync quietly at startup, when you open Favourites, and every 30 seconds. Changes made on different devices are merged automatically.</li>
@@ -113,7 +121,7 @@ dd { margin-bottom: .5rem; }
 <li>Scan a stream server without getting unrelated stations that happen to use the same host.</li>
 <li>Hear a different sound when a search finds nothing or cannot finish.</li>
 <li>Open the published release notes from Version History in the Help menu.</li>
-<li>Look up stations in the public directory from the main window. Automatic fallback now checks the directory before starting a browser.</li>
+<li>Open Radio Receivers from the main window to browse public FM-DX and KiwiSDR receivers.</li>
 </ul>
 <h3>1.2.18</h3>
 <ul>
@@ -162,7 +170,7 @@ dd { margin-bottom: .5rem; }
 <p>Paste an article or any other page with a public HTTPS audio link or embedded audio. StreamSift checks the media and lists finite recordings as tracks, alongside any live streams it verifies.</p>
 <p>To find a podcast, type its title, such as <strong>StroongeCast</strong>, and use Find Streams and Files. If no playable radio station matches, StreamSift searches <a href="https://podcastindex.org/">Podcast Index</a> for the title. If several shows match, use the arrow keys to choose by title and publisher, then press Enter to open the episodes. From the episode results, press Escape or use Choose another podcast in Actions to return to the picker. The episode list shows duration and publication date where supplied, and Filter and sort can order by either. In Details, select the Comment row and press F4 to read the full episode notes. You can also paste the RSS or Atom address or a page that links to it, such as <a href="https://onj.me/media/stroongecast">StroongeCast</a>. Episodes start in feed order. Paste a public Internet Archive item's page to list its audio files. You can also paste an online <code>.torrent</code> address if it has an HTTP or HTTPS web seed that serves its audio. Tracker-only torrents and magnet links require a separate BitTorrent client. Press Enter on a track to play it.</p>
 <p>When results are ready, focus moves to the first result unless you moved away from the search controls. Use the arrow keys in Results to move through the list. Radio rows show the station and any available bitrate. Folder rows have columns for name, format, size and date modified. Tab to Details for the full address and the page or playlist it came from. If no stream is found, try the station's dedicated Listen Live or How to Listen page. Press Escape to cancel a search.</p>
-<p>StreamSift plays a short sound when a search starts. The completion sound tells you whether results were found; a different sound plays when nothing is found or the search cannot finish. If automatic fallback is on, the completion sound plays only after the search ends. Cancelling does not play a completion sound. Status announcements still work when sounds are off.</p>
+<p>StreamSift plays a short sound when a search starts. The completion sound tells you whether results were found; a different sound plays when nothing is found or the search cannot finish. The completion sound plays after all search attempts finish. Cancelling does not play a completion sound. Status announcements still work when sounds are off.</p>
 <p>To browse a streaming server, enter its main address or public status page. StreamSift checks the advertised audio in batches. Large listings may take longer, and some channels may be off air or unavailable in your region. Opening a direct stream address only checks that stream.</p>
 <p>You can paste a TuneIn station page, such as <code>tunein.com/radio/WNYC-FM-939-s21606/</code>. StreamSift checks the public stream addresses for that station and skips entries labelled as a different station.</p>
 <p>Keep the port number when entering a streaming server. For an address such as <code>radio.example:8000</code>, the website search tries HTTPS first and can retry HTTP if it cannot connect. Provide <code>http://</code> explicitly for a server you know uses plain HTTP. An explicit HTTPS address is not changed.</p>
@@ -171,7 +179,7 @@ dd { margin-bottom: .5rem; }
 <p>The <strong>Look up in radio directory</strong> button (Ctrl+Shift+D) checks the Radio Browser directory for the website and verifies matching stream addresses. The command is also in Actions. The first lookup downloads a public catalogue, which is cached for up to a day. A channel page only matches entries for that page. To look for other stations on the same network, enter its homepage instead. Directory entries can be out of date.</p>
 <h3>Browse radio genres</h3>
 <p>Choose <strong>Browse genres</strong> on the main screen or in Actions, or press Ctrl+G. Type part or all of a genre name in <strong>Filter genres</strong>. Down Arrow moves to the first match in the alphabetical list. Use the <strong>Search</strong> button beside the filter or press Enter to find verified live stations for the selected genre. Press Escape to close the picker. You can also type a genre such as <code>Afrobeats</code> or <code>Drum and Bass</code> in the main search box and press Enter.</p>
-<p>Press <kbd>Ctrl+M</kbd> or choose <strong>Actions &gt; Browse FM receivers</strong> to browse public HTTPS receivers from FMDX.org. The Windows 7 editions use their existing .NET 6 Desktop Runtime for FM. Filter by receiver name, city, country or two-letter country code. Press Enter to play a receiver. While that receiver is playing and allows tuning, Enter or Shift+Enter opens Tune. Press Ctrl+D or choose Add to Favourites to save the selected receiver. Escape closes the picker. StreamSift keeps the filter and sort for the next time you open it during this session. Keep StreamSift open while listening in your media player.</p>
+<p>Press <kbd>Ctrl+M</kbd> or choose <strong>Radio Receivers on the main screen</strong> to browse public FM-DX and KiwiSDR receivers. The Windows 7 editions use their existing .NET 6 Desktop Runtime for FM. Filter by receiver name, city, country or two-letter country code. Press Enter to play a receiver. While that receiver is playing and allows tuning, Enter or Shift+Enter opens Tune. Press Ctrl+D or choose Add to Favourites to save the selected receiver. Escape closes the picker. StreamSift keeps the filter and sort for the next time you open it during this session. Keep StreamSift open while listening in your media player.</p>
 <p>Use <strong>Filter and Sort</strong> to narrow the list by country or guest tuning access, or to sort by name, country, city or access. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
 <p>With the list focused, type the first few letters of a receiver name to move directly to it. Press F3 to return to the filter from anywhere in the picker. StreamSift buffers audio before handing the receiver to the player. The player can display the receiver name, station and available radio text. To tune the receiver from the main window, choose <strong>Actions &gt; Tune FM receiver</strong> after playback starts. Up and Down tune immediately. To enter a frequency directly, type it in MHz and press Enter. The previous value is selected whenever you tab to the frequency. Shift+Tab moves to the frequency step, which starts at 100 kHz (0.1 MHz). Press Alt+U to focus the read-only tuner status. It is the last stop in the Tab order. Press Escape or choose Close to return. Tuning is available when the server permits guest control and affects everyone listening to that receiver.</p>
 <p>If the receiver offers audio mode control, press Tab from Frequency to <strong>Force mono</strong> and press Space, or use Alt+M. Forced mono can reduce noise on a weak FM signal. Clear the checkbox to return to automatic stereo. The checkbox shows the receiver's confirmed mode. Audio mode status tells you when the receiver is switching or does not confirm the request. This setting affects everyone listening to the receiver.</p>
@@ -205,8 +213,9 @@ dd { margin-bottom: .5rem; }
 </ul>
 <p>To change which player Shift+Enter opens, choose the default app for <code>.m3u8</code> in Windows Settings, Apps, Default apps. The Media player preference does not change this Windows setting.</p>
 <h2 id="preferences">Preferences</h2>
+<p>In General, enable <strong>Keep running in the system tray when closed</strong> to close the window while a receiver keeps playing. Choose <strong>Open StreamSift</strong> from the tray icon menu to bring the window back, or <strong>Exit</strong> to quit. With a keyboard, press Windows+B to reach the notification area.</p>
 <p>Choose Options, Preferences or press Ctrl+,.</p>
-<p>In General, turn on <strong>Automatically try other search methods</strong> to try another method if the one you chose finds no results or cannot finish. Find Streams and Files tries the website first, then the public directory, then the browser. If you choose the directory or browser yourself, it runs first and StreamSift tries the other methods in that same order. It stops at the first playable result. This is off by default. Escape cancels the entire search.</p>
+<p>When a website scan finds no results, Find Streams and Files tries the public radio directory and then the browser, if available. Use the Actions menu to choose one method, or press Escape to cancel the entire search.</p>
 <p>On the General tab, turn search sounds on or off. When sounds are enabled, the search sound plays at the start and repeats every two seconds while the search runs. Choose the playlist save folder under Playlists and Favourites. The default is <code>User\Playlists</code> beside StreamSift. The folder is created when you first open it from StreamSift or save a playlist there.</p>
 <p>In General, choose <strong>Appearance</strong> to follow Windows or use Light or Dark. Close and reopen StreamSift to apply it. If Windows high contrast is on, StreamSift uses that setting.</p>
 <p>In General, use <strong>Media player</strong> (Alt+M) to choose where Enter and double-click send a result. Automatic uses the Windows default for <code>.m3u8</code> if set, otherwise it looks in Program Files for VLC, Foobar2000 and FastPlay, in that order. If a player you picked is missing, StreamSift tells you which player it could not find.</p>
@@ -257,8 +266,10 @@ dd { margin-bottom: .5rem; }
 <p>A search has request, size and time limits. Normal searches do not execute page JavaScript. Find with browser runs scripts in a temporary session without your browsing profile, cookies or logins. Neither mode scans private network addresses or bypasses sign-in, DRM or regional restrictions.</p>
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your device. If a normal name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Recent successful searches are stored in the User folder beside the app. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address, including any parameters.</p>
 <p>For a TuneIn station page, website search sends the station ID to TuneIn's public service. StreamSift removes recognised location and listener identifiers from addresses found through that service before checking or listing them. Some stream addresses still use provider-specific parameters that may expire.</p>
-<h2 id="fm-receivers">FM receivers</h2>
-<p>Press <kbd>Ctrl+M</kbd>, search for <strong>fmdx.org</strong> or choose <strong>Browse FM Receivers</strong> from Actions. The picker remembers your filter and sort during the session. Once the selected receiver is playing and allows guest tuning, Play changes to Tune. <kbd>Shift+Enter</kbd> opens Tune and <kbd>Ctrl+D</kbd> saves the receiver to Favourites.</p>
+<h2 id="fm-receivers">Radio receivers</h2>
+<p>Press <kbd>Ctrl+M</kbd> to browse FM-DX and KiwiSDR together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Enter to play the selected receiver in your media player. After it starts playing, press Enter again or use <kbd>Shift+Enter</kbd> to open Tune. Press <kbd>Ctrl+D</kbd> to save the receiver to Favourites.</p>
+<p>While a tunable receiver is playing, <kbd>Ctrl+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune receiver</strong> or press <kbd>Alt+T</kbd>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
+<p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, LSB, USB and CW. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
 <p>Use Up and Down to tune, or type a frequency and press Enter. If the receiver supports it, check <strong>Force mono</strong> to reduce noise on a weak signal. Press <kbd>Alt+U</kbd> to read the tuner status, or reach it at the end of the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <h2 id="credits">Credits and support</h2>
 <p>Artwork by Alice Louis</p>

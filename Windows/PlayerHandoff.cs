@@ -93,7 +93,7 @@ internal static class StreamPreview
 
     internal static ProcessStartInfo Command(Player player, Station station, string? preparedPlaylist = null)
     {
-        if (!PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out var address))
+        if (!LocalMedia.TryPlaybackAddress(station, out var address))
             throw new InvalidDataException("The stream does not have a public HTTP or HTTPS address.");
         if (player.NeedsPlaylist || preparedPlaylist != null)
         {
@@ -152,7 +152,7 @@ internal static class FoobarHandoff
         var contents = new StringBuilder().AppendLine("<ASX VERSION=\"3.0\">");
         foreach (var station in stations)
         {
-            if (!PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out var address))
+            if (!LocalMedia.TryPlaybackAddress(station, out var address))
                 throw new InvalidDataException("The stream does not have a public HTTP or HTTPS address.");
             // Windows Media Player uses ASX query separators literally, including XML entity text.
             var url = address.GetComponents(UriComponents.AbsoluteUri, UriFormat.UriEscaped)

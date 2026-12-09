@@ -5,9 +5,10 @@ namespace StreamSift;
 internal enum PlayerChoice { Automatic, Vlc, Mpv, Custom }
 internal enum Appearance { System, Light, Dark }
 
-internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFolder = null, bool AutomaticFallback = false,
+internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFolder = null,
     PlayerChoice MediaPlayer = PlayerChoice.Automatic, string? CustomPlayerPath = null,
-    Appearance Theme = Appearance.System, bool ShowToolbar = true, bool CheckForUpdates = true, bool SilentUpdates = false)
+    Appearance Theme = Appearance.System, bool ShowToolbar = true, bool CheckForUpdates = true, bool SilentUpdates = false,
+    bool CloseToTray = false)
 {
     private const string FileName = "Preferences.json";
     internal string ExportFolder => PlaylistFolder ?? LinuxPaths.DefaultPlaylistFolder;

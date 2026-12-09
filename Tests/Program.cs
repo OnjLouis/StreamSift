@@ -91,6 +91,19 @@ if (args.Length > 0)
 }
 
 int checks = SharedFavouritesChecks.Run();
+Require(SearchSequence.CanSearchStation("#ThePlaylist") && SearchSequence.CanSearchStation("#StroongeCast") &&
+    SearchSequence.CanSearchStation("#The_Playlist") && !SearchSequence.CanSearchStation("#") &&
+    SearchSequence.StationText("#StroongeCast") == "StroongeCast" &&
+    SearchSequence.StationText("#The_Playlist") == "The Playlist" &&
+    SearchSequence.StationText("https://radio.example/live#tag") == "https://radio.example/live#tag",
+    "Hashtags become search terms without stripping URL fragments.");
+
+Require(LocalMedia.TryInput("http://100.64.17.5:8073/", out var localReceiver) &&
+    !PublicNetwork.TryInput(localReceiver.AbsoluteUri, out _) && LocalMedia.TryInput("https://radio.local/", out _) &&
+    !LocalMedia.TryInput("http://169.254.169.254/", out _) && !LocalMedia.TryInput("https://example.com/", out _) &&
+    !LocalMedia.TryInput("http://user:password@192.168.1.1/radio", out _),
+    "An explicit local URL uses the scoped path while public discovery still refuses private or metadata targets.");
+
 void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
@@ -114,7 +127,7 @@ foreach (var first in new[] { SearchMethod.Passive, SearchMethod.Browser, Search
     Require(order.SequenceEqual(expected) &&
         result.Method == order[2] && result.Attempts == 3 && result.FailedMethods == 0 &&
         result.Result.Stations.Count == 1 && result.Result.Requests == 8 && result.Result.Unreachable == 2 && result.Result.LimitReached,
-        "Opt-in fallback tries both other methods in order and preserves the verified source and counts.");
+        "Automatic fallback tries both other methods in order and preserves the verified source and counts.");
 }
 
 int fallbackCalls = 0;
@@ -124,6 +137,11 @@ Require(manual.Attempts == 1 && fallbackCalls == 1 && manual.Result.Stations.Cou
 var early = await SearchSequence.RunAsync(SearchMethod.Passive, true, (_, _) =>
     { fallbackCalls++; return Task.FromResult(fallbackHit); }, CancellationToken.None);
 Require(early.Attempts == 1 && fallbackCalls == 2, "A first-method hit stops fallback.");
+var mobileMethods = new List<SearchMethod>();
+var mobileFallback = await SearchSequence.RunAsync(SearchMethod.Passive, true, (_, _) => Task.FromResult(fallbackMiss),
+    CancellationToken.None, (method, _) => mobileMethods.Add(method), allowBrowser: false);
+Require(mobileFallback.Attempts == 2 && mobileMethods.SequenceEqual([SearchMethod.Passive, SearchMethod.Directory]),
+    "Website lookup on mobile tries the radio directory without starting a browser.");
 var directoryHit = await SearchSequence.RunAsync(SearchMethod.Passive, true, (mode, _) => mode switch
 {
     SearchMethod.Passive => Task.FromResult(fallbackMiss),
@@ -199,6 +217,22 @@ using (var titleClient = new HttpClient(titleFixture))
         "An absent title does not hide a verified live stream.");
 }
 var engine = new Discovery(fixtureClient);
+
+const string receiverPage = "https://tuner.example/receiver/";
+const string fixedRadioPage = "https://tuner.example/fixed/";
+const string fixedRadioStream = "https://tuner.example/fixed/live.mp3";
+const string fmPlayerMarkup = "<title>Community FM receiver</title><button class='playbutton'>Play</button><script src='./js/3las.js'></script>";
+handler.Text(receiverPage, fmPlayerMarkup);
+handler.Text(fixedRadioPage, fmPlayerMarkup.Replace("./js/3las.js", "https://elsewhere.example/js/3las.js") +
+    $"<audio src='{fixedRadioStream}'></audio>");
+handler.Audio(fixedRadioStream, mp3);
+var directlyEnteredReceiver = await engine.FindAsync(new Uri(receiverPage), CancellationToken.None);
+var fixedRadio = await engine.FindAsync(new Uri(fixedRadioPage), CancellationToken.None);
+Require(directlyEnteredReceiver.Stations is [{ Name: "Community FM receiver", Format: "FM receiver" } receiver] &&
+    receiver.Url.AbsoluteUri == receiverPage && !receiver.LocalOnly,
+    "Direct FM-DX pages remain receivers so the player can tune them.");
+Require(fixedRadio.Stations is [{ Format: "MP3" } ordinaryStream] && ordinaryStream.Url.AbsoluteUri == fixedRadioStream,
+    "A normal stream with a third-party player script still uses normal audio playback.");
 
 const string compatibilityPage = "https://harbourwaves.example/";
 const string browserMount = "https://panel.example:2000/stream/harbourwaves";

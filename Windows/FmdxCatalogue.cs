@@ -4,18 +4,29 @@ using System.Text.Json;
 
 namespace StreamSift;
 
-internal sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address)
+internal sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address,
+    KiwiBand? Kiwi = null, bool Local = false)
 {
     internal const string MediaFormat = "FM receiver";
+    internal const string KiwiMediaFormat = "KiwiSDR receiver";
+    internal string Provider => Kiwi == null ? "FM-DX" : "KiwiSDR";
 
-    internal Station ToStation() => new(Name, Address, MediaFormat, null, Address, false);
+    internal Station ToStation() => new(Name, Address, Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : KiwiMediaFormat,
+        null, Address, false) { LocalOnly = Local };
 
     internal static FmdxReceiver? FromStation(Station row) =>
-        row is { Format: MediaFormat, IsTrack: false, IsHls: false, IsVideo: false } &&
-        PublicNetwork.TryUrl(row.Url.AbsoluteUri, null, out var safe) && safe.Scheme == Uri.UriSchemeHttps &&
-        safe.Query.Length == 0 ? new(row.Name, "", "", "", safe) : null;
+        row is { IsTrack: false, IsHls: false, IsVideo: false } ? row.Format switch
+        {
+            MediaFormat when PublicNetwork.TryUrl(row.Url.AbsoluteUri, null, out var fm) &&
+                fm.Scheme == Uri.UriSchemeHttps && fm.Query.Length == 0 => new(row.Name, "", "", "", fm),
+            KiwiMediaFormat when KiwiCatalogue.TryAddress(row.Url.AbsoluteUri, out var kiwi) =>
+                new(row.Name, "", "", "", kiwi, new KiwiBand(0.001m, 30m)),
+            LocalMedia.ReceiverFormat when row.LocalOnly && LocalMedia.TryInput(row.Url.AbsoluteUri, out var local) &&
+                local.Query.Length == 0 => new(row.Name, "", "", "", local, Local: true),
+            _ => null
+        } : null;
 
-    public override string ToString() => string.Join(", ", new[] { Name, City, Country }
+    public override string ToString() => string.Join(", ", new[] { Name, City, Country, Kiwi == null ? "" : $"KiwiSDR, {Kiwi}" }
         .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
 
     internal bool Matches(string query)
@@ -24,7 +35,7 @@ internal sealed record FmdxReceiver(string Name, string City, string Country, st
             System.Globalization.CompareOptions.IgnoreNonSpace;
         return query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
             System.Globalization.CultureInfo.InvariantCulture.CompareInfo.IndexOf(
-                $"{Name} {City} {Country} {CountryName} {Address.IdnHost}", word, options) >= 0);
+                $"{Name} {City} {Country} {CountryName} {Provider} {Kiwi} {Address.IdnHost}", word, options) >= 0);
     }
 }
 
@@ -105,7 +116,8 @@ internal static class FmdxAudio
     internal static async Task<AngleSharp.Html.Dom.IHtmlDocument> ReadPlayerPageAsync(
         HttpClient client, FmdxReceiver receiver, CancellationToken token)
     {
-        using var page = await client.GetAsync(receiver.Address, HttpCompletionOption.ResponseHeadersRead, token)
+        using var scoped = receiver.Local ? PublicNetwork.CreateLocalClient(receiver.Address) : null;
+        using var page = await (scoped ?? client).GetAsync(receiver.Address, HttpCompletionOption.ResponseHeadersRead, token)
             .ConfigureAwait(false);
         var body = await FmdxCatalogue.ReadDocumentAsync(page, "text/html", token).ConfigureAwait(false);
         using var markup = new MemoryStream(body, writable: false);
@@ -117,10 +129,14 @@ internal static class FmdxAudio
     }
 
     internal static Uri SocketAddress(FmdxReceiver receiver, string path) =>
-        new UriBuilder(new Uri(receiver.Address, path)) { Scheme = "wss", Port = receiver.Address.Port }.Uri;
+        new UriBuilder(new Uri(receiver.Address, path))
+        {
+            Scheme = receiver.Local && receiver.Address.Scheme == Uri.UriSchemeHttp ? "ws" : "wss", Port = receiver.Address.Port
+        }.Uri;
 
-    internal static async Task<FmdxAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
+    internal static async Task<ReceiverAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
     {
+        if (receiver.Kiwi != null) return await KiwiAudio.OpenAsync(receiver, token).ConfigureAwait(false);
         using (var pageClient = PublicNetwork.CreateClient())
             await ReadPlayerPageAsync(pageClient, receiver, token).ConfigureAwait(false);
 
@@ -140,18 +156,18 @@ internal static class FmdxAudio
     }
 }
 
-internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connection = null) : IDisposable
+internal abstract class ReceiverAudioStream : IDisposable
 {
-    private const int PrerollBytes = 12 * 1024;
     private byte[]? preroll;
     private int prerollOffset;
+    protected virtual int PrerollBytes => 12 * 1024;
 
     internal async Task PrimeAsync(CancellationToken token)
     {
         var buffer = new byte[PrerollBytes];
         for (int used = 0; used < buffer.Length;)
         {
-            int count = await ReadSocketAsync(buffer.AsMemory(used), token).ConfigureAwait(false);
+            int count = await ReadAudioAsync(buffer.AsMemory(used), token).ConfigureAwait(false);
             if (count == 0) throw new EndOfStreamException("The receiver stopped before audio was ready.");
             used += count;
         }
@@ -160,7 +176,7 @@ internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connecti
 
     internal ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token)
     {
-        if (preroll is not { } staged) return ReadSocketAsync(buffer, token);
+        if (preroll is not { } staged) return ReadAudioAsync(buffer, token);
         token.ThrowIfCancellationRequested();
         int bytes = Math.Min(buffer.Length, staged.Length - prerollOffset);
         staged.AsMemory(prerollOffset, bytes).CopyTo(buffer);
@@ -169,7 +185,13 @@ internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connecti
         return ValueTask.FromResult(bytes);
     }
 
-    private async ValueTask<int> ReadSocketAsync(Memory<byte> buffer, CancellationToken token)
+    protected abstract ValueTask<int> ReadAudioAsync(Memory<byte> buffer, CancellationToken token);
+    public abstract void Dispose();
+}
+
+internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connection = null) : ReceiverAudioStream
+{
+    protected override async ValueTask<int> ReadAudioAsync(Memory<byte> buffer, CancellationToken token)
     {
         while (true)
         {
@@ -179,7 +201,7 @@ internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connecti
         }
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         if (connection == null) socket.Dispose();
         else connection.Dispose();

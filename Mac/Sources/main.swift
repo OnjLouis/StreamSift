@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
                                         backing: .buffered, defer: false)
     private let address = NSComboBox()
     private let find = NSButton(title: "Find Streams and Files", target: nil, action: nil)
-    private let findDirectory = NSButton(title: "Look Up in Radio Directory", target: nil, action: nil)
+    private let browseReceivers = NSButton(title: "Radio Receivers", target: nil, action: nil)
     private let browseGenres = NSButton(title: "Browse Genres", target: nil, action: nil)
     private let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     private let table = StreamTable()
@@ -21,12 +21,14 @@ import UniformTypeIdentifiers
     private let toolbarVisibilityKey = "ShowToolbar"
     private let details = DetailTable()
     private let status = readOnlyText("Status", hint: "Read the latest search or action result.")
+    private let tuneReceiver = NSButton(title: "Tune Receiver…", target: nil, action: nil)
     private let defaults = UserDefaults.standard
     private lazy var history = SearchHistory(reading: defaults)
     private var historyOpen = false
     private var settings: PreferencesWindow?
     private weak var reviewPanel: HelpPanel?
     private var preferences = Preferences()
+    private var statusItem: NSStatusItem?
     private var startSound: NSSound?
     private var searchPulseTimer: Timer?
     private var doneSound: NSSound?
@@ -58,6 +60,7 @@ import UniformTypeIdentifiers
     private var fmPlaying = false
     private var fmTuning: FMTuningSheet?
     private var fmStep = 3
+    private var kiwiStep = 0
     private var transferringFavourites = false
     private var syncingFavourites = false
     private enum FavouriteSyncFeedback { case automatic, refresh, settings }
@@ -86,8 +89,8 @@ import UniformTypeIdentifiers
         buildMenus()
         buildWindow()
         let restored = restoreLastResults()
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        updateMenuBarItem()
+        showMainWindow()
         window.makeFirstResponder(restored ? table : address)
         favouriteSyncTimer = Timer.scheduledTimer(timeInterval: favouriteSyncInterval, target: self,
             selector: #selector(checkSharedFavourites), userInfo: nil, repeats: true)
@@ -95,7 +98,57 @@ import UniformTypeIdentifiers
         if preferences.startupUpdates { checkForUpdates(automatic: true) }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window, statusItem != nil else { return true }
+        guard window.attachedSheet == nil else { return false }
+        if let settingsWindow = settings?.window, settingsWindow.isVisible {
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return false
+        }
+        rememberLastResults()
+        window.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+        if NSApp.isActive { NSApp.deactivate() }
+        return false
+    }
+
+    private func updateMenuBarItem() {
+        if !preferences.closeToMenuBar {
+            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+            statusItem = nil
+            return
+        }
+        guard statusItem == nil else { return }
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = status.button {
+            if let image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "StreamSift") {
+                image.isTemplate = true
+                button.image = image
+            } else {
+                button.title = "StreamSift"
+            }
+            button.setAccessibilityLabel("StreamSift")
+            button.toolTip = "StreamSift"
+        }
+        let menu = NSMenu()
+        menu.addItem(item("Open StreamSift", #selector(showMainWindow)))
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit StreamSift", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        quit.target = NSApp
+        menu.addItem(quit)
+        status.menu = menu
+        statusItem = status
+    }
+
+    @objc private func showMainWindow() {
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { statusItem == nil }
     func applicationWillTerminate(_ notification: Notification) {
         stopSearchPulse()
         favouriteSyncTimer?.invalidate()
@@ -104,7 +157,7 @@ import UniformTypeIdentifiers
         stopFMPlayback()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
+        showMainWindow()
         return true
     }
 
@@ -152,20 +205,19 @@ import UniformTypeIdentifiers
               hint: "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. You can also choose a recent search.")
         find.target = self
         find.action = #selector(findStreams)
-        findDirectory.target = self
-        findDirectory.action = #selector(findInDirectory)
+        browseReceivers.target = self
+        browseReceivers.action = #selector(browseFMReceivers)
         browseGenres.target = self
         browseGenres.action = #selector(showGenres)
         cancel.target = self
         cancel.action = #selector(cancelSearch)
         label("Find Streams and Files", for: find, hint: "Search a public address, a station name or call sign, or a podcast title.")
-        label("Look Up in Radio Directory", for: findDirectory,
-              hint: "Look up a station name, genre, call sign or website in public radio directories and verify matching streams.")
+        label("Radio Receivers", for: browseReceivers, hint: "Browses and plays public FM-DX and KiwiSDR receivers.")
         label("Browse Genres", for: browseGenres, hint: "Choose a music genre and find live radio stations. You can also press Command+Option+G.")
         label("Cancel", for: cancel, hint: "Stop the current search. You can also press Escape.")
         let entry = NSStackView(views: [caption, address])
         entry.alignment = .centerY
-        let searchButtons = NSStackView(views: [find, findDirectory, browseGenres, cancel])
+        let searchButtons = NSStackView(views: [find, browseReceivers, browseGenres, cancel])
         searchButtons.alignment = .centerY
 
         label("Results", for: table, hint: "Command+A selects all visible results. Return plays one result or the selected tracks. F4 reviews the current line. Command+3 moves to Details.")
@@ -225,7 +277,13 @@ import UniformTypeIdentifiers
         lists.alignment = .top
         let detailView = scroll(details)
         let statusView = scroll(status)
-        let content = NSStackView(views: [entry, searchButtons, lists, detailView, statusView])
+        tuneReceiver.target = self
+        tuneReceiver.action = #selector(tuneFMReceiver)
+        tuneReceiver.isEnabled = false
+        tuneReceiver.isHidden = true
+        label("Tune Receiver", for: tuneReceiver,
+              hint: "Change the frequency of the receiver currently playing. You can also press Command+T.")
+        let content = NSStackView(views: [entry, searchButtons, lists, detailView, statusView, tuneReceiver])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
@@ -304,8 +362,8 @@ import UniformTypeIdentifiers
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
             item("Browse Genres...", #selector(showGenres), "g", modifiers: [.command, .option]),
-            item("Browse FM Receivers...", #selector(browseFMReceivers), "m", modifiers: [.command, .shift]),
-            item("Tune FM Receiver...", #selector(tuneFMReceiver)),
+            item("Browse Radio Receivers...", #selector(browseFMReceivers), "m", modifiers: [.command, .shift]),
+            item("Tune Receiver...", #selector(tuneFMReceiver), "t"),
             item("Find with Browser", #selector(findWithBrowser), "\r", modifiers: [.command, .shift]),
             item("Refresh Results", #selector(refreshResults), "r"),
             item("Choose Another Podcast...", #selector(chooseAnotherPodcast)), .separator(),
@@ -408,7 +466,7 @@ import UniformTypeIdentifiers
         case #selector(browseFMReceivers):
             return job == nil && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(tuneFMReceiver):
-            return fmSession.map { canTuneFM($0.receiver) } == true && window.isKeyWindow && window.attachedSheet == nil
+            return tuneReceiver.isEnabled && window.isKeyWindow && window.attachedSheet == nil
         case #selector(refreshResults):
             menuItem.title = showingFavourites ? "Refresh Favourites" : "Refresh Results"
             return canRefresh
@@ -498,7 +556,7 @@ import UniformTypeIdentifiers
         details.canSearch = canSearch
         address.isEnabled = canSearch
         find.isEnabled = canSearch
-        findDirectory.isEnabled = canSearch
+        browseReceivers.isEnabled = canSearch
         browseGenres.isEnabled = canSearch
         cancel.isEnabled = job != nil
         actionsToolbar.validateVisibleItems()
@@ -507,9 +565,10 @@ import UniformTypeIdentifiers
     }
 
     private var mainKeyOrder: [NSView] {
-        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, findDirectory, browseGenres] : [cancel]
+        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, browseReceivers, browseGenres] : [cancel]
         return searchControls + (showingFavourites ? [playlistTable] : []) +
-            (stations.isEmpty ? [] : [table]) + (selected == nil ? [] : [details]) + [status]
+            (stations.isEmpty ? [] : [table]) + (selected == nil ? [] : [details]) + [status] +
+            (tuneReceiver.isHidden ? [] : [tuneReceiver])
     }
 
     private func restoreLastResults() -> Bool {
@@ -692,8 +751,9 @@ import UniformTypeIdentifiers
         if podcast == nil {
             let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
             let url = URL(string: raw.contains("://") ? raw : "https://" + raw)
-            if let url, let host = url.host?.lowercased(), ["fmdx.org", "www.fmdx.org", "servers.fmdx.org"].contains(host),
-               ["", "/"].contains(url.path), url.query == nil {
+            if let url, let host = url.host?.lowercased(),
+               ["fmdx.org", "www.fmdx.org", "servers.fmdx.org"].contains(host) && ["", "/"].contains(url.path) && url.query == nil ||
+               ["kiwisdr.com", "www.kiwisdr.com", "rx.kiwisdr.com"].contains(host) {
                 browseFMReceivers()
                 return
             }
@@ -711,7 +771,7 @@ import UniformTypeIdentifiers
         }
         do {
             try running.start(podcast?.feed ?? input, mode: podcast == nil ? mode : .podcast,
-                              fallback: podcast == nil && preferences.automaticFallback, recentSearches: history.entries,
+                              fallback: podcast == nil && mode == .passive, recentSearches: history.entries,
                               onVerified: onVerified,
                               onFallback: { [weak self, weak running] next in
                 guard let self, job === running, !isCancelling else { return }
@@ -775,7 +835,7 @@ import UniformTypeIdentifiers
                           refreshing: Bool, podcast: PodcastShow?) {
         stopSearchPulse()
         let focused = window.focusedView
-        let moveFocus = focused === cancel || focused === address || focused === find || focused === findDirectory || focused === browseGenres
+        let moveFocus = focused === cancel || focused === address || focused === find || focused === browseReceivers || focused === browseGenres
         job = nil
         let keepResults = (refreshing || podcast != nil) && !stations.isEmpty
         if !isCancelling, case .success(let found) = result, let shows = found.podcastShows, !shows.isEmpty {
@@ -1093,19 +1153,23 @@ import UniformTypeIdentifiers
     }
 
     private func currentFMGuestAccess(_ receiver: FMReceiver) -> FMGuestAccess {
+        if receiver.kiwi != nil { return .allowed }
         guard let cached = fmGuestAccess[receiver.addressIdentity], cached.until > Date() else { return .unknown }
         return cached.value
     }
 
     private func checkFMGuestAccess(_ receiver: FMReceiver) async -> Bool {
+        if receiver.kiwi != nil { return false }
         let address = receiver.addressIdentity
         if let cached = fmGuestAccess[address], cached.until > Date() { return false }
         guard fmGuestChecks.insert(address).inserted else { return false }
         fmPicker?.update()
+        refreshTuneReceiver()
         let result = await FMReceiverSession.guestAccess(receiver)
         fmGuestAccess[address] = (result, Date().addingTimeInterval(result == .unknown ? 60 : 900))
         fmGuestChecks.remove(address)
         fmPicker?.update()
+        refreshTuneReceiver()
         return true
     }
 
@@ -1116,6 +1180,15 @@ import UniformTypeIdentifiers
             !fmGuestChecks.contains(receiver.addressIdentity) && currentFMGuestAccess(receiver) != .denied
     }
 
+    private func refreshTuneReceiver() {
+        let available = fmSession.map { canTuneFM($0.receiver) } ?? false
+        tuneReceiver.isEnabled = available
+        guard tuneReceiver.isHidden == available else { return }
+        if !available, window.focusedView === tuneReceiver { window.makeFirstResponder(status) }
+        tuneReceiver.isHidden = !available
+        refreshNavigation()
+    }
+
     @objc private func tuneFMReceiver() {
         guard let session = fmSession, window.attachedSheet == nil else { return }
         showFMTuning(session.receiver, parent: window)
@@ -1123,7 +1196,10 @@ import UniformTypeIdentifiers
 
     private func showFMTuning(_ receiver: FMReceiver, parent: NSWindow) {
         guard fmTuning == nil, canTuneFM(receiver), let session = fmSession else { return }
-        let tuning = FMTuningSheet(session: session, stepIndex: fmStep) { [weak self] in self?.fmStep = $0 }
+        let tuning = FMTuningSheet(session: session, stepIndex: receiver.kiwi == nil ? fmStep : kiwiStep) { [weak self] value in
+            if receiver.kiwi == nil { self?.fmStep = value }
+            else { self?.kiwiStep = value }
+        }
         fmTuning = tuning
         tuning.present(on: parent) { [weak self] in self?.fmTuning = nil }
     }
@@ -1167,6 +1243,7 @@ import UniformTypeIdentifiers
                     Task { _ = await checkFMGuestAccess(receiver) }
                     setStatus("Playing \(receiver.name).")
                     fmPicker?.setStatus("Playing \(receiver.name).")
+                    refreshTuneReceiver()
                     fmPicker?.update()
                     monitorFMPlayback(candidate)
                     return
@@ -1195,6 +1272,7 @@ import UniformTypeIdentifiers
                 guard !Task.isCancelled, fmSession === session else { return }
                 fmPlaying = reply == "yes"
                 if !fmPlaying { fmTuning?.dismiss() }
+                refreshTuneReceiver()
                 fmPicker?.update()
                 if reply == nil { break }
             }
@@ -1210,6 +1288,7 @@ import UniformTypeIdentifiers
         fmSession = nil
         fmPlaying = false
         fmTuning?.dismiss()
+        refreshTuneReceiver()
         fmPicker?.update()
     }
 
@@ -1261,6 +1340,7 @@ import UniformTypeIdentifiers
             guard let self else { return }
             choice.save(to: defaults)
             preferences = choice
+            updateMenuBarItem()
             NSApp.appearance = choice.appearance.appKitAppearance
             if !choice.startupUpdates, pendingUpdate?.automatic == true { pendingUpdate = nil }
             setStatus("Settings saved.")

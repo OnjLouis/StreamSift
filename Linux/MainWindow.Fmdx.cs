@@ -2,23 +2,33 @@ namespace StreamSift;
 
 internal sealed partial class MainWindow
 {
-    private readonly FmdxCatalogue fmCatalogue = new();
+    private readonly ReceiverCatalogue fmCatalogue = new();
     private readonly FmdxGuestChecks fmAccess = new();
     private FmPickerState fmPickerState = FmPickerState.Empty;
     private FmdxRelay? fmRelay, pendingFM;
     private FmdxReceiver? playingFM;
     private CancellationTokenSource? startingFM;
     private int fmStep = 3;
+    private int kiwiStep;
     private event Action? FmPlaybackChanged;
 
-    private bool CanTuneFM(FmdxReceiver receiver) => fmRelay is { IsPlaying: true } && playingFM?.Address == receiver.Address &&
-        fmAccess.CanTune(receiver);
+    private bool CanTuneFM(FmdxReceiver receiver) => fmRelay is { IsPlaying: true } relay && playingFM?.Address == receiver.Address &&
+        (receiver.Kiwi == null ? fmAccess.CanTune(receiver) : relay.PlayingKiwi != null);
+
+    private void TunePlayingReceiver()
+    {
+        if (playingFM is { } receiver && CanTuneFM(receiver))
+            _ = Modal(() => TuneFMAsync(Window, receiver));
+    }
 
     private void NotifyFmPlayback()
     {
         if (!closing && playingFM is { } receiver && fmRelay is { IsPlaying: true })
             _ = fmAccess.CheckAsync(client, receiver, CancellationToken.None, NotifyFmPlayback);
-        Enable("tune-fm", !closing && playingFM != null && CanTuneFM(playingFM));
+        bool canTune = !closing && playingFM != null && CanTuneFM(playingFM);
+        if (!canTune && HasFocus(tuneReceiver)) status.GrabFocus();
+        tuneReceiver.Visible = tuneReceiver.Sensitive = canTune;
+        Enable("tune-fm", canTune);
         FmPlaybackChanged?.Invoke();
     }
 
@@ -36,7 +46,7 @@ internal sealed partial class MainWindow
     private void BrowseFM() => _ = Modal(async () =>
     {
         if (closing || scan != null) return;
-        var dialog = new ModalDialog<bool>(Window, "FM Receivers", 520);
+        var dialog = new ModalDialog<bool>(Window, "Radio Receivers", 520);
         var filter = Gtk.Entry.New();
         filter.SetText(fmPickerState.Query);
         var fmView = fmPickerState.View;
@@ -45,10 +55,10 @@ internal sealed partial class MainWindow
         var scroller = Gtk.ScrolledWindow.New();
         scroller.SetChild(list);
         scroller.SetSizeRequest(-1, 260);
-        var feedback = Gtk.Label.New("Loading public FM receivers…");
-        dialog.Content.Append(ModalDialog<bool>.Caption("_Filter FM receivers:", filter));
+        var feedback = Gtk.Label.New("Loading public radio receivers…");
+        dialog.Content.Append(ModalDialog<bool>.Caption("_Filter radio receivers:", filter));
         dialog.Content.Append(filter);
-        dialog.Content.Append(ModalDialog<bool>.Caption("FM _receivers:", list));
+        dialog.Content.Append(ModalDialog<bool>.Caption("Radio _receivers:", list));
         dialog.Content.Append(scroller);
         dialog.Content.Append(feedback);
 
@@ -72,7 +82,6 @@ internal sealed partial class MainWindow
             else PlayReceiver(receiver);
         }
         Gtk.Button play = dialog.AddButton("_Play", PlayOrTune, isDefault: true);
-        dialog.AddButton("_Cancel", () => dialog.Finish(false));
         var random = dialog.AddButton("Play _Random", () =>
         {
             var candidates = matches.Where(receiver => receiver.Address != playingFM?.Address).ToArray();
@@ -85,6 +94,7 @@ internal sealed partial class MainWindow
             }
             PlayReceiver(receiver);
         });
+        dialog.AddButton("_Cancel", () => dialog.Finish(false));
         Gtk.Button options = null!;
         void SaveFavourite()
         {
@@ -140,7 +150,7 @@ internal sealed partial class MainWindow
                 if (reopening && index >= 0 && FilterHasFocus() && filter.GetText() == fmPickerState.Query)
                     selected.GrabFocus();
             }
-            feedback.SetLabel(matches.Length == 0 ? "No matching FM receivers." : $"{matches.Length} FM receivers.");
+            feedback.SetLabel(matches.Length == 0 ? "No matching receivers." : $"{matches.Length} radio receivers.");
             Update();
         }
         Uri? shownPlaying = null;
@@ -190,10 +200,19 @@ internal sealed partial class MainWindow
                 catch (Exception error) when (FmFailure(error)) { }
                 return;
             }
-            try { all = await fetching; if (!shown.IsCompleted) Filter(reopening: true); }
+            try
+            {
+                var loaded = await fetching;
+                all = loaded.Rows;
+                if (!shown.IsCompleted)
+                {
+                    Filter(reopening: true);
+                    feedback.SetLabel(loaded.Status);
+                }
+            }
             catch (Exception error) when (FmFailure(error))
             {
-                if (!shown.IsCompleted) feedback.SetLabel("Could not load public FM receivers.");
+                if (!shown.IsCompleted) feedback.SetLabel("Could not load public radio receivers.");
             }
             await shown;
         }
@@ -209,6 +228,9 @@ internal sealed partial class MainWindow
     {
         var dialog = new ModalDialog<FmReceiverView?>(owner, "Filter and Sort Receivers");
         var countries = FmReceiverView.Countries(all);
+        var providers = FmReceiverView.Providers(all);
+        var provider = Gtk.DropDown.NewFromStrings(["All types", .. providers]);
+        provider.Selected = (uint)(Array.IndexOf(providers, fmView.Provider) + 1);
         var country = Gtk.DropDown.NewFromStrings(["All countries", .. countries.Select(item => item.Name)]);
         country.Selected = (uint)(Array.FindIndex(countries, item => item.Code == fmView.Country) + 1);
         FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
@@ -216,6 +238,8 @@ internal sealed partial class MainWindow
         access.Selected = (uint)Array.IndexOf(accessValues, fmView.Access);
         var order = Gtk.DropDown.NewFromStrings(["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"]);
         order.Selected = (uint)fmView.Order;
+        dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("Receiver t_ype:", provider));
+        dialog.Content.Append(provider);
         dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("_Country:", country));
         dialog.Content.Append(country);
         dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("_Guest tuning:", access));
@@ -225,7 +249,8 @@ internal sealed partial class MainWindow
         var status = Gtk.Label.New("");
         dialog.Content.Append(status);
         FmReceiverView Read() => new(country.Selected == 0 ? null : countries[country.Selected - 1].Code,
-            accessValues[access.Selected], (FmReceiverOrder)order.Selected);
+            accessValues[access.Selected], (FmReceiverOrder)order.Selected,
+            provider.Selected == 0 ? null : providers[provider.Selected - 1]);
         using var lifetime = new CancellationTokenSource();
         bool checking = false;
         Gtk.Button check = null!;
@@ -244,7 +269,7 @@ internal sealed partial class MainWindow
         }
         dialog.AddButton("_Apply", () => dialog.Finish(Read()), isDefault: true);
         dialog.AddButton("_Cancel", () => dialog.Finish(null));
-        try { return await dialog.ShowAsync(country); }
+        try { return await dialog.ShowAsync(provider); }
         finally { lifetime.Cancel(); }
     }
 
@@ -252,7 +277,7 @@ internal sealed partial class MainWindow
     {
         if (Players.Find(preferences.MediaPlayer, preferences.CustomPlayerPath) is not { ShellPlaylist: false } player)
         {
-            report("Choose a media player in Preferences to play FM receivers.");
+            report("Choose a media player in Preferences to play radio receivers.");
             return;
         }
 
@@ -261,7 +286,7 @@ internal sealed partial class MainWindow
         pendingFM = null;
         using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         startingFM = request;
-        FmdxAudioStream? audio = null;
+        ReceiverAudioStream? audio = null;
         try
         {
             report($"Buffering {receiver.Name}…");
@@ -276,7 +301,8 @@ internal sealed partial class MainWindow
             });
             var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => firstAudio.TrySetException(
                 new IOException("The receiver did not start sending audio.")), receiver.Name,
-                token => FmdxTuner.TitleAsync(client, receiver, token), audio, changes.Report);
+                receiver.Kiwi == null ? token => FmdxTuner.TitleAsync(client, receiver, token) : null, audio, changes.Report,
+                kiwi: receiver.Kiwi != null);
             pendingFM = relay;
             audio = null;
             Launch(Players.ReceiverCommand(player, relay));
@@ -293,7 +319,7 @@ internal sealed partial class MainWindow
         }
         catch (Exception error) when (FmFailure(error) || error is System.ComponentModel.Win32Exception)
         {
-            if (!closing && startingFM == request) report($"Could not play {receiver.Name}.");
+            if (!closing && startingFM == request) report(error is InvalidDataException ? error.Message : $"Could not play {receiver.Name}.");
         }
         finally
         {
@@ -310,11 +336,12 @@ internal sealed partial class MainWindow
     private async Task TuneFMAsync(Gtk.Window owner, FmdxReceiver receiver)
     {
         if (!CanTuneFM(receiver) || fmRelay is not { } relay) return;
+        var kiwi = relay.PlayingKiwi;
         using var lifetime = new CancellationTokenSource();
         var dialog = new ModalDialog<bool>(owner, "Tune " + receiver.Name, 420);
-        int[] steps = [10, 25, 50, 100, 200];
+        int[] steps = kiwi == null ? [10, 25, 50, 100, 200] : [1, 5, 9, 10, 100];
         var step = Gtk.DropDown.NewFromStrings(steps.Select(value => $"{value} kHz").ToArray());
-        step.Selected = (uint)fmStep;
+        step.Selected = (uint)(kiwi == null ? fmStep : kiwiStep);
         var field = Gtk.Entry.New();
         var mono = Gtk.CheckButton.NewWithMnemonic("Force _mono");
         mono.Visible = mono.Sensitive = false;
@@ -330,7 +357,15 @@ internal sealed partial class MainWindow
         dialog.Content.Append(ModalDialog<bool>.Caption("_Frequency in megahertz:", field));
         dialog.Content.Append(field);
         dialog.Content.Append(mono);
-        var notice = Gtk.Label.New("Tuning affects everyone listening to this receiver.");
+        Gtk.DropDown? modes = null;
+        if (kiwi != null)
+        {
+            modes = Gtk.DropDown.NewFromStrings(Enum.GetNames<KiwiMode>());
+            modes.Selected = (uint)kiwi.Mode;
+            dialog.Content.Append(ModalDialog<bool>.Caption("_Demodulation mode:", modes));
+            dialog.Content.Append(modes);
+        }
+        var notice = Gtk.Label.New(kiwi == null ? "Tuning affects everyone listening to this receiver." : $"Your listening range is {kiwi.Band}.");
         notice.Wrap = true;
         dialog.Content.Append(notice);
         var details = Gtk.Box.New(Gtk.Orientation.Vertical, 4);
@@ -355,7 +390,7 @@ internal sealed partial class MainWindow
         Task frequencyMonitor = Task.CompletedTask;
         void ShowFrequency()
         {
-            renderedFrequency = frequency.ToString("0.###");
+            renderedFrequency = frequency.ToString("0.######");
             field.SetText(renderedFrequency);
         }
         void ReportAudioMode(string message, bool announce = false)
@@ -424,8 +459,17 @@ internal sealed partial class MainWindow
                     string result;
                     try
                     {
-                        bool confirmed = await FmdxTuner.TuneAsync(client, receiver, next, () => relay.IsPlaying, timeout.Token);
-                        result = confirmed ? $"Tuned to {next:0.###} MHz." : "The receiver did not confirm tuning.";
+                        if (kiwi != null && modes != null)
+                        {
+                            var mode = (KiwiMode)modes.Selected;
+                            await kiwi.TuneAsync(next, mode, timeout.Token);
+                            result = $"Tuning sent for {next:0.######} MHz, {mode}.";
+                        }
+                        else
+                        {
+                            bool confirmed = await FmdxTuner.TuneAsync(client, receiver, next, () => relay.IsPlaying, timeout.Token);
+                            result = confirmed ? $"Tuned to {next:0.###} MHz." : "The receiver did not confirm tuning.";
+                        }
                     }
                     catch (InvalidDataException error) { result = error.Message; }
                     catch (Exception error) when (FmFailure(error)) { result = "The receiver did not confirm tuning."; }
@@ -437,12 +481,14 @@ internal sealed partial class MainWindow
         }
         void Apply()
         {
-            if (FmdxTuner.TryFrequency(field.GetText(), out var next))
+            bool valid = kiwi == null ? FmdxTuner.TryFrequency(field.GetText(), out var next) :
+                KiwiCatalogue.TryFrequency(field.GetText(), kiwi.Band, out next);
+            if (valid)
             {
                 renderedFrequency = field.GetText();
                 _ = SetFrequency(next);
             }
-            else feedback.SetText("Enter a valid frequency from 64 to 108 MHz.");
+            else feedback.SetText(kiwi == null ? "Enter a valid frequency from 64 to 108 MHz." : $"Enter a frequency from {kiwi.Band}.");
         }
         var tune = dialog.AddButton("_Tune", Apply, isDefault: true);
         field.ActivatesDefault = true;
@@ -460,10 +506,9 @@ internal sealed partial class MainWindow
         keys.OnKeyPressed += (sender, args) =>
         {
             if (!field.IsFocus() || !field.Sensitive || args.Keyval is not (Gdk.Constants.KEY_Up or Gdk.Constants.KEY_Down)) return false;
-            fmStep = (int)step.Selected;
-            decimal offset = steps[fmStep] / 1000m;
+            decimal offset = steps[step.Selected] / 1000m;
             decimal next = Math.Clamp(frequency + (args.Keyval == Gdk.Constants.KEY_Up ? offset : -offset),
-                FmdxTuner.MinimumFm, FmdxTuner.MaximumFm);
+                kiwi?.Band.Minimum ?? FmdxTuner.MinimumFm, kiwi?.Band.Maximum ?? FmdxTuner.MaximumFm);
             if (next != frequency)
             {
                 _ = SetFrequency(next);
@@ -511,6 +556,17 @@ internal sealed partial class MainWindow
             initial.CancelAfter(TimeSpan.FromSeconds(8));
             try
             {
+                if (kiwi != null)
+                {
+                    frequency = kiwi.Frequency;
+                    tune.Sensitive = field.Sensitive = true;
+                    ShowFrequency();
+                    field.GrabFocus();
+                    field.SelectRegion(0, -1);
+                    feedback.SetText($"Frequency: {frequency:0.######} MHz.");
+                    await shown;
+                    return;
+                }
                 bool supportsMono = await FmdxTuner.VerifyGuestControlsAsync(client, receiver, initial.Token);
                 var state = await FmdxTuner.ReadLiveStateAsync(client, receiver, initial.Token) ??
                     throw new InvalidDataException("Could not read the receiver frequency.");
@@ -543,7 +599,8 @@ internal sealed partial class MainWindow
         {
             lifetime.Cancel();
             await frequencyMonitor;
-            fmStep = (int)step.Selected;
+            if (kiwi == null) fmStep = (int)step.Selected;
+            else kiwiStep = (int)step.Selected;
             FmPlaybackChanged -= LostPlayback;
         }
     }

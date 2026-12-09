@@ -15,7 +15,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.4.7</p>
+<p id="current-version">Version 1.4.13</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,15 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </nav>
 
 <h2 id="changes">Version history</h2>
+<h3>1.4.13</h3>
+<ul>
+<li>Open Radio Receivers on the main screen or press Ctrl+M to browse FM-DX and KiwiSDR. Filter by provider, country or tuning access.</li>
+<li>Tune an active receiver from the main window, including a receiver opened from Favourites or by its direct address. KiwiSDR supports AM, LSB, USB and CW.</li>
+<li>An empty website scan automatically tries the public radio directory, followed by a browser scan when available. You can still choose a single search method in Actions.</li>
+<li>Search a hashtag such as #StroongeCast. You can also open a media link or a receiver address on your own network.</li>
+<li>Use General preferences to keep the app in the system tray when the main window closes. On desktops without a compatible tray, the app minimises.</li>
+<li>Shared favourites now sync quietly. Save receivers, return to the playing receiver with its filters intact, and use Force mono on supported FM-DX receivers.</li>
+</ul>
 <h3>1.4.7</h3>
 <p>Browse public FM receivers by name, city and country. Filter or sort by guest tuning access and play a random receiver from the current list. Listen for the current frequency and station information while tuning a receiver that permits guest control.</p>
 <h3>1.4.6</h3>
@@ -61,7 +70,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <p>Choose Help, Check for Updates or press Shift+F1 for a manual check. Manual checks always let you review the update. An unpacked copy can use Help, Version History to download a replacement. The app checks the signed Linux package for its own architecture. Preferences, Favourites, and saved results are kept.</p>
 
 <h2 id="find">Find streams and files</h2>
-<p>Paste a station website, a player page, a playlist address or a direct stream URL into <strong>Web address, station or podcast</strong> (Alt+W), and press Enter. StreamSift follows likely listening links and checks the audio it finds. M3U, PLS and XSPF files are lists of addresses: StreamSift shows the verified streams inside them, not one result per playlist file. Several entries can be different qualities or formats of the same station.</p>
+<p>Paste a station website, a player page, a playlist address or a direct stream URL into <strong>Web address, station or podcast</strong> (Alt+W), and press Enter. StreamSift follows likely listening links and checks the audio it finds. If it finds nothing, it tries the public radio directory and then the browser, if available. Use the Actions menu to run a single method. M3U, PLS and XSPF files are lists of addresses: StreamSift shows the verified streams inside them, not one result per playlist file. Several entries can be different qualities or formats of the same station.</p>
 <p>For a recording, paste a direct public HTTPS audio file address, such as an MP3 link offered by its publisher. The link must open without a redirect, query string or sign-in. A verified recording is labelled <strong>Track</strong>. Track addresses are left out of recent searches and restored results.</p>
 <p>Paste a public HTTPS directory index with the standard “Index of” heading, such as <code>https://onj.me/media/</code>, to list up to 512 supported audio files in that folder. Use Enter for one track, or press Ctrl+A and then Enter to play all visible tracks in order. Subfolders and archives are skipped.</p>
 <p>Paste an article or any other page with a public HTTPS audio link or embedded audio. StreamSift checks the media and lists finite recordings as tracks, alongside any live streams it verifies.</p>
@@ -94,12 +103,11 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <p>In Options, use Show Toolbar or Hide Toolbar to control the row of mouse shortcuts. The keyboard order through Results and Details stays the same.</p>
 
 <h2 id="preferences">Preferences</h2>
+<p>In General, enable <strong>Keep running in the system tray when closed</strong> to close the window while a receiver keeps playing. On a desktop with a StatusNotifierItem tray, the tray menu offers <strong>Open StreamSift</strong> and <strong>Exit</strong>. On other desktops, the window stays minimised and can be restored through the task switcher.</p>
 <p>Choose Options, Preferences or press Ctrl+comma.</p>
 <dl>
 <dt>Search sounds</dt>
 <dd>Turn the search sounds on or off. Sounds play through PipeWire, PulseAudio or ALSA, using <code>pw-play</code>, <code>paplay</code> or <code>aplay</code>.</dd>
-<dt>Automatically try other search methods</dt>
-<dd>When the chosen method finds nothing, try the website, then the radio directories, then the browser. Off by default.</dd>
 <dt>Media player</dt>
 <dd><strong>Automatic</strong> hands the result to your desktop's default app for <code>.m3u8</code> playlists through <code>xdg-open</code>, using a temporary playlist. If no default is set, it uses VLC, then mpv. <strong>VLC</strong> and <strong>mpv</strong> receive the address directly. <strong>Custom</strong> runs the program you choose with a temporary playlist of the selected results. Temporary playlists are kept for two minutes in a private folder, then removed.</dd>
 <dt>Playlist folder</dt>
@@ -158,8 +166,10 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <p>A search has request, size and time limits. Normal searches do not execute page JavaScript. Neither mode scans private network addresses or bypasses sign-in, DRM or regional restrictions.</p>
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your computer. If a name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address.</p>
 
-<h2 id="fm-receivers">FM receivers</h2>
-<p>Press <kbd>Ctrl+M</kbd>, search for <strong>fmdx.org</strong> or choose <strong>Browse FM Receivers</strong> from Actions. Filter by name or location. The picker remembers your filter and sort during the session. Play opens the selected receiver in your media player. Once it is playing and allows tuning, the same action opens Tune. Shift+Return also opens Tune. Press <kbd>Ctrl+D</kbd> or choose <strong>Add to Favourites</strong> to save the selected receiver.</p>
+<h2 id="fm-receivers">Radio receivers</h2>
+<p>Press <kbd>Ctrl+M</kbd> to browse FM-DX and KiwiSDR together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Return to play the selected receiver in your media player. After it starts playing, press Return again or use <kbd>Shift+Return</kbd> to open Tune. Press <kbd>Ctrl+D</kbd> to save the receiver to Favourites.</p>
+<p>While a tunable receiver is playing, <kbd>Ctrl+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune receiver</strong>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
+<p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, LSB, USB and CW. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
 <p>Use Up and Down to tune, or type a frequency and press Return. If the receiver supports audio mode changes, <strong>Force mono</strong> may reduce noise on a weak signal. Clear it to return to automatic stereo. Read Audio mode status for confirmation. Tuner status is the last stop in the Tab order. Alt+U moves directly to it. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <p>Use <strong>Filter and Sort</strong> to narrow the list by country or guest tuning access, or to sort by name, country, city or access. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
 

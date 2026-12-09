@@ -6,7 +6,7 @@ internal sealed partial class MainWindow
     [
         ("new-search", "<Control>n"), ("save-playlist", "<Control>s"), ("open-folder", "<Control><Shift>o"), ("quit", "<Control>q"),
         ("find", "<Control>Return"), ("find-browser", "<Control><Shift>Return"), ("find-directory", "<Control><Shift>d"),
-        ("browse-genres", "<Control>g"), ("browse-fm", "<Control>m"),
+        ("browse-genres", "<Control>g"), ("browse-fm", "<Control>m"), ("tune-fm", "<Control>t"),
         ("refresh", "F5"), ("random", "<Control><Shift>r"),
         ("go-results", "<Alt>s"), ("go-details", "<Alt>d"), ("go-status", "<Alt>u"),
         ("filter", "<Control>l"), ("find-in-results", "<Control>f"), ("find-next", "F3"), ("find-previous", "<Shift>F3"),
@@ -29,13 +29,13 @@ internal sealed partial class MainWindow
         Add("save-playlist", Export);
         Add("open-folder", OpenPlaylistFolder);
         Add("clear-history", ClearHistory);
-        Add("quit", () => Window.Close());
+        Add("quit", QuitApplication);
         Add("find", () => _ = FindAsync());
         Add("find-browser", () => _ = FindAsync(SearchMethod.Browser));
         Add("find-directory", () => _ = FindAsync(SearchMethod.Directory));
         Add("browse-genres", ShowGenres);
         Add("browse-fm", BrowseFM);
-        Add("tune-fm", () => _ = Modal(() => playingFM is { } receiver ? TuneFMAsync(Window, receiver) : Task.CompletedTask));
+        Add("tune-fm", TunePlayingReceiver);
         Enable("tune-fm", false);
         Add("refresh", RefreshResults);
         Add("choose-podcast", ChooseAnotherPodcast);
@@ -154,7 +154,7 @@ internal sealed partial class MainWindow
         var search = Submenu(
             Section(MenuItem("_Find streams and files", "find", null), MenuItem("_Look up in radio directory", "find-directory", null),
                 MenuItem("Browse _genres...", "browse-genres", null),
-                MenuItem("Browse FM _receivers...", "browse-fm", "<Control>m"), MenuItem("_Tune FM receiver...", "tune-fm", null),
+                MenuItem("Browse _remote receivers...", "browse-fm", "<Control>m"), MenuItem("_Tune receiver...", "tune-fm", null),
                 MenuItem("Find with _browser", "find-browser", null), MenuItem(labels.Refresh, "refresh", null),
                 MenuItem("C_hoose another podcast...", "choose-podcast", null)),
             Section(MenuItem(labels.Play, "play", "Return"), MenuItem("Play Ra_ndom", "random", null),

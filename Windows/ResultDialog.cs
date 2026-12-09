@@ -109,7 +109,7 @@ internal sealed class ResultDialog : AppearanceForm
             ("Filter genres (F3):", filter, "Type part of a genre name. F3 returns to this filter. Down Arrow moves to the first match. Enter searches for the selected genre. Escape closes the picker."),
             ("Radio &genres:", list, "Use the arrow keys or type the first few letters of a genre. Enter searches for live stations. Escape closes the picker."));
         dialog.searchField = filter;
-        var receivers = new Button { Text = "FM &receivers", AutoSize = true, DialogResult = DialogResult.Yes, TabIndex = 0 };
+        var receivers = new Button { Text = "Radio &receivers", AutoSize = true, DialogResult = DialogResult.Yes, TabIndex = 0 };
         var footer = ((Control)dialog.CancelButton!).Parent!;
         footer.Controls.Add(receivers);
         footer.Controls.SetChildIndex(receivers, 0);
@@ -155,16 +155,16 @@ internal sealed class ResultDialog : AppearanceForm
         Func<FmdxReceiver, FmdxGuestAccess>? guestAccess = null,
         Func<IEnumerable<FmdxReceiver>, CancellationToken, Task<int>>? probe = null,
         Func<Uri?>? playing = null, FmPickerState? initial = null, Action<FmPickerState>? remember = null,
-        Action<FmdxReceiver, Action<string>>? saveFavourite = null)
+        Action<FmdxReceiver, Action<string>>? saveFavourite = null, string directoryStatus = "")
     {
-        var filter = new TextBox { AccessibleName = "Filter FM receivers", MaxLength = 120, Text = initial?.Query ?? "" };
-        var list = new TypeAheadListBox { AccessibleName = "FM receivers", Height = 220, HorizontalScrollbar = true };
+        var filter = new TextBox { AccessibleName = "Filter radio receivers", MaxLength = 120, Text = initial?.Query ?? "" };
+        var list = new TypeAheadListBox { AccessibleName = "Radio receivers", Height = 220, HorizontalScrollbar = true };
         var resultCount = new Label { AutoSize = true };
-        var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0) };
-        var dialog = new ResultDialog("Browse FM receivers", "Play receiver", openManual, 425,
-            ("Filter FM receivers (F3):", filter, "Type a receiver name, city, country or country code. F3 returns to this filter. Down Arrow moves to the results."),
-            ("FM &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Shift+Enter only opens tuning. Escape closes the picker."),
-            ("Matches:", resultCount, "The current number of matching public FM receivers."),
+        var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0), Text = directoryStatus };
+        var dialog = new ResultDialog("Browse radio receivers", "Play receiver", openManual, 425,
+            ("Filter radio receivers (F3):", filter, "Type a receiver name, location or provider such as KiwiSDR. F3 returns here. Down Arrow moves to the results."),
+            ("Radio &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Shift+Enter only opens tuning. Escape closes the picker."),
+            ("Matches:", resultCount, "The current number of matching public radio receivers."),
             ("Status:", feedback, "Shows playback and tuning status."));
         dialog.searchField = filter;
         void Report(string message)
@@ -184,9 +184,12 @@ internal sealed class ResultDialog : AppearanceForm
             else play(dialog, selected, Report);
         };
         var actions = dialog.primary.Parent!;
-        var random = new Button { Text = "Play ran&dom", AutoSize = true, TabIndex = 2 };
+        var cancel = (Button)dialog.CancelButton!;
+        var random = new Button { Text = "Play ran&dom", AutoSize = true, TabIndex = 1 };
         var options = new Button { Text = "Filter and s&ort receivers…", AutoSize = true, TabIndex = 3 };
+        cancel.TabIndex = 2;
         actions.Controls.Add(random);
+        actions.Controls.SetChildIndex(random, actions.Controls.GetChildIndex(cancel));
         actions.Controls.Add(options);
         if (saveFavourite != null)
         {
@@ -281,6 +284,7 @@ internal sealed class ResultDialog : AppearanceForm
         Func<FmReceiverView, CancellationToken, Task<int>>? probe, out Func<FmReceiverView> read)
     {
         var countries = FmReceiverView.Countries(receivers);
+        var providers = FmReceiverView.Providers(receivers);
         static ComboBox Choice(string name, string[] items, int selection)
         {
             var box = new ComboBox { AccessibleName = name, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -289,6 +293,7 @@ internal sealed class ResultDialog : AppearanceForm
             return box;
         }
         FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
+        var provider = Choice("Receiver type", ["All types", .. providers], Array.IndexOf(providers, view.Provider) + 1);
         var country = Choice("Country", ["All countries", .. countries.Select(item => item.Name)],
             Array.FindIndex(countries, item => item.Code == view.Country) + 1);
         var access = Choice("Guest tuning", ["Any", "Tuning allowed", "Tuning unavailable", "Tuning not verified"],
@@ -297,13 +302,15 @@ internal sealed class ResultDialog : AppearanceForm
         var check = new Button { Text = "Check &tuning access", AutoSize = true, Enabled = probe != null };
         var status = new Label { AutoSize = true };
         var dialog = new ResultDialog("Filter and Sort Receivers", "Apply", openManual, 400,
+            ("Receiver t&ype:", provider, "Shows all receivers or only the selected receiver platform."),
             ("&Country:", country, "Limits receivers to the selected country."),
             ("&Guest tuning:", access, "Filters by the last tuning access check."),
             ("&Sort order:", sort, "Changes the order of the receiver list."),
             ("Tuning access:", check, "Checks public tuning controls for receivers in this country and search."),
             ("Status:", status, "Shows the number of receivers checked."));
         FmReceiverView Read() => new(country.SelectedIndex == 0 ? null : countries[country.SelectedIndex - 1].Code,
-            accessValues[access.SelectedIndex], (FmReceiverOrder)sort.SelectedIndex);
+            accessValues[access.SelectedIndex], (FmReceiverOrder)sort.SelectedIndex,
+            provider.SelectedIndex == 0 ? null : providers[provider.SelectedIndex - 1]);
         read = Read;
         var lifetime = new CancellationTokenSource();
         dialog.FormClosed += (_, _) => lifetime.Cancel();
@@ -324,21 +331,24 @@ internal sealed class ResultDialog : AppearanceForm
     internal static ResultDialog TuneFmReceiver(FmdxReceiver receiver, decimal current, Action openManual,
         int stepKhz, Action<int> setStep, Func<decimal, Task<(string Message, bool Confirmed)>> apply,
         Func<CancellationToken, Task<FmdxLiveState?>>? readLive = null,
-        Func<bool, Task<(string Message, bool Confirmed)>>? setForcedMono = null, bool? initialForcedMono = null)
+        Func<bool, Task<(string Message, bool Confirmed)>>? setForcedMono = null, bool? initialForcedMono = null,
+        KiwiMode kiwiMode = KiwiMode.AM, Func<decimal, KiwiMode, Task<(string Message, bool Confirmed)>>? applyKiwiMode = null)
     {
-        int[] steps = [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
+        var kiwi = receiver.Kiwi;
+        decimal minimum = kiwi?.Minimum ?? FmdxTuner.MinimumFm, maximum = kiwi?.Maximum ?? FmdxTuner.MaximumFm;
+        int[] steps = kiwi != null ? [1, 5, 9, 10, 100] : [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
         var step = new ComboBox { AccessibleName = "Frequency step", DropDownStyle = ComboBoxStyle.DropDownList };
         step.Items.AddRange(steps.Select(value => $"{value} kHz").ToArray());
         int savedStep = Array.IndexOf(steps, stepKhz);
-        step.SelectedIndex = savedStep >= 0 ? savedStep : Array.IndexOf(steps, FmdxTuner.DefaultStepKHz);
+        step.SelectedIndex = savedStep >= 0 ? savedStep : kiwi != null ? 0 : Array.IndexOf(steps, FmdxTuner.DefaultStepKHz);
         var frequency = new FrequencySpinBox
         {
             AccessibleName = "Frequency in megahertz",
-            Minimum = FmdxTuner.MinimumFm,
-            Maximum = FmdxTuner.MaximumFm,
-            DecimalPlaces = 3,
+            Minimum = minimum,
+            Maximum = maximum,
+            DecimalPlaces = kiwi == null ? 3 : 6,
             Increment = steps[step.SelectedIndex] / 1000m,
-            Value = Math.Clamp(current, FmdxTuner.MinimumFm, FmdxTuner.MaximumFm)
+            Value = Math.Clamp(current, minimum, maximum)
         };
         var mono = new CheckBox
         {
@@ -347,13 +357,13 @@ internal sealed class ResultDialog : AppearanceForm
         var feedback = new TextBox
         {
             Name = "TunerStatus", AccessibleName = "Tuner status", ReadOnly = true, Multiline = true, Height = 38,
-            Text = $"Frequency: {current:0.###} MHz."
+            Text = $"Frequency: {current:0.######} MHz."
         };
         var audioFeedback = new TextBox
         {
             Name = "AudioModeStatus", AccessibleName = "Audio mode status", ReadOnly = true, Multiline = true, Height = 38
         };
-        string sharedWarning = setForcedMono == null ? "Changing frequency affects everyone listening to this receiver." :
+        string sharedWarning = kiwi != null ? $"Your listening range is {kiwi}." : setForcedMono == null ? "Changing frequency affects everyone listening to this receiver." :
             "Frequency and audio mode changes affect everyone listening.";
         var notice = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = sharedWarning };
         var rows = new List<(string Label, Control Input, string Help)>
@@ -361,6 +371,14 @@ internal sealed class ResultDialog : AppearanceForm
             ("Frequency &step:", step, "Choose how far Up or Down moves the frequency. Tab returns to the frequency."),
             ("&Frequency (MHz):", frequency, "Up and Down tune immediately. To enter a frequency directly, type it and press Enter. Shift+Tab moves to the step. Escape closes this dialog.")
         };
+        ComboBox? mode = null;
+        if (applyKiwiMode != null)
+        {
+            mode = new ComboBox { AccessibleName = "Demodulation mode", DropDownStyle = ComboBoxStyle.DropDownList };
+            mode.Items.AddRange(Enum.GetNames<KiwiMode>());
+            mode.SelectedIndex = (int)kiwiMode;
+            rows.Add(("&Demodulation mode:", mode, "Choose AM, lower sideband, upper sideband or CW for this listening session."));
+        }
         if (setForcedMono != null)
         {
             rows.Add(("Audio mode:", mono,
@@ -374,7 +392,7 @@ internal sealed class ResultDialog : AppearanceForm
             audioFeedback.Dispose();
         }
         rows.Add(("Stat&us:", feedback, "Shows the reported frequency, station name and tuning response. Alt+U moves here."));
-        rows.Add(("Shared receiver:", notice, sharedWarning));
+        rows.Add((kiwi == null ? "Shared receiver:" : "Tuning range:", notice, sharedWarning));
         var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320, rows.ToArray());
         ((Button)dialog.CancelButton!).Text = "Close";
         dialog.primary.DialogResult = DialogResult.None;
@@ -395,7 +413,9 @@ internal sealed class ResultDialog : AppearanceForm
         string? stationName = null;
         string renderedText = frequency.Text;
         (decimal Frequency, bool AnnounceSuccess)? pendingTune = null;
-        void Update() => dialog.primary.Enabled = FmdxTuner.TryFrequency(frequency.Text, out _);
+        bool TryFrequency(out decimal value) => kiwi == null ? FmdxTuner.TryFrequency(frequency.Text, out value) :
+            KiwiCatalogue.TryFrequency(frequency.Text, kiwi, out value);
+        void Update() => dialog.primary.Enabled = TryFrequency(out _);
         void ReportAudioMode(string message, bool announce)
         {
             audioFeedback.Text = message;
@@ -455,8 +475,9 @@ internal sealed class ResultDialog : AppearanceForm
                 while (pendingTune is { } next && !dialog.IsDisposed && dialog.DialogResult == DialogResult.None)
                 {
                     pendingTune = null;
-                    feedback.Text = $"Tuning to {next.Frequency:0.###} MHz…";
-                    var (message, confirmed) = await apply(next.Frequency);
+                    feedback.Text = $"Tuning to {next.Frequency:0.######} MHz…";
+                    var (message, confirmed) = applyKiwiMode != null && mode != null
+                        ? await applyKiwiMode(next.Frequency, (KiwiMode)mode.SelectedIndex) : await apply(next.Frequency);
                     if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None || pendingTune.HasValue)
                         continue;
 
@@ -520,11 +541,15 @@ internal sealed class ResultDialog : AppearanceForm
         };
         dialog.primary.Click += async (_, _) =>
         {
-            if (!FmdxTuner.TryFrequency(frequency.Text, out var target)) return;
+            if (!TryFrequency(out var target)) return;
             if (dialog.primary.Focused) frequency.Focus();
             await TuneAsync(target, announceSuccess: true);
         };
         frequency.Stepped += async value => await TuneAsync(value, announceSuccess: false);
+        if (mode != null) mode.SelectedIndexChanged += async (_, _) =>
+        {
+            if (TryFrequency(out var target)) await TuneAsync(target, announceSuccess: true);
+        };
         Update();
         frequency.TextChanged += (_, _) => Update();
         return dialog;

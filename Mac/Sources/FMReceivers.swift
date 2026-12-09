@@ -1,6 +1,18 @@
 import AppKit
 import Carbon.HIToolbox
 
+struct KiwiBand: Codable, Equatable, Sendable {
+    let minimum: Decimal
+    let maximum: Decimal
+
+    var description: String { "\(minimum) to \(maximum) MHz" }
+}
+
+struct FMReceiverDirectory: Decodable, Sendable {
+    let rows: [FMReceiver]
+    let status: String
+}
+
 struct FMReceiver: Codable, Equatable, Sendable {
     static let mediaFormat = "FM receiver"
     let name: String
@@ -8,25 +20,37 @@ struct FMReceiver: Codable, Equatable, Sendable {
     let country: String
     let countryName: String
     let address: URL
+    var kiwi: KiwiBand? = nil
+    var local: Bool = false
 
     var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
+    var provider: String { kiwi == nil ? "FM-DX" : "KiwiSDR" }
 
     var station: Station {
-        Station(name: name, url: address.absoluteString, format: Self.mediaFormat, bitrate: nil,
+        Station(name: name, url: address.absoluteString, format: kiwi == nil ? Self.mediaFormat : "KiwiSDR receiver", bitrate: nil,
                 foundOn: address.absoluteString)
     }
 
     static func from(_ station: Station) -> FMReceiver? {
-        guard station.format == mediaFormat, station.isTrack != true, Favourites.canSave(station),
-              let url = URL(string: station.url), url.scheme == "https",
+        if station.localOnly == true, station.format == "Local FM receiver", let url = URL(string: station.url),
+           let address = canonicalAddress(url) {
+            return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address, local: true)
+        }
+        guard station.isTrack != true, Favourites.canSave(station), let url = URL(string: station.url),
               let address = canonicalAddress(url) else { return nil }
+        if station.format == "KiwiSDR receiver", ["http", "https"].contains(address.scheme ?? ""),
+           address.path == "/" {
+            return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address,
+                              kiwi: KiwiBand(minimum: Decimal(1) / 1000, maximum: 30))
+        }
+        guard station.format == mediaFormat, url.scheme == "https" else { return nil }
         return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address)
     }
 
     private static func canonicalAddress(_ url: URL) -> URL? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         parts.host = parts.host?.lowercased()
-        if parts.port == 443 { parts.port = nil }
+        if (parts.scheme == "https" && parts.port == 443) || (parts.scheme == "http" && parts.port == 80) { parts.port = nil }
         parts.percentEncodedPath = parts.percentEncodedPath.replacingOccurrences(of: "/+$", with: "", options: .regularExpression) + "/"
         return parts.url
     }
@@ -40,11 +64,11 @@ struct FMReceiver: Codable, Equatable, Sendable {
     }
 
     var description: String {
-        [name, city, country].filter { !$0.isEmpty }.joined(separator: ", ")
+        [name, city, country, kiwi.map { "KiwiSDR, " + $0.description } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     func matches(_ query: String) -> Bool {
-        let text = [name, city, country, countryName, address.host ?? ""].joined(separator: " ")
+        let text = [name, city, country, countryName, provider, kiwi?.description ?? "", address.host ?? ""].joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
@@ -75,21 +99,21 @@ final class FMReceiverSession: @unchecked Sendable {
 
     private static var scanner: URL? { Bundle.main.url(forAuxiliaryExecutable: "Scanner") }
 
-    static func receivers() async -> [FMReceiver]? {
+    static func receivers() async -> FMReceiverDirectory? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let scanner else { continuation.resume(returning: nil); return }
                 let process = Process()
                 let output = Pipe()
                 process.executableURL = scanner
-                process.arguments = ["--fm-receivers"]
+                process.arguments = ["--radio-receivers"]
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
                 do {
                     try process.run()
                     let data = output.fileHandleForReading.readDataToEndOfFile()
                     process.waitUntilExit()
-                    let result = process.terminationStatus == 0 ? try? JSONDecoder().decode([FMReceiver].self, from: data) : nil
+                    let result = process.terminationStatus == 0 ? try? JSONDecoder().decode(FMReceiverDirectory.self, from: data) : nil
                     continuation.resume(returning: result)
                 } catch { continuation.resume(returning: nil) }
             }
@@ -183,10 +207,11 @@ struct FMReceiverPickerState {
     var access = 0
     var sort = 0
     var selection: URL?
+    var provider: String?
 }
 
 @MainActor final class FMReceiverPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 390),
+    private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
         styleMask: [.titled], backing: .buffered, defer: false)
     private let filter = NSSearchField()
     private let list = NSTableView()
@@ -194,11 +219,12 @@ struct FMReceiverPickerState {
     private let cancel = NSButton()
     private let random = NSButton()
     private let country = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let provider = NSPopUpButton(frame: .zero, pullsDown: false)
     private let access = NSPopUpButton(frame: .zero, pullsDown: false)
     private let sort = NSPopUpButton(frame: .zero, pullsDown: false)
     private let check = NSButton()
     private let favourite = NSButton()
-    private let status = NSTextField(labelWithString: "Loading public FM receivers…")
+    private let status = NSTextField(labelWithString: "Loading public radio receivers…")
     private var catalogue: [FMReceiver] = []
     private var rows: [FMReceiver] = []
     private let playReceiver: (FMReceiver) -> Void
@@ -224,20 +250,20 @@ struct FMReceiverPickerState {
         self.checkAccess = checkAccess
         self.saveFavourite = saveFavourite
         super.init()
-        panel.title = "FM Receivers"
-        filter.placeholderString = "Filter FM receivers"
-        label("Filter FM receivers", for: filter, hint: "Type a receiver name or location. Down Arrow moves to the list.")
+        panel.title = "Radio Receivers"
+        filter.placeholderString = "Filter radio receivers"
+        label("Filter radio receivers", for: filter, hint: "Type a receiver name, location or provider. Down Arrow moves to the list.")
         filter.delegate = self
         filter.sendsSearchStringImmediately = true
         let name = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("receiver"))
-        name.title = "FM receiver"
+        name.title = "Radio receiver"
         name.width = 510
         list.addTableColumn(name)
         list.dataSource = self
         list.delegate = self
         list.target = self
         list.doubleAction = #selector(playSelected)
-        label("FM receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Shift+Return only tunes.")
+        label("Radio receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Shift+Return only tunes.")
         play.title = "Play"
         play.target = self
         play.action = #selector(playSelected)
@@ -256,6 +282,7 @@ struct FMReceiverPickerState {
         favourite.keyEquivalent = "d"
         favourite.keyEquivalentModifierMask = .command
         for (menu, items, name) in [
+            (provider, ["All types"], "Receiver type"),
             (country, ["All countries"], "Country"), (access, ["Any guest access", "Tuning allowed", "Tuning unavailable", "Tuning not verified"], "Guest tuning"),
             (sort, ["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"], "Sort order")
         ] {
@@ -265,9 +292,10 @@ struct FMReceiverPickerState {
             menu.setAccessibilityLabel(name)
         }
         let scroller = scroll(list)
-        let options = NSStackView(views: [country, access, sort])
+        let options = NSStackView(views: [provider, country])
+        let tuningOptions = NSStackView(views: [access, sort])
         let buttons = NSStackView(views: [play, random, check, favourite, cancel])
-        let stack = NSStackView(views: [filter, options, scroller, status, buttons])
+        let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -281,8 +309,9 @@ struct FMReceiverPickerState {
             guard let self else { return [] }
             var order: [NSView] = [self.filter, self.list]
             if self.play.isEnabled { order.append(self.play) }
-            return order + [self.cancel, self.country, self.access, self.sort] +
-                [self.random, self.check, self.favourite].filter { $0.isEnabled }
+            if self.random.isEnabled { order.append(self.random) }
+            return order + [self.cancel, self.provider, self.country, self.access, self.sort] +
+                [self.check, self.favourite].filter { $0.isEnabled }
         }
         panel.enter = { [weak self] shifted in
             guard let self else { return false }
@@ -309,7 +338,8 @@ struct FMReceiverPickerState {
         return FMReceiverPickerState(query: filter.stringValue,
                                      country: countries.indices.contains(countryIndex) ? countries[countryIndex].code : nil,
                                      access: access.indexOfSelectedItem, sort: sort.indexOfSelectedItem,
-                                     selection: selected?.address)
+                                     selection: selected?.address,
+                                     provider: provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil)
     }
 
     func present(on parent: NSWindow, restoring: FMReceiverPickerState, pending: @escaping () -> URL?,
@@ -328,8 +358,10 @@ struct FMReceiverPickerState {
             let result = await FMReceiverSession.receivers()
             guard panel.sheetParent != nil else { return }
             if let result {
-                catalogue = result
-                countries = Dictionary(grouping: result, by: \.country).map { code, group in
+                catalogue = result.rows
+                provider.addItems(withTitles: Set(result.rows.map(\.provider)).sorted())
+                if let type = restoring.provider { provider.selectItem(withTitle: type) }
+                countries = Dictionary(grouping: result.rows, by: \.country).map { code, group in
                     let name = group.first?.countryName ?? ""
                     return (code, !name.isEmpty ? name : code.isEmpty ? "Country not listed" : code)
                 }.sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
@@ -339,8 +371,9 @@ struct FMReceiverPickerState {
                 }
                 rebuildRows(preferring: playing() ?? pending(), fallback: restoring.selection,
                             restoreFocus: filter.stringValue == restoring.query)
+                status.stringValue = result.status
             }
-            else { status.stringValue = "Could not load public FM receivers." }
+            else { status.stringValue = "Could not load public radio receivers." }
         }
     }
 
@@ -369,7 +402,9 @@ struct FMReceiverPickerState {
 
     private var locationMatches: [FMReceiver] {
         let code = country.indexOfSelectedItem > 0 ? countries[country.indexOfSelectedItem - 1].code : nil
-        return catalogue.filter { (code == nil || $0.country == code) && $0.matches(filter.stringValue) }
+        let type = provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil
+        return catalogue.filter { (code == nil || $0.country == code) &&
+            (type == nil || $0.provider == type) && $0.matches(filter.stringValue) }
     }
 
     @objc private func reload() { rebuildRows(preferring: selected?.address) }
@@ -403,7 +438,7 @@ struct FMReceiverPickerState {
                 panel.makeFirstResponder(list)
             }
         }
-        status.stringValue = rows.isEmpty ? "No matching FM receivers." : "\(rows.count) FM receivers."
+        status.stringValue = rows.isEmpty ? "No matching receivers." : "\(rows.count) radio receivers."
         update()
     }
 
@@ -507,7 +542,9 @@ struct FMReceiverPickerState {
     private let audioStatus = readOnlyText("Audio mode status", hint: "Read the confirmed audio mode.")
     private lazy var audioStatusView = scroll(audioStatus)
     private let session: FMReceiverSession
-    private let steps = [10, 25, 50, 100, 200]
+    private let steps: [Int]
+    private let mode = NSPopUpButton()
+    private var kiwiBand: KiwiBand?
     private let saveStep: (Int) -> Void
     private var frequency = Decimal(0)
     private var pending: (Decimal, Bool)?
@@ -523,6 +560,8 @@ struct FMReceiverPickerState {
 
     init(session: FMReceiverSession, stepIndex: Int, saveStep: @escaping (Int) -> Void) {
         self.session = session
+        self.kiwiBand = session.receiver.kiwi
+        steps = session.receiver.kiwi == nil ? [10, 25, 50, 100, 200] : [1, 5, 9, 10, 100]
         self.saveStep = saveStep
         super.init()
         panel.title = "Tune " + session.receiver.name
@@ -552,10 +591,17 @@ struct FMReceiverPickerState {
             view.widthAnchor.constraint(equalToConstant: 390).isActive = true
             view.heightAnchor.constraint(equalToConstant: height).isActive = true
         }
-        let notice = NSTextField(wrappingLabelWithString: "Frequency and audio mode changes affect everyone listening to this receiver.")
+        let notice = NSTextField(wrappingLabelWithString: kiwiBand == nil
+            ? "Frequency and audio mode changes affect everyone listening to this receiver."
+            : "Tuning applies to your listening session.")
+        mode.addItems(withTitles: ["AM", "LSB", "USB", "CW"])
+        mode.isHidden = kiwiBand == nil
+        mode.target = self
+        mode.action = #selector(modeChanged)
+        label("Demodulation mode", for: mode, hint: "Choose AM, lower sideband, upper sideband or CW.")
         let row = NSStackView(views: [NSTextField(labelWithString: "Frequency (MHz)"), field])
         let buttons = NSStackView(views: [tune, close])
-        let stack = NSStackView(views: [step, row, mono, notice, buttons, audioStatusView, feedbackView])
+        let stack = NSStackView(views: [step, row, mode, mono, notice, buttons, audioStatusView, feedbackView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
@@ -565,6 +611,7 @@ struct FMReceiverPickerState {
         panel.keyOrder = { [weak self] in
             guard let self else { return [] }
             var order: [NSView] = self.ready ? [self.step, self.field] : []
+            if self.ready && !self.mode.isHidden { order.append(self.mode) }
             if !self.mono.isHidden && self.mono.isEnabled { order.append(self.mono) }
             if self.ready { order.append(self.tune) }
             order.append(self.close)
@@ -575,7 +622,7 @@ struct FMReceiverPickerState {
         panel.spin = { [weak self] direction in
             guard let self, self.ready, self.panel.focusedView === self.field else { return false }
             let offset = Decimal(direction * self.steps[self.step.indexOfSelectedItem]) / 1000
-            let target = min(108, max(64, self.frequency + offset))
+            let target = min(self.kiwiBand?.maximum ?? 108, max(self.kiwiBand?.minimum ?? 64, self.frequency + offset))
             if target != self.frequency {
                 self.frequency = target
                 self.showFrequency()
@@ -586,7 +633,8 @@ struct FMReceiverPickerState {
         }
         panel.enter = { [weak self] shifted in
             guard let self, !shifted else { return false }
-            if self.panel.focusedView === self.feedback || self.panel.focusedView === self.audioStatus { return false }
+            if self.panel.focusedView === self.feedback || self.panel.focusedView === self.audioStatus ||
+                self.panel.focusedView === self.mode { return false }
             if self.panel.focusedView === self.close { self.dismiss() }
             else if self.panel.focusedView === self.mono { self.changeAudioMode() }
             else { self.apply() }
@@ -608,7 +656,19 @@ struct FMReceiverPickerState {
         Task {
             let reply = await session.request("current")
             guard panel.sheetParent != nil else { return }
-            guard let state = Self.readState(reply) else {
+            let state: (frequency: Decimal, station: String, hasMode: Bool, mono: Bool?)?
+            if let reply, reply.hasPrefix("kiwi ") {
+                let fields = reply.dropFirst(5).split(separator: "\t")
+                let locale = Locale(identifier: "en_US_POSIX")
+                if fields.count == 4, let current = Decimal(string: String(fields[0]), locale: locale),
+                   let minimum = Decimal(string: String(fields[1]), locale: locale),
+                   let maximum = Decimal(string: String(fields[2]), locale: locale) {
+                    kiwiBand = KiwiBand(minimum: minimum, maximum: maximum)
+                    mode.selectItem(withTitle: String(fields[3]))
+                    state = (current, "", false, nil)
+                } else { state = nil }
+            } else { state = Self.readState(reply) }
+            guard let state else {
                 feedback.string = reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) : "Could not read the current frequency."
                 return
             }
@@ -627,7 +687,7 @@ struct FMReceiverPickerState {
             showFeedback("Frequency: \(renderedFrequency) MHz.", announce: false)
             panel.makeFirstResponder(field)
             field.selectText(nil)
-            followFrequency()
+            if kiwiBand == nil { followFrequency() }
         }
     }
 
@@ -635,12 +695,17 @@ struct FMReceiverPickerState {
 
     @objc private func stepChanged() { saveStep(step.indexOfSelectedItem) }
 
+    @objc private func modeChanged() { if ready { apply() } }
+
     @objc private func apply() {
         guard ready else { return }
         let entered = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard entered.range(of: "^[0-9]{2,3}(\\.[0-9]{1,3})?$", options: .regularExpression) != nil,
-              let value = Decimal(string: entered, locale: Locale(identifier: "en_US_POSIX")), value >= 64, value <= 108 else {
-            showFeedback("Enter an FM frequency from 64 to 108 megahertz.", announce: true)
+        let pattern = kiwiBand == nil ? "^[0-9]{2,3}(\\.[0-9]{1,3})?$" : "^[0-9]{1,2}(\\.[0-9]{1,6})?$"
+        guard entered.range(of: pattern, options: .regularExpression) != nil,
+              let value = Decimal(string: entered, locale: Locale(identifier: "en_US_POSIX")),
+              value >= (kiwiBand?.minimum ?? 64), value <= (kiwiBand?.maximum ?? 108) else {
+            showFeedback(kiwiBand.map { "Enter a frequency from " + $0.description + "." } ??
+                         "Enter an FM frequency from 64 to 108 megahertz.", announce: true)
             return
         }
         frequency = value
@@ -740,9 +805,12 @@ struct FMReceiverPickerState {
             while let (target, spoken) = pending, panel.sheetParent != nil {
                 pending = nil
                 let text = NSDecimalNumber(decimal: target).stringValue
-                let reply = await session.request("tune " + text)
+                let selectedMode = mode.titleOfSelectedItem ?? "AM"
+                let reply = await session.request("tune " + text + (kiwiBand == nil ? "" : " " + selectedMode))
                 guard panel.sheetParent != nil, pending == nil else { continue }
-                if reply?.hasPrefix("frequency ") == true {
+                if reply?.hasPrefix("sent ") == true {
+                    showFeedback("Tuning sent for \(text) MHz, \(selectedMode).", announce: spoken)
+                } else if reply?.hasPrefix("frequency ") == true {
                     showFeedback("Tuned to \(text) MHz.", announce: spoken)
                 } else {
                     showFeedback(reply?.hasPrefix("error ") == true ? String(reply!.dropFirst(6)) :

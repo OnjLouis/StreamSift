@@ -15,7 +15,7 @@ static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, r
     row.FoundOn.AbsoluteUri, row.Listeners, row.IsVideo, row.IsHls, row.IsTrack, row.DateModified, row.DateModifiedLabel,
     row.FileSizeBytes, row.FileSizeLabel, row.ScanTitle,
     row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
-    row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment);
+    row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment, row.LocalOnly);
 
 static string FmStateReply(FmdxLiveState state, bool supportsMono = true)
 {
@@ -23,12 +23,18 @@ static string FmStateReply(FmdxLiveState state, bool supportsMono = true)
     return FormattableString.Invariant($"frequency {state.Frequency:0.###}\t{state.StationName}\t{mode}");
 }
 
-if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
+if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
 {
     try
     {
         using var fmClient = PublicNetwork.CreateClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        if (args[0] == "--radio-receivers")
+        {
+            var (rows, status) = await new ReceiverCatalogue().GetAsync(fmClient, deadline.Token);
+            await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), new ReceiverList(rows, status), ScannerJson.Default.ReceiverList);
+            return 0;
+        }
         if (args[0] == "--fm-receivers")
         {
             var receivers = await new FmdxCatalogue().GetAsync(fmClient, deadline.Token);
@@ -36,20 +42,23 @@ if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
             return 0;
         }
         var receiver = JsonSerializer.Deserialize(await Console.In.ReadLineAsync(deadline.Token) ?? "", ScannerJson.Default.FmdxReceiver);
-        if (receiver == null || receiver.Name.Length is < 1 or > 180 ||
-            !PublicNetwork.TryUrl(receiver.Address.AbsoluteUri, null, out var receiverURL) ||
-            receiverURL.Scheme != Uri.UriSchemeHttps || receiverURL.Query.Length != 0)
+        if (receiver == null || receiver.Name.Length is < 1 or > 180 || receiver.Address.Query.Length != 0 ||
+            (receiver.Local ? receiver.Kiwi != null || !LocalMedia.TryInput(receiver.Address.AbsoluteUri, out _) :
+             receiver.Kiwi == null ? !PublicNetwork.TryUrl(receiver.Address.AbsoluteUri, null, out var receiverURL) ||
+                receiverURL.Scheme != Uri.UriSchemeHttps : !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out _)))
             return 2;
         if (args[0] == "--fm-guest-access")
         {
-            var access = await FmdxTuner.ReadGuestAccessAsync(fmClient, receiver, deadline.Token);
+            var access = receiver.Kiwi == null ? await FmdxTuner.ReadGuestAccessAsync(fmClient, receiver, deadline.Token) :
+                FmdxGuestAccess.Allowed;
             Console.WriteLine(access.ToString().ToLowerInvariant());
             return 0;
         }
         using var buffered = await FmdxAudio.OpenAsync(receiver, deadline.Token);
         await buffered.PrimeAsync(deadline.Token);
         using var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
-            token => FmdxTuner.TitleAsync(fmClient, receiver, token), buffered);
+            receiver.Kiwi == null ? token => FmdxTuner.TitleAsync(fmClient, receiver, token) : null,
+            buffered, kiwi: receiver.Kiwi != null);
         Console.WriteLine(relay.Address.AbsoluteUri);
         while (await Console.In.ReadLineAsync() is { } command)
         {
@@ -66,7 +75,20 @@ if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
             using var tuningDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             try
             {
-                if (command == "current")
+                if (relay.PlayingKiwi is { } kiwi)
+                {
+                    if (command == "current")
+                        Console.WriteLine(FormattableString.Invariant($"kiwi {kiwi.Frequency:0.######}\t{kiwi.Band.Minimum:0.######}\t{kiwi.Band.Maximum:0.######}\t{kiwi.Mode}"));
+                    else if (command.Split(' ') is ["tune", var frequency, var mode] &&
+                        KiwiCatalogue.TryFrequency(frequency, kiwi.Band, out var target) &&
+                        Enum.TryParse<KiwiMode>(mode, out var selectedMode) && Enum.IsDefined(selectedMode))
+                    {
+                        await kiwi.TuneAsync(target, selectedMode, tuningDeadline.Token);
+                        Console.WriteLine(FormattableString.Invariant($"sent {target:0.######}"));
+                    }
+                    else Console.WriteLine("error Enter a frequency in the KiwiSDR range.");
+                }
+                else if (command == "current")
                 {
                     bool supportsMono = await FmdxTuner.VerifyGuestControlsAsync(fmClient, receiver, tuningDeadline.Token);
                     var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
@@ -103,7 +125,7 @@ if (args is ["--fm-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
     catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or
         OperationCanceledException or JsonException or System.Net.WebSockets.WebSocketException)
     {
-        Console.Error.WriteLine("The public FM receiver did not respond.");
+        Console.Error.WriteLine("The public radio receiver did not respond.");
         return 9;
     }
 }
@@ -209,7 +231,8 @@ if (searchText.Length > SearchLength || lines.Length > HistoryEntries + 1 ||
 bool includePodcasts = method == SearchMethod.Passive;
 var recentSites = includePodcasts ? lines.Skip(1).Select(line => line.TrimEnd('\r')) : null;
 bool nameInput = SearchSequence.CanSearchStation(searchText);
-bool hasAddress = PublicNetwork.TryInput(searchText, out var address) && !nameInput;
+bool hasAddress = (PublicNetwork.TryInput(searchText, out var address) || method == SearchMethod.Passive &&
+    LocalMedia.TryInput(searchText, out address)) && !nameInput;
 bool stationSearch = nameInput && method is SearchMethod.Passive or SearchMethod.Directory;
 if (!hasAddress && !stationSearch) return 3;
 if (stationSearch) method = SearchMethod.Directory;
@@ -268,12 +291,13 @@ return 0;
 internal sealed record ResultRow(string Name, string Url, string Format, int? Bitrate, string FoundOn, int? Listeners,
     bool IsVideo, bool IsHls, bool IsTrack, DateTime? DateModified, string? DateModifiedLabel, long? FileSizeBytes,
     string? FileSizeLabel, string? ScanTitle, bool IsPodcastEpisode, string? DatePublished, string? DatePublishedLabel,
-    int? EpisodeDurationSeconds, string? EpisodeDurationLabel, string? PodcastComment);
+    int? EpisodeDurationSeconds, string? EpisodeDurationLabel, string? PodcastComment, bool LocalOnly = false);
 internal sealed record FavouriteReply(ResultRow[] Stations, int Skipped, bool IsStreamSiftExport);
 internal sealed record SharedSyncRequest(SharedFavouriteGroup[] Groups, string? Checkpoint, bool Merge);
 internal sealed record SharedSyncGroup(string Key, ResultRow[] Stations);
 internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkpoint, string? Error = null,
     bool Conflict = false, string? Summary = null);
+internal sealed record ReceiverList(FmdxReceiver[] Rows, string Status);
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
     bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
 
@@ -286,4 +310,5 @@ internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable
 [JsonSerializable(typeof(Station[]))]
 [JsonSerializable(typeof(FmdxReceiver))]
 [JsonSerializable(typeof(FmdxReceiver[]))]
+[JsonSerializable(typeof(ReceiverList))]
 internal sealed partial class ScannerJson : JsonSerializerContext;

@@ -12,6 +12,7 @@ internal static class FmdxChecks
 {
     internal static async Task Run(Action<bool, string> check)
     {
+        CheckKiwi(check);
         var receivers = FmdxCatalogue.Read("""
             {"dataset":[
               {"status":1,"name":" Hörne Receiver ","city":"Winchester","country":"gb","countryName":"United Kingdom","url":"https://dx.example.org/receiver"},
@@ -59,7 +60,7 @@ internal static class FmdxChecks
         {
             Interlocked.Increment(ref opened);
             byte[] frames = [0x82, 0x04, .. audio, 0x88, 0x02, 0x03, 0xe8];
-            return Task.FromResult(new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(frames),
+            return Task.FromResult<ReceiverAudioStream>(new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(frames),
                 isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero)));
         }, () => throw new InvalidOperationException("The synthetic audio source should open."));
         using var player = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
@@ -101,6 +102,62 @@ internal static class FmdxChecks
             "FMDX enables tuning only between the first audio write and the end of delivery.");
 
         await CheckHttpsUpgradeAsync(check);
+    }
+
+    private static void CheckKiwi(Action<bool, string> check)
+    {
+        var receivers = KiwiCatalogue.Read("""
+            {"schema":1,"receivers":[
+                {"status":"active","url":"http://sdr.example.org:8073","name":"Test Kiwi","loc":"Lincoln, UK","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},
+                {"status":"active","url":"http://denied.example.org","name":"Denied","bands":[0,30000000],"ext_api":0,"offline":false,"flagged":false},
+                {"status":"active","url":"http://unknown.example.org","name":"Unknown","bands":[0,30000000],"offline":false,"flagged":false},
+                {"status":"active","url":"http://flagged.example.org","name":"Flagged","bands":[0,30000000],"ext_api":2,"offline":false,"flagged":true},
+                {"status":"active","url":"http://127.0.0.1:8073","name":"Local","bands":[0,30000000],"ext_api":2,"offline":false,"flagged":false},
+                {"status":"active","url":"http://offline.example.org","name":"Offline","bands":[0,30000000],"ext_api":2,"offline":true,"flagged":false}
+            ]}
+            """u8.ToArray());
+        var kiwi = receivers.Single();
+        FmdxReceiver fm = new("Test FM", "Lincoln", "GB", "United Kingdom", new Uri("https://fm.example.org/"));
+        FmdxReceiver[] combined = [fm, kiwi];
+        check(FmReceiverView.Providers(combined).SequenceEqual(new[] { "FM-DX", "KiwiSDR" }) &&
+            new FmReceiverView(null, null, FmReceiverOrder.Name, "KiwiSDR").Apply(combined, "Lincoln", _ => FmdxGuestAccess.Allowed)
+                .SequenceEqual(new[] { kiwi }) &&
+            new FmReceiverView("GB", null, FmReceiverOrder.Name, "FM-DX").Apply(combined, "Lincoln", _ => FmdxGuestAccess.Allowed)
+                .SequenceEqual(new[] { fm }), "Receiver type composes with the query and country filters.");
+        check(kiwi.Provider == "KiwiSDR" && kiwi.Matches("kiwisdr lincoln") && kiwi.Kiwi == new KiwiBand(0.001m, 30m),
+            "The catalogue offers only safe, available, API-permitted KiwiSDRs and exposes their name, location and band to the shared search.");
+        var saved = FavouritePlaylist.Parse(FavouritePlaylist.Export([kiwi.ToStation()])).Stations.Single();
+        check(FmdxReceiver.FromStation(saved)?.Address == kiwi.Address, "KiwiSDR favourites preserve receiver identity.");
+        var status = "status=active\noffline=no\next_api=2\nusers=1\nusers_max=4\nbands=150000-29000000";
+        var band = KiwiAudio.ReadStatus(status);
+        bool refused = false;
+        try { KiwiAudio.ReadStatus(status.Replace("ext_api=2", "ext_api=0")); }
+        catch (InvalidDataException) { refused = true; }
+        check(refused && band == new KiwiBand(0.150m, 29m) && KiwiCatalogue.TryFrequency("7.100012", band, out var mhz) &&
+            KiwiAudio.TuneCommand(mhz, KiwiMode.LSB) == "SET mod=lsb low_cut=-2700 high_cut=-300 freq=7100.012" &&
+            !KiwiCatalogue.TryFrequency("95.8", band, out _), "The live native policy and HF range gate tuning.");
+        Uri statusUrl = new("http://sdr.example.org/status");
+        check(KiwiAudio.TryStatusRedirect(statusUrl, new Uri("http://sdr.example.org:8073/status"), 307, out var next) &&
+            next.Port == 8073 && !KiwiAudio.TryStatusRedirect(statusUrl, new Uri("http://example.org:8073/status"), 307, out _) &&
+            !KiwiAudio.TryStatusRedirect(statusUrl, new Uri("http://sdr.example.org:8080/status"), 307, out _),
+            "KiwiSDR follows the standard same-host proxy redirect and rejects other hosts and unknown ports.");
+        byte[] streamInfo = KiwiFlac.StreamInfo(12000);
+        ulong streamSpec = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(streamInfo.AsSpan(18));
+        check(streamInfo.Length == 42 && streamInfo.AsSpan(0, 4).SequenceEqual("fLaC"u8) &&
+            streamSpec == (12000UL << 44 | 15UL << 36), "KiwiSDR announces 12 kHz, 16-bit mono FLAC with no fixed length.");
+        var flac = new KiwiFlac();
+        var pcm = new byte[KiwiFlac.BlockBytes];
+        pcm[0] = 0x12;
+        pcm[1] = 0x34;
+        byte[] audioFrame = new byte[KiwiFlac.MaximumFrameBytes];
+        int length = flac.WriteFrame(pcm, audioFrame);
+        check(length == pcm.Length + 9 && audioFrame.AsSpan(0, 5).SequenceEqual(new byte[] { 0xff, 0xf8, 0x90, 0x08, 0 }) &&
+            audioFrame[6] == 2 && audioFrame.AsSpan(7, pcm.Length).SequenceEqual(pcm),
+            "KiwiSDR FLAC frames carry the original big-endian PCM samples.");
+        for (int frame = 1; frame < 128; frame++) flac.WriteFrame(pcm, audioFrame);
+        length = flac.WriteFrame(pcm, audioFrame);
+        check(length == pcm.Length + 10 && audioFrame[4] == 0xc2 && audioFrame[5] == 0x80,
+            "KiwiSDR FLAC frames continue beyond the first 128 blocks.");
     }
 
     private static async Task CheckForcedMonoAsync(Action<bool, string> check, FmdxReceiver receiver)

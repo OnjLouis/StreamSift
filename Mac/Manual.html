@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Mac</h1>
-<p id="current-version">Version 1.4.12</p>
+<p id="current-version">Version 1.4.13</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -23,11 +23,19 @@ dd { margin-bottom: .5rem; }
 <li><a href="#keys">Keyboard shortcuts</a></li>
 <li><a href="#updates">Updates</a></li>
 <li><a href="#limits">Limits and privacy</a></li>
-<li><a href="#fm-receivers">FM receivers</a></li>
+<li><a href="#fm-receivers">Radio receivers</a></li>
 <li><a href="#credits">Credits and support</a></li>
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.13</h3>
+<ul>
+<li>Open Radio Receivers on the main screen or press Command+Shift+M to browse FM-DX and KiwiSDR. Filter by provider, country or tuning access.</li>
+<li>Tune an active receiver from the main window, including a receiver opened from Favourites or by its direct address. KiwiSDR supports AM, LSB, USB and CW.</li>
+<li>An empty website scan automatically tries the public radio directory, followed by a browser scan when available. You can still choose a single search method in Actions.</li>
+<li>Search a hashtag such as #StroongeCast. You can also open a media link or a receiver address on your own network.</li>
+<li>With menu-bar mode on, Command+W hides the app from the Dock and app switcher while playback continues.</li>
+</ul>
 <h3>1.4.12</h3>
 <ul>
 <li>Shared favourites sync quietly at startup, when you open Favourites, and every 30 seconds. Changes made on different devices are merged automatically.</li>
@@ -109,7 +117,7 @@ dd { margin-bottom: .5rem; }
 <li>Scan a stream server without getting unrelated stations that happen to use the same host.</li>
 <li>Hear a different sound when a search finds nothing or cannot finish.</li>
 <li>Open the published release notes from Version History in the Help menu.</li>
-<li>Look up stations in the public directory from the main window. Automatic fallback now checks the directory before starting a browser.</li>
+<li>Open Radio Receivers from the main window to browse public FM-DX and KiwiSDR receivers.</li>
 </ul>
 <h3>1.2.18</h3>
 <ul>
@@ -159,7 +167,7 @@ dd { margin-bottom: .5rem; }
 <p>To find a podcast, type its title, such as <strong>StroongeCast</strong>, and use Find Streams and Files. If no playable radio station matches, StreamSift searches <a href="https://podcastindex.org/">Podcast Index</a> for the title. If several shows match, choose the title and publisher, then use Open Episodes. From the episode results, press Escape or use Choose Another Podcast in Actions to return to the picker. The episode list shows duration and publication date where supplied, and Filter and Sort can order by either. In Details, select the Comment row and press F4 to read the full episode notes. You can also paste the RSS or Atom address or a page that links to it, such as <a href="https://onj.me/media/stroongecast">StroongeCast</a>. Episodes start in feed order. Paste a public Internet Archive item's page to list its audio files. You can also paste an online <code>.torrent</code> address if it has an HTTP or HTTPS web seed that serves its audio. Tracker-only torrents and magnet links require a separate BitTorrent client. Press Return on a track to play it.</p>
 <p>To find recordings on <a href="https://www.soundsofchanges.eu/sounds/">Sounds of Changes</a>, paste a catalogue page, filtered result page or individual recording address. StreamSift lists the named MP3 or WAV tracks from that page.</p>
 <p>When results are ready, focus moves to the first result unless you moved away from the search controls. Use the arrow keys in Results to move through the list. Radio rows show the station and any available bitrate. Folder rows have columns for name, format, size and date modified. Tab to Details for the full address and the page or playlist it came from. If no stream is found, try the station's dedicated Listen Live or How to Listen page. Press Escape to cancel a search.</p>
-<p>StreamSift plays a short sound when a search starts. The completion sound tells you whether results were found; a different sound plays when nothing is found or the search cannot finish. If automatic fallback is on, the completion sound plays only after the search ends. Cancelling does not play a completion sound. Status announcements still work when sounds are off.</p>
+<p>StreamSift plays a short sound when a search starts. The completion sound tells you whether results were found; a different sound plays when nothing is found or the search cannot finish. The completion sound plays after all search attempts finish. Cancelling does not play a completion sound. Status announcements still work when sounds are off.</p>
 <p>To browse a streaming server, enter its main address or public status page. StreamSift checks the advertised audio in batches. Large listings may take longer, and some channels may be off air or unavailable in your region. Opening a direct stream address only checks that stream.</p>
 <p>You can paste a TuneIn station page, such as <code>tunein.com/radio/WNYC-FM-939-s21606/</code>. StreamSift checks the public stream addresses for that station and skips entries labelled as a different station.</p>
 <p>Keep the port number when entering a streaming server. For an address such as <code>radio.example:8000</code>, the website search tries HTTPS first and can retry HTTP if it cannot connect. Provide <code>http://</code> explicitly for a server you know uses plain HTTP. An explicit HTTPS address is not changed.</p>
@@ -197,9 +205,10 @@ dd { margin-bottom: .5rem; }
 </ul>
 <p>To change which player Shift+Return opens, select an <code>.m3u8</code> file in Finder, choose File, Get Info, select the player under Open with, and choose Change All. The Media player setting does not change this association.</p>
 <h2 id="preferences">Settings</h2>
+<p>In General, enable <strong>Keep running in the menu bar when closed</strong>. Press Command+W in the main window to hide StreamSift from the Dock and app switcher while receiver playback continues. To return, choose <strong>Open StreamSift</strong> from the StreamSift status menu. With VoiceOver, press VO+M twice to reach the status menus. Command+H uses the usual macOS Hide command. To quit, use Command+Q when StreamSift is active or choose <strong>Quit StreamSift</strong> from its status menu.</p>
 <p>Choose StreamSift, Settings or press Command+,.</p>
 <p>In General, choose System, Light or Dark under <strong>Appearance</strong> and press OK. System follows your Mac's appearance.</p>
-<p>In General, turn on <strong>Automatically try other search methods</strong> to try another method if the one you chose finds no results or cannot finish. Find Streams and Files tries the website first, then the public directory, then the browser. If you choose the directory or browser yourself, it runs first and StreamSift tries the other methods in that same order. It stops at the first playable result. This is off by default. Escape cancels the entire search.</p>
+<p>When a website scan finds no results, Find Streams and Files tries the public radio directory and then the browser, if available. Use the Actions menu to choose one method, or press Escape to cancel the entire search.</p>
 <p>On the General tab, turn search sounds on or off. When sounds are enabled, the search sound plays at the start and repeats every two seconds while the search runs. Choose the playlist save folder under Playlists and Favourites. The default is the <code>StreamSift</code> folder inside Music. The folder is created when you first open it from StreamSift or save a playlist there.</p>
 <p>In General, use <strong>Media player</strong> to choose where Return and double-click send a result. Automatic uses the Mac default for <code>.m3u8</code> if set, otherwise it looks for VLC, then FastPlay. If a player you picked is missing, StreamSift tells you which player it could not find.</p>
 <p>Use <strong>Choose Player</strong> to select a Mac app that can open <code>.m3u8</code> playlists. Its name appears under Media player once you choose it. Select OK to use it only in StreamSift. The player receives a temporary playlist with the selected results in order. If you move the app, use Choose Player again. Press F1 on either control for help.</p>
@@ -245,8 +254,10 @@ dd { margin-bottom: .5rem; }
 <p>A search has request, size and time limits. Normal searches do not execute page JavaScript. Find with Browser runs scripts in a temporary session without your browsing profile, cookies or logins. Neither mode scans private network addresses or bypasses sign-in, DRM or regional restrictions.</p>
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your device. If a normal name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Recent successful searches are stored in StreamSift's settings on your Mac. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address, including any parameters.</p>
 <p>For a TuneIn station page, website search sends the station ID to TuneIn's public service. StreamSift removes recognised location and listener identifiers from addresses found through that service before checking or listing them. Some stream addresses still use provider-specific parameters that may expire.</p>
-<h2 id="fm-receivers">FM receivers</h2>
-<p>Press <kbd>Command+Shift+M</kbd>, search for <strong>fmdx.org</strong> or choose <strong>Browse FM Receivers</strong> from Actions. Filter by name or location. The picker remembers your filter and sort during the session. Play opens the selected receiver in your media player. Once it is playing and allows tuning, the same action opens Tune. Shift+Return also opens Tune. Press <kbd>Command+D</kbd> or choose <strong>Add to Favourites</strong> to save the selected receiver.</p>
+<h2 id="fm-receivers">Radio receivers</h2>
+<p>Press <kbd>Command+Shift+M</kbd> to browse FM-DX and KiwiSDR together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Return to play the selected receiver in your media player. After it starts playing, press Return again or use <kbd>Shift+Return</kbd> to open Tune. Press <kbd>Command+D</kbd> to save the receiver to Favourites.</p>
+<p>While a tunable receiver is playing, <kbd>Command+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune Receiver</strong>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
+<p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, LSB, USB and CW. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
 <p>Use Up and Down to tune, or type a frequency and press Return. If the receiver supports audio mode changes, <strong>Force mono</strong> may reduce noise on a weak signal. Clear it to return to automatic stereo. Read Audio mode status for confirmation. Tuner status is the last stop in the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <p>Use <strong>Country</strong>, <strong>Guest tuning</strong> and <strong>Sort order</strong> to filter and sort the receiver list. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
 

@@ -215,7 +215,7 @@ internal static class Dialogs
         }
         list.OnRowActivated += (_, _) => Search();
         var search = dialog.AddButton("_Search", Search, isDefault: true);
-        dialog.AddButton("FM _Receivers", () => dialog.Finish((null, true)));
+        dialog.AddButton("Radio _Receivers", () => dialog.Finish((null, true)));
         void Filter()
         {
             var input = filter.GetText().Trim();
@@ -271,8 +271,9 @@ internal static class Dialogs
         var dialog = new ModalDialog<Preferences?>(owner, "StreamSift Preferences", 520);
         var sounds = Gtk.CheckButton.NewWithMnemonic("_Search sounds");
         sounds.Active = current.SearchSounds;
-        var fallback = Gtk.CheckButton.NewWithMnemonic("_Automatically try other search methods");
-        fallback.Active = current.AutomaticFallback;
+        var closeToTray = Gtk.CheckButton.NewWithMnemonic("Keep running in the system _tray when closed");
+        closeToTray.Active = current.CloseToTray;
+        closeToTray.SetTooltipText("Keep receiver playback connected when you close the window. StreamSift minimises if there is no system tray. Use File, Quit to exit.");
         var theme = Gtk.DropDown.NewFromStrings(["System", "Light", "Dark"]);
         theme.Selected = (uint)current.Theme;
         theme.SetTooltipText("Changes apply when StreamSift reopens.");
@@ -298,14 +299,14 @@ internal static class Dialogs
         grid.RowSpacing = 8;
         grid.ColumnSpacing = 12;
         grid.Attach(sounds, 0, 0, 3, 1);
-        grid.Attach(fallback, 0, 1, 3, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("_Media player:", player), 0, 2, 1, 1);
-        grid.Attach(player, 1, 2, 2, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("C_ustom player:", customPath), 0, 3, 1, 1);
-        grid.Attach(customPath, 1, 3, 1, 1);
-        grid.Attach(choosePlayer, 2, 3, 1, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 4, 1, 1);
-        grid.Attach(theme, 1, 4, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("_Media player:", player), 0, 1, 1, 1);
+        grid.Attach(player, 1, 1, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("C_ustom player:", customPath), 0, 2, 1, 1);
+        grid.Attach(customPath, 1, 2, 1, 1);
+        grid.Attach(choosePlayer, 2, 2, 1, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 3, 1, 1);
+        grid.Attach(theme, 1, 3, 2, 1);
+        grid.Attach(closeToTray, 0, 4, 3, 1);
         var tabs = Gtk.Notebook.New();
         tabs.AppendPage(grid, Gtk.Label.New("General"));
         var playlists = Gtk.Grid.New();
@@ -368,12 +369,12 @@ internal static class Dialogs
                 dialog.Finish(current with
                 {
                     SearchSounds = sounds.Active,
-                    AutomaticFallback = fallback.Active,
                     MediaPlayer = choice,
                     CustomPlayerPath = customValue,
                     Theme = (Appearance)theme.Selected,
                     CheckForUpdates = check.Active,
-                    SilentUpdates = silent.Active
+                    SilentUpdates = silent.Active,
+                    CloseToTray = closeToTray.Active
                 });
             }
             catch (ArgumentException problem)

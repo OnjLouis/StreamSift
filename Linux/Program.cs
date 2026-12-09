@@ -31,6 +31,7 @@ internal static class Program
             ApplyAppearance(preferences.Theme);
             window = new MainWindow(app, currentPreferences: preferences);
             window.Show();
+            window.UpdateTrayIcon();
             window.StartUpdateCheck(updateError);
         };
         return app.RunWithSynchronizationContext([]);

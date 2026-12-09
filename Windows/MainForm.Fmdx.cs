@@ -2,7 +2,7 @@ namespace StreamSift;
 
 internal sealed partial class MainForm
 {
-    private readonly FmdxCatalogue fmdxCatalogue = new();
+    private readonly ReceiverCatalogue fmdxCatalogue = new();
     private readonly FmdxGuestChecks fmAccess = new();
     private CancellationTokenSource? fmdxLoad;
     private CancellationTokenSource? fmdxTune;
@@ -12,6 +12,7 @@ internal sealed partial class MainForm
     private FmdxReceiver? playingReceiver;
     private FmPickerState fmPickerState = FmPickerState.Empty;
     private int fmdxStepKhz = FmdxTuner.DefaultStepKHz;
+    private int kiwiStepKhz = 1;
     private readonly ToolStripMenuItem tuneFmCommand;
     private event Action? fmPlaybackChanged;
 
@@ -20,14 +21,22 @@ internal sealed partial class MainForm
     private FmdxRelay? PlayingRelay(FmdxReceiver receiver) =>
         playingReceiver?.Address == receiver.Address && fmdxRelay is { IsPlaying: true } relay ? relay : null;
 
-    private bool CanTuneReceiver(FmdxReceiver receiver) => PlayingRelay(receiver) != null && fmAccess.CanTune(receiver);
+    private bool CanTuneReceiver(FmdxReceiver receiver) => PlayingRelay(receiver) is { } relay &&
+        (receiver.Kiwi == null ? fmAccess.CanTune(receiver) : relay.PlayingKiwi != null);
 
     private void RefreshFmTuning()
     {
         if (!closing && playingReceiver is { } receiver && PlayingRelay(receiver) != null)
             _ = fmAccess.CheckAsync(client, receiver, CancellationToken.None, RefreshFmTuning);
-        tuneFmCommand.Enabled = !closing && fmdxTune == null && playingReceiver is { } current && CanTuneReceiver(current);
+        SetTuneAvailability(!closing && playingReceiver is { } current && CanTuneReceiver(current));
         fmPlaybackChanged?.Invoke();
+    }
+
+    private void SetTuneAvailability(bool available)
+    {
+        if (!available && tuneReceiver.Focused) status.Focus();
+        tuneReceiver.Visible = available;
+        tuneReceiver.TabStop = tuneReceiver.Enabled = tuneFmCommand.Enabled = available && fmdxTune == null;
     }
 
     private void StopFmReceiver()
@@ -46,28 +55,30 @@ internal sealed partial class MainForm
     {
         if (scan != null || updateCheck != null || fmdxLoad != null || closing) return;
         FmdxReceiver[] receivers;
+        string directoryStatus;
         using (var request = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
         {
             fmdxLoad = request;
-            SetStatus("Loading public FM receivers…");
-            try { receivers = await fmdxCatalogue.GetAsync(client, request.Token); }
+            SetStatus("Loading public radio receivers…");
+            try { (receivers, directoryStatus) = await fmdxCatalogue.GetAsync(client, request.Token); }
             catch (Exception e) when (e is OperationCanceledException or HttpRequestException or
                 IOException or InvalidDataException or System.Text.Json.JsonException)
             {
                 if (!closing && !IsDisposed)
-                    ShowText("FM receivers", "StreamSift could not read the FMDX receiver list. Try again shortly.");
+                    ShowText("Radio receivers", "StreamSift could not read the receiver lists. Try again shortly.");
                 return;
             }
             finally { fmdxLoad = null; }
         }
 
         if (closing || IsDisposed || scan != null || updateCheck != null) return;
-        SetStatus($"{receivers.Length} public FM receivers listed.");
+        SetStatus(directoryStatus);
+        if (receivers.Length == 0) { ShowText("Radio receivers", directoryStatus); return; }
         using var dialog = ResultDialog.FmReceiverPicker(receivers, OpenManual, PlayFmReceiver, TuneFmReceiverAsync,
             CanTuneReceiver, out Action refreshTuning, fmAccess.Access,
             (selection, token) => fmAccess.CheckAsync(client, selection, token, RefreshFmTuning),
             () => fmdxRelay is { IsPlaying: true } ? playingReceiver?.Address : null,
-            fmPickerState, state => fmPickerState = state, SaveFmFavourite);
+            fmPickerState, state => fmPickerState = state, SaveFmFavourite, directoryStatus);
         fmPlaybackChanged += refreshTuning;
         try { dialog.ShowDialog(this); }
         finally { fmPlaybackChanged -= refreshTuning; }
@@ -102,7 +113,7 @@ internal sealed partial class MainForm
         pendingFmRelay = null;
         using var request = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         fmdxPlay = request;
-        FmdxAudioStream? primed = null;
+        ReceiverAudioStream? primed = null;
         void Status(string message)
         {
             SetStatus(message);
@@ -143,12 +154,12 @@ internal sealed partial class MainForm
                 {
                     RefreshFmTuning();
                     if (update == RelayUpdate.Failed)
-                        Status($"Could not receive audio from {receiver.Name}. Try another FM receiver.");
+                        Status($"Could not receive audio from {receiver.Name}. Try another receiver.");
                 }
             });
             next = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => playback.Report(RelayUpdate.Failed),
-                receiver.Name, token => FmdxTuner.TitleAsync(client, receiver, token), primed,
-                playing => playback.Report(playing ? RelayUpdate.Playing : RelayUpdate.Stopped));
+                receiver.Name, receiver.Kiwi == null ? token => FmdxTuner.TitleAsync(client, receiver, token) : null, primed,
+                playing => playback.Report(playing ? RelayUpdate.Playing : RelayUpdate.Stopped), kiwi: receiver.Kiwi != null);
             primed = null;
             try
             {
@@ -168,7 +179,7 @@ internal sealed partial class MainForm
             System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             if (!closing && !IsDisposed && fmdxPlay == request)
-                Status($"Could not start {receiver.Name}. Try another receiver.");
+                Status(e is InvalidDataException ? e.Message : $"Could not start {receiver.Name}. Try another receiver.");
         }
         finally
         {
@@ -183,7 +194,7 @@ internal sealed partial class MainForm
 
     private async Task TuneFmReceiverAsync(Form owner, FmdxReceiver receiver, Action<string> report)
     {
-        if (fmdxTune != null || closing || !fmAccess.CanTune(receiver) || PlayingRelay(receiver) is not { } relay) return;
+        if (fmdxTune != null || closing || !CanTuneReceiver(receiver) || PlayingRelay(receiver) is not { } relay) return;
         using var request = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         ResultDialog? tuneDialog = null;
         void OwnerClosed(object? sender, FormClosedEventArgs e) => request.Cancel();
@@ -197,9 +208,34 @@ internal sealed partial class MainForm
         fmdxTune = request;
         owner.FormClosed += OwnerClosed;
         fmPlaybackChanged += PlaybackChanged;
-        tuneFmCommand.Enabled = false;
+        SetTuneAvailability(true);
         try
         {
+            if (relay.PlayingKiwi is { } kiwi)
+            {
+                request.CancelAfter(Timeout.InfiniteTimeSpan);
+                async Task<(string, bool)> Send(decimal target, KiwiMode mode)
+                {
+                    using var command = CancellationTokenSource.CreateLinkedTokenSource(request.Token);
+                    command.CancelAfter(TimeSpan.FromSeconds(5));
+                    try
+                    {
+                        await kiwi.TuneAsync(target, mode, command.Token);
+                        return ($"Tuning sent for {target:0.######} MHz, {mode}.", true);
+                    }
+                    catch (InvalidDataException error) { return (error.Message, false); }
+                    catch (Exception error) when (error is OperationCanceledException or IOException or
+                        ObjectDisposedException or System.Net.WebSockets.WebSocketException)
+                    { return ("The tuning request could not be sent.", false); }
+                }
+                using var kiwiPicker = ResultDialog.TuneFmReceiver(receiver with { Kiwi = kiwi.Band }, kiwi.Frequency,
+                    OpenManual, kiwiStepKhz, value => kiwiStepKhz = value, target => Send(target, kiwi.Mode),
+                    kiwiMode: kiwi.Mode, applyKiwiMode: Send);
+                tuneDialog = kiwiPicker;
+                kiwiPicker.ShowDialog(owner);
+                request.Cancel();
+                return;
+            }
             bool hasMonoControl = await FmdxTuner.VerifyGuestControlsAsync(client, receiver, request.Token);
             var state = await FmdxTuner.ReadLiveStateAsync(client, receiver, request.Token);
             decimal frequency = state?.Frequency ?? await FmdxTuner.CurrentAsync(client, receiver, request.Token);

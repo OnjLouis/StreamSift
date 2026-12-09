@@ -81,6 +81,7 @@ struct Station: Codable, Equatable {
     var listeners: Int?
     var isVideo: Bool?
     var isHls: Bool?
+    var localOnly: Bool? = nil
     var isTrack: Bool?
     var dateModified: String?
     var dateModifiedLabel: String?
@@ -354,7 +355,7 @@ struct Preferences: Equatable {
     var sounds = true
     var startupUpdates = true
     var installUpdatesSilently = false
-    var automaticFallback = false
+    var closeToMenuBar = false
     var mediaPlayer = MediaPlayerChoice.automatic
     var customPlayerPath: String?
     var customFolder: String?
@@ -376,7 +377,7 @@ struct Preferences: Equatable {
         sounds = (defaults.object(forKey: "SearchSounds") as? Bool) ?? true
         startupUpdates = (defaults.object(forKey: "CheckUpdatesAtStartup") as? Bool) ?? true
         installUpdatesSilently = defaults.bool(forKey: "InstallUpdatesSilently")
-        automaticFallback = defaults.bool(forKey: "AutomaticFallback")
+        closeToMenuBar = defaults.bool(forKey: "CloseToMenuBar")
         mediaPlayer = MediaPlayerChoice(rawValue: defaults.string(forKey: "MediaPlayer") ?? "") ?? .automatic
         customPlayerPath = StreamPreview.customPlayerPath(defaults.string(forKey: "CustomPlayerPath"))
         customFolder = Self.validFolder(defaults.string(forKey: "PlaylistFolder") ?? "")
@@ -387,7 +388,7 @@ struct Preferences: Equatable {
         defaults.set(sounds, forKey: "SearchSounds")
         defaults.set(startupUpdates, forKey: "CheckUpdatesAtStartup")
         defaults.set(installUpdatesSilently, forKey: "InstallUpdatesSilently")
-        defaults.set(automaticFallback, forKey: "AutomaticFallback")
+        defaults.set(closeToMenuBar, forKey: "CloseToMenuBar")
         defaults.set(mediaPlayer.rawValue, forKey: "MediaPlayer")
         defaults.set(customPlayerPath, forKey: "CustomPlayerPath")
         defaults.set(customFolder, forKey: "PlaylistFolder")

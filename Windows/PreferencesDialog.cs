@@ -4,7 +4,7 @@ internal sealed class PreferencesDialog : AppearanceForm
 {
     private readonly TabControl tabs = new() { AccessibleName = "Preference categories", Dock = DockStyle.Fill, TabIndex = 0 };
     private readonly CheckBox sounds = new() { Text = "&Search sounds", AutoSize = true };
-    private readonly CheckBox fallback = new() { Text = "&Automatically try other search methods", AutoSize = true };
+    private readonly CheckBox closeToTray = new() { Text = "Keep running in the system &tray when closed", AutoSize = true, TabIndex = 7 };
     private readonly ComboBox player = new() { AccessibleName = "Media player", DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Fill };
     private readonly Button choosePlayer = new() { Text = "Choose Pla&yer...", AccessibleName = "Choose Player", AutoSize = true };
@@ -38,7 +38,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Font;
         sounds.Checked = current.SearchSounds;
-        fallback.Checked = current.AutomaticFallback;
+        closeToTray.Checked = current.CloseToTray;
         updates.Checked = current.CheckUpdatesAtStartup;
         silentUpdates.Checked = current.InstallUpdatesSilently;
         silentUpdates.Enabled = updates.Checked;
@@ -59,7 +59,6 @@ internal sealed class PreferencesDialog : AppearanceForm
         var playerLabel = new Label { Text = "&Media player:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 2 };
         var label = new Label { Text = "Folder:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 0 };
         sounds.TabIndex = 0;
-        fallback.TabIndex = 1;
         player.TabIndex = 3;
         choosePlayer.TabIndex = 4;
         folder.TabIndex = 1;
@@ -70,17 +69,17 @@ internal sealed class PreferencesDialog : AppearanceForm
         appearance.TabIndex = 6;
         general.Controls.Add(sounds, 0, 0);
         general.SetColumnSpan(sounds, 3);
-        general.Controls.Add(fallback, 0, 1);
-        general.SetColumnSpan(fallback, 3);
-        general.Controls.Add(playerLabel, 0, 2);
-        general.Controls.Add(player, 1, 2);
-        general.Controls.Add(choosePlayer, 2, 2);
-        general.Controls.Add(appearanceLabel, 0, 3);
-        general.Controls.Add(appearance, 1, 3);
+        general.Controls.Add(playerLabel, 0, 1);
+        general.Controls.Add(player, 1, 1);
+        general.Controls.Add(choosePlayer, 2, 1);
+        general.Controls.Add(appearanceLabel, 0, 2);
+        general.Controls.Add(appearance, 1, 2);
         general.SetColumnSpan(appearance, 2);
         var appearanceNote = new Label { Text = "Reopen StreamSift to apply an appearance change.", AutoSize = true, TabIndex = 11 };
-        general.Controls.Add(appearanceNote, 1, 4);
+        general.Controls.Add(appearanceNote, 1, 3);
         general.SetColumnSpan(appearanceNote, 2);
+        general.Controls.Add(closeToTray, 0, 4);
+        general.SetColumnSpan(closeToTray, 3);
         var generalTab = new TabPage("General");
         generalTab.Controls.Add(general);
         var playlists = new TableLayoutPanel { RowCount = 4, ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Padding = new(8) };
@@ -176,7 +175,8 @@ internal sealed class PreferencesDialog : AppearanceForm
         {
             SearchSounds = sounds.Checked, CheckUpdatesAtStartup = updates.Checked,
             InstallUpdatesSilently = silentUpdates.Checked,
-            AutomaticFallback = fallback.Checked, MediaPlayer = selected, CustomPlayerPath = customPlayerPath,
+            CloseToTray = closeToTray.Checked,
+            MediaPlayer = selected, CustomPlayerPath = customPlayerPath,
             Appearance = AppearanceChoices[Math.Max(0, appearance.SelectedIndex)]
         };
         DialogResult = DialogResult.OK;
@@ -186,7 +186,6 @@ internal sealed class PreferencesDialog : AppearanceForm
     {
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
         string text = sounds.Focused ? "Play sounds when a search starts, succeeds or fails." :
-            fallback.Focused ? "If the chosen method finds no playable stream or cannot finish, try the other methods. This can start a temporary browser and check the public directory. Escape cancels the whole search." :
             player.Focused ? "Choose which player opens the result when you press Enter. Windows Media Player (Legacy) uses the classic Windows player when installed. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
             choosePlayer.Focused ? "Select an application that can open an M3U8 playlist. This choice is used only by StreamSift." :
             folder.Focused || browse.Focused || defaults.Focused ?
@@ -194,6 +193,7 @@ internal sealed class PreferencesDialog : AppearanceForm
             sync.Focused || tabs.SelectedIndex == 1 ?
                 "Use the same shared folder on each device. Sync Favourites Now exchanges changes immediately." :
             appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
+            closeToTray.Focused ? "Keep receiver playback connected when you close the main window. Open StreamSift from its tray icon, or choose Exit to quit." :
             silentUpdates.Focused ?
                 "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks." :
             updates.Focused || tabs.SelectedIndex == 2 ?
@@ -209,7 +209,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         folder.AccessibleName == "Playlists and favourites folder" && folder.ReadOnly && sync.Parent == folder.Parent &&
         updates.TabIndex < silentUpdates.TabIndex && silentUpdates.AccessibilityObject.Name == "Install updates silently" &&
         silentUpdates.Checked == Value.InstallUpdatesSilently && silentUpdates.Enabled == updates.Checked &&
-        fallback.Text == "&Automatically try other search methods" && fallback.Checked == Value.AutomaticFallback &&
+        closeToTray.Checked == Value.CloseToTray && appearance.TabIndex < closeToTray.TabIndex &&
         player.AccessibilityObject.Name == "Media player" && player.DropDownStyle == ComboBoxStyle.DropDownList &&
         player.Items.Cast<string>().SequenceEqual(Value.CustomPlayerPath == null
             ? ["Automatic", "VLC", "Foobar2000", "FastPlay", "Windows Media Player (Legacy)"]
@@ -217,7 +217,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         player.SelectedItem as string == PlayerLabel(Value.MediaPlayer) &&
         choosePlayer.AccessibilityObject.Name == "Choose Player" &&
         player.Parent?.GetNextControl(player.Parent.Controls.Cast<Control>().Single(c => c.Text == "&Media player:"), true) == player &&
-        !folder.AcceptsTab && sounds.TabIndex < fallback.TabIndex && fallback.TabIndex < player.TabIndex &&
+        !folder.AcceptsTab && sounds.TabIndex < player.TabIndex &&
         player.TabIndex < choosePlayer.TabIndex && choosePlayer.TabIndex < appearance.TabIndex &&
         folder.TabIndex < browse.TabIndex && browse.TabIndex < defaults.TabIndex && defaults.TabIndex < sync.TabIndex &&
         appearance.AccessibilityObject.Name == "Appearance" && appearance.DropDownStyle == ComboBoxStyle.DropDownList &&

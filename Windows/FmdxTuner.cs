@@ -103,7 +103,8 @@ internal static class FmdxTuner
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(receiver.Address, "api"));
         request.Headers.CacheControl = new() { NoCache = true };
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        using var scoped = receiver.Local ? PublicNetwork.CreateLocalClient(receiver.Address) : null;
+        using var response = await (scoped ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         var data = await FmdxCatalogue.ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
         return JsonDocument.Parse(data);
     }
