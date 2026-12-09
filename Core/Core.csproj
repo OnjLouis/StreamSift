@@ -12,6 +12,7 @@
   <ItemGroup>
     <EmbeddedResource Include="RadioGenres.json" LogicalName="StreamSift.RadioGenres.json" />
     <InternalsVisibleTo Include="Tests" />
+    <InternalsVisibleTo Include="StreamSift" />
     <PackageReference Include="AngleSharp" Version="1.10.5" />
   </ItemGroup>
   <ItemGroup Condition="'$(StreamSiftWindows7)' == 'true'">

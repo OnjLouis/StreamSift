@@ -36,7 +36,7 @@ internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess?
     }
 
     internal static readonly (string? Value, string Label)[] ProviderChoices =
-        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("KiwiSDR", "KiwiSDR")];
+        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("KiwiSDR", "KiwiSDR"), (OpenWebRxPage.Provider, OpenWebRxPage.Provider)];
 
     internal static string CountryName(FmdxReceiver row) =>
         row.CountryName.Length > 0 ? row.CountryName : row.Country.Length > 0 ? row.Country : "Country not listed";

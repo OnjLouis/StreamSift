@@ -6,11 +6,24 @@ using System.Text;
 
 namespace StreamSift;
 
-public enum KiwiMode { AM, LSB, USB, CW }
+public enum KiwiMode { AM, LSB, USB, CW, NFM, WFM }
 
-public sealed class KiwiAudio : ReceiverAudioStream
+internal interface ISessionReceiverAudio : IDisposable
+{
+    KiwiBand Band { get; }
+    decimal Frequency { get; }
+    KiwiMode Mode { get; }
+    int? SignalDbm { get; }
+    IReadOnlyList<KiwiMode> SupportedModes { get; }
+    int SampleRate { get; }
+    Task TuneAsync(decimal frequency, KiwiMode mode, CancellationToken token);
+    ValueTask<int> ReadSamplesAsync(float[] output, byte[] workspace, CancellationToken token);
+}
+
+public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
 {
     private const int SoundHeaderBytes = 10;
+    private const int SignalOffset = 8, SignalBias = 127;
     private const byte UnsupportedSoundFlags = 0x08 | 0x10; // Stereo/IQ or compressed audio.
     private const byte LittleEndianSound = 0x80;
     private readonly FmdxConnection connection;
@@ -36,6 +49,11 @@ public sealed class KiwiAudio : ReceiverAudioStream
     public KiwiBand Band => band;
     public KiwiMode Mode => mode;
     public int SampleRate => sampleRate;
+    private volatile int signalDbm = int.MinValue;
+    public int? SignalDbm => signalDbm == int.MinValue ? null : signalDbm;
+    internal bool NarrowBandwidth { get; private set; }
+    internal static readonly IReadOnlyList<KiwiMode> Modes = [KiwiMode.AM, KiwiMode.LSB, KiwiMode.USB, KiwiMode.CW];
+    IReadOnlyList<KiwiMode> ISessionReceiverAudio.SupportedModes => Modes;
     public static bool TryFrequency(string text, KiwiBand band, out decimal mhz) =>
         KiwiCatalogue.TryFrequency(text, band, out mhz);
 
@@ -117,7 +135,7 @@ public sealed class KiwiAudio : ReceiverAudioStream
         return range;
     }
 
-    internal static string TuneCommand(decimal mhz, KiwiMode mode)
+    internal static string TuneCommand(decimal mhz, KiwiMode mode, bool narrowBandwidth = false)
     {
         var (name, low, high) = mode switch
         {
@@ -126,17 +144,21 @@ public sealed class KiwiAudio : ReceiverAudioStream
             KiwiMode.CW => ("cw", 400, 1000),
             _ => ("am", -3500, 3500)
         };
+        if (narrowBandwidth)
+        {
+            int margin = (high - low) / 8;
+            low += margin;
+            high -= margin;
+        }
         return FormattableString.Invariant($"SET mod={name} low_cut={low} high_cut={high} freq={mhz * 1000:0.000}");
     }
 
-    public async Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token)
+    public Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token)
     {
         if (!Enum.IsDefined(selectedMode)) throw new ArgumentOutOfRangeException(nameof(selectedMode));
         if (!band.Contains(mhz) || decimal.Round(mhz, 6) != mhz)
             throw new InvalidDataException($"Enter a frequency from {band}.");
-        await SendAsync(TuneCommand(mhz, selectedMode), token).ConfigureAwait(false);
-        frequencyHz = (int)(mhz * 1000000m);
-        mode = selectedMode;
+        return SendTuningAsync(mhz, selectedMode, null, token);
     }
 
     protected override async ValueTask<int> ReadAudioAsync(Memory<byte> output, CancellationToken token)
@@ -200,6 +222,7 @@ public sealed class KiwiAudio : ReceiverAudioStream
                 await ApplyMessageAsync(Encoding.UTF8.GetString(frame, 4, length - 4), token).ConfigureAwait(false);
             if (!configured || length <= SoundHeaderBytes || !frame.AsSpan(0, 3).SequenceEqual("SND"u8) ||
                 (frame[3] & UnsupportedSoundFlags) != 0 || (length - SoundHeaderBytes) % 2 != 0) continue;
+            signalDbm = (int)Math.Round(System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(SignalOffset)) / 10d - SignalBias);
             if ((frame[3] & LittleEndianSound) != 0)
                 for (int i = SoundHeaderBytes; i < length; i += 2) (frame[i], frame[i + 1]) = (frame[i + 1], frame[i]);
             position = SoundHeaderBytes;
@@ -231,10 +254,28 @@ public sealed class KiwiAudio : ReceiverAudioStream
     private async Task SendAsync(string command, CancellationToken token)
     {
         await sends.WaitAsync(token).ConfigureAwait(false);
+        try { await WriteAsync(command, token).ConfigureAwait(false); }
+        finally { sends.Release(); }
+    }
+
+    private ValueTask WriteAsync(string command, CancellationToken token) =>
+        connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(), WebSocketMessageType.Text, true, token);
+
+    internal Task SetBandwidthAsync(bool narrow, CancellationToken token) =>
+        SendTuningAsync(null, null, narrow, token);
+
+    private async Task SendTuningAsync(decimal? frequency, KiwiMode? selectedMode, bool? narrow, CancellationToken token)
+    {
+        await sends.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            await connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(), WebSocketMessageType.Text,
-                true, token).ConfigureAwait(false);
+            decimal mhz = frequency ?? Frequency;
+            KiwiMode nextMode = selectedMode ?? Mode;
+            bool useNarrow = narrow ?? NarrowBandwidth;
+            await WriteAsync(TuneCommand(mhz, nextMode, useNarrow), token).ConfigureAwait(false);
+            frequencyHz = (int)(mhz * 1000000m);
+            mode = nextMode;
+            NarrowBandwidth = useNarrow;
         }
         finally { sends.Release(); }
     }

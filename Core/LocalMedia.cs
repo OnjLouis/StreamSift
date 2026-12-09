@@ -69,6 +69,8 @@ public static class LocalMedia
             if (bytes.Length > MaximumPageBytes) return Result([], "The local page is too large to inspect.");
             using var markup = new MemoryStream(bytes, writable: false);
             var page = await new HtmlParser().ParseDocumentAsync(markup, token).ConfigureAwait(false);
+            if (OpenWebRxPage.Read(page, input, local: true) is { } webReceiver)
+                return Result([webReceiver]);
             if (FmDxPage.Read(page, input, local: true) is { } receiver)
             {
                 using var status = await client.GetAsync(new Uri(receiver.Url, "api"), HttpCompletionOption.ResponseHeadersRead, token)

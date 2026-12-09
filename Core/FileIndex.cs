@@ -7,6 +7,7 @@ internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, 
 {
     internal PodcastShow? Podcast { get; init; }
     internal const int TrackLimit = 512;
+    private const int MinimumLinkedMedia = 24, LinkedMediaLimit = 1024;
     private const long Kibibyte = 1024, Mebibyte = Kibibyte * Kibibyte, Gibibyte = Mebibyte * Kibibyte, Tebibyte = Gibibyte * Kibibyte;
     private static readonly string[] DateFormats =
         ["yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss", "dd-MMM-yyyy HH:mm", "d MMMM yyyy, HH:mm", "d MMMM yyyy HH:mm"];
@@ -68,6 +69,32 @@ internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, 
         ".opus" => "Ogg Opus",
         _ => null
     };
+
+    internal static FileIndex? ReadLinkedMedia(IDocument document, Uri page, Uri baseUrl, CancellationToken token)
+    {
+        var tracks = new List<Station>();
+        var seen = new HashSet<Uri>();
+        foreach (var link in document.QuerySelectorAll("a[href]"))
+        {
+            token.ThrowIfCancellationRequested();
+            string? href = link.GetAttribute("href");
+            if (href == null || href.Contains('?') || href.Contains('#') ||
+                !PublicNetwork.TryUrl(href, baseUrl, out var address) || !SameOrigin(page, address)) continue;
+            string file = Uri.UnescapeDataString(address.Segments[^1]);
+            if (file.Contains('/') || file.Contains('\\') || file.Any(char.IsControl)) continue;
+            string? audio = AudioFormat(file);
+            string? video = Path.GetExtension(file).ToLowerInvariant() switch
+            {
+                ".mp4" or ".m4v" => "MP4 video",
+                ".webm" => "WebM video",
+                _ => null
+            };
+            if ((audio ?? video) is not { } format || !seen.Add(address)) continue;
+            if (tracks.Count == LinkedMediaLimit) return new(tracks, true, PreferListedOrder: true);
+            tracks.Add(Track(address, page, file, format, link.TextContent, null) with { IsVideo = video != null });
+        }
+        return tracks.Count >= MinimumLinkedMedia ? new(tracks, false, PreferListedOrder: true) : null;
+    }
 
     internal static Station Track(Uri address, Uri source, string file, string format, string? title, long? bytes) =>
         new(Extraction.Label(title) ?? Extraction.Label(Path.GetFileNameWithoutExtension(file)) ?? file,

@@ -43,11 +43,10 @@ internal readonly struct KiwiFrequencyScale
     }
 }
 
-internal sealed class KiwiTuning(Func<KiwiAudio?> listening, Action changed, Action<string> announce, Action? tuned = null)
+internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action changed, Action<string> announce, Action? tuned = null)
 {
     internal static readonly decimal[] StepsKHz = [0.1m, 1m, 5m, 10m];
-    internal static readonly KiwiMode[] Modes = Enum.GetValues<KiwiMode>();
-    private KiwiAudio? session;
+    private ISessionReceiverAudio? session;
     private KiwiFrequencyScale scale;
     private CancellationTokenSource? worker;
     private (decimal Frequency, KiwiMode Mode)? queued;
@@ -64,7 +63,10 @@ internal sealed class KiwiTuning(Func<KiwiAudio?> listening, Action changed, Act
     internal string FrequencyText => Available ? Number(Frequency) : "";
     internal string FrequencyAt(int position) => $"{Number(scale.FrequencyAt(position))} MHz";
     internal static string StepAt(int position) => $"{StepsKHz[position]} kHz";
-    internal static string ModeAt(int position) => Modes[position].ToString();
+    private IReadOnlyList<KiwiMode> Modes => session?.SupportedModes ?? KiwiAudio.Modes;
+    internal int ModeCount => Modes.Count;
+    internal int ModePosition => Enumerable.Range(0, ModeCount).FirstOrDefault(index => Modes[index] == Mode);
+    internal string ModeAt(int position) => Modes[position].ToString();
 
     internal void Attach()
     {
@@ -110,7 +112,7 @@ internal sealed class KiwiTuning(Func<KiwiAudio?> listening, Action changed, Act
     }
 
     internal void SelectMode(int position) =>
-        Select(Frequency, Modes[Math.Clamp(position, 0, Modes.Length - 1)]);
+        Select(Frequency, Modes[Math.Clamp(position, 0, ModeCount - 1)]);
 
     internal bool EnterFrequency(string text)
     {
@@ -143,7 +145,7 @@ internal sealed class KiwiTuning(Func<KiwiAudio?> listening, Action changed, Act
         if (worker == null && session is { } current) _ = SendAsync(current);
     }
 
-    private async Task SendAsync(KiwiAudio current)
+    private async Task SendAsync(ISessionReceiverAudio current)
     {
         using var lifetime = new CancellationTokenSource();
         worker = lifetime;
@@ -171,7 +173,7 @@ internal sealed class KiwiTuning(Func<KiwiAudio?> listening, Action changed, Act
                 Mode = current.Mode;
                 UpdateScale();
                 changed();
-                announce("The tuning request could not be sent.");
+                announce(error is InvalidDataException ? error.Message : "The tuning request could not be sent.");
             }
         }
         finally

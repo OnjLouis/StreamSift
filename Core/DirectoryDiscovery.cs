@@ -10,7 +10,7 @@ namespace StreamSift;
 
 public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory = null)
 {
-    private const int MaxCatalogueBytes = 96 * 1024 * 1024, MaxMatches = 24;
+    private const int MaxCatalogueBytes = 96 * 1024 * 1024, MaxMatches = 24, MaxCombinedMatches = 48;
     private static readonly TimeSpan CacheAge = TimeSpan.FromHours(24), CacheTimeout = TimeSpan.FromSeconds(45);
     private const string MirrorPool = "all.api.radio-browser.info", MirrorSuffix = ".api.radio-browser.info";
     private const int MaxDiscoveredMirrors = 3;
@@ -22,7 +22,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
     private static readonly Uri IprdPage = new("https://iprd-org.github.io/iprd/");
     private static readonly Uri XiphPage = new("https://dir.xiph.org/");
     private static readonly Uri XiphExport = new("https://dir.xiph.org/yp.xml");
-    private static readonly TimeSpan XiphFallbackLimit = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan XiphLookupLimit = TimeSpan.FromSeconds(25);
     private const int QuickMatchLimit = 8, QuickResponseBytes = 256 * 1024;
     private static readonly TimeSpan QuickMirrorHeaderLimit = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan GenreLookupLimit = TimeSpan.FromSeconds(10);
@@ -57,6 +57,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
             return (" " + key + " ").Contains(" " + query + " ", StringComparison.Ordinal) ? 1 : 0;
         }
 
+        var xiphMatches = MatchXiphAsync(Score, cancel);
         var sources = await Task.WhenAll(MatchProvider(ProviderPage), MatchProvider(IprdPage)).ConfigureAwait(false);
         int failed = sources.Count(matches => matches == null);
         cancel.ThrowIfCancellationRequested();
@@ -66,31 +67,18 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         var discovery = new Discovery(client);
         var verified = await discovery.VerifyListedAsync(ProviderPage, candidates, cancel,
             preferHttpsPlayback: preferHttpsPlayback, verified: onVerified);
-        if (verified.Stations.Any(station => !preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps))
-            return verified with { Unreachable = verified.Unreachable + failed };
-
-        using var fallback = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        fallback.CancelAfter(XiphFallbackLimit);
-        try
+        var supplement = await xiphMatches.ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        if (supplement == null)
         {
-            var attempted = candidates.Select(link => link.Url).ToHashSet();
-            var matches = await FindLinksAsync(XiphPage, Score, fallback.Token);
-            var xiph = await discovery.VerifyListedAsync(XiphPage,
-                matches.Select(match => match.Link).Where(link => !attempted.Contains(link.Url)),
-                fallback.Token, preferHttpsPlayback: preferHttpsPlayback, verified: onVerified);
-            return new SearchResult(xiph.Stations.Concat(verified.Stations).DistinctBy(station => station.Url).Take(MaxMatches).ToArray(),
-                verified.Requests + xiph.Requests, verified.Unreachable + xiph.Unreachable + failed,
-                verified.LimitReached || xiph.LimitReached);
+            if (failed == 2) throw new HttpRequestException("The public radio directories were unavailable.");
+            return verified with { Unreachable = verified.Unreachable + failed + 1 };
         }
-        catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error))
-        {
-            if (failed == 2) throw new HttpRequestException("The public radio directories were unavailable.", error);
-            return verified with
-            {
-                Unreachable = verified.Unreachable + failed + 1,
-                LimitReached = verified.LimitReached || fallback.IsCancellationRequested
-            };
-        }
+        var attempted = candidates.Select(link => link.Url).Concat(verified.Stations.Select(row => row.Url)).ToHashSet();
+        var xiph = await discovery.VerifyListedAsync(XiphPage,
+            supplement.Select(match => match.Link).Where(link => !attempted.Contains(link.Url)),
+            cancel, preferHttpsPlayback: preferHttpsPlayback, verified: onVerified);
+        return Combine(verified, xiph, failed);
 
         async Task<List<Ranked>?> MatchProvider(Uri provider)
         {
@@ -101,6 +89,29 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 
     internal async Task<SearchResult> FindByGenreAsync(string name, string tag, CancellationToken cancel,
         bool preferHttpsPlayback, Action<Station>? onVerified = null)
+    {
+        var genreKey = SearchSequence.StationWords(tag);
+        var xiphMatches = MatchXiphAsync((entry, _) => entry.Genre?.Split([',', ';', '|'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(genre => SearchSequence.StationWords(genre) == genreKey) == true ? 2 : 0, cancel);
+        var primary = await FindRadioBrowserGenreAsync(name, tag, cancel, preferHttpsPlayback, onVerified).ConfigureAwait(false);
+        var matches = await xiphMatches.ConfigureAwait(false);
+        if (matches == null) return primary with { Unreachable = primary.Unreachable + 1 };
+        var existing = primary.Stations.Select(row => row.Url).ToHashSet();
+        var xiph = await new Discovery(client).VerifyListedAsync(XiphPage,
+            matches.Select(match => match.Link).Where(link => !existing.Contains(link.Url)),
+            cancel, preferHttpsPlayback: preferHttpsPlayback, verified: onVerified == null ? null : station =>
+            {
+                if (!station.IsTrack && !station.IsVideo &&
+                    (!preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps)) onVerified(station);
+            }).ConfigureAwait(false);
+        xiph = xiph with { Stations = xiph.Stations.Where(station => !station.IsTrack && !station.IsVideo &&
+            (!preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps)).ToArray() };
+        var joined = Combine(primary, xiph);
+        return joined with { ListingNotice = joined.Stations.Count == 0 ? $"No playable {name} radio stations found." : null };
+    }
+
+    private async Task<SearchResult> FindRadioBrowserGenreAsync(string name, string tag, CancellationToken cancel,
+        bool preferHttpsPlayback, Action<Station>? onVerified)
     {
         var endpoint = new Uri(Catalogue, $"/json/stations/search?tag={Uri.EscapeDataString(tag)}" +
             $"&tagExact=true&hidebroken=true&order=votes&reverse=true&limit={MaxMatches}" +
@@ -183,12 +194,25 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 
     private sealed record Ranked(Link Link, int Score);
 
+    private static SearchResult Combine(SearchResult primary, SearchResult supplement, int failed = 0) =>
+        new(primary.Stations.Concat(supplement.Stations).DistinctBy(row => row.Url).Take(MaxCombinedMatches).ToArray(),
+            primary.Requests + supplement.Requests, primary.Unreachable + supplement.Unreachable + failed,
+            primary.LimitReached || supplement.LimitReached);
+
+    private async Task<List<Ranked>?> MatchXiphAsync(Func<DirectoryEntry, Uri, int> score, CancellationToken cancel)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(XiphLookupLimit);
+        try { return await FindLinksAsync(XiphPage, score, limit.Token).ConfigureAwait(false); }
+        catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error)) { return null; }
+    }
+
     private async Task<List<Ranked>> FindLinksAsync(Uri provider, Func<DirectoryEntry, Uri, int> score, CancellationToken cancel)
     {
         var root = cacheDirectory ?? (OperatingSystem.IsMacOS()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "StreamSift")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamSift", "Cache"));
-        var cache = Path.Combine(root, provider == XiphPage ? "xiph-v1.json.gz" :
+        var cache = Path.Combine(root, provider == XiphPage ? "xiph-v2.json.gz" :
             provider == IprdPage ? "iprd-v1.json.gz" : "radio-browser-v1.json.gz");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(CacheTimeout);
@@ -224,6 +248,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
                         writer.WriteString("name", Extraction.StationName(entry.Name));
                         writer.WriteString("homepage", entry.Homepage);
                         writer.WriteString("url", entry.Url);
+                        if (entry.Genre is { Length: > 0 and <= 512 } genre) writer.WriteString("genre", genre);
                         if (TryStream(entry.Resolved, home, out var resolved) && resolved != stream)
                             writer.WriteString("url_resolved", entry.Resolved);
                         writer.WriteEndObject();
@@ -297,7 +322,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
             var name = Extraction.StationName((string?)entry.Element("server_name"));
             var address = (string?)entry.Element("listen_url");
             if (name != null && !string.IsNullOrWhiteSpace(address))
-                yield return new DirectoryEntry(name, XiphPage.AbsoluteUri, address, null);
+                yield return new DirectoryEntry(name, XiphPage.AbsoluteUri, address, null, (string?)entry.Element("genre"));
         }
     }
 
@@ -443,7 +468,8 @@ internal sealed record DirectoryEntry(
     [property: JsonPropertyName("name")] string? Name,
     [property: JsonPropertyName("homepage")] string? Homepage,
     [property: JsonPropertyName("url")] string? Url,
-    [property: JsonPropertyName("url_resolved")] string? Resolved);
+    [property: JsonPropertyName("url_resolved")] string? Resolved,
+    [property: JsonPropertyName("genre")] string? Genre = null);
 
 internal sealed record IprdCatalogue([property: JsonPropertyName("stations")] IprdStation?[]? Stations);
 internal sealed record IprdStation(

@@ -47,7 +47,8 @@ internal sealed partial class AndroidPlayback
     internal SpectrumInput? Spectrum => layer2?.Spectrum ?? radio?.Spectrum ?? file?.Spectrum;
     internal TransportState State { get; private set; }
     internal bool Active => State is TransportState.Playing or TransportState.Buffering or TransportState.Reconnecting;
-    internal KiwiAudio? PlayingKiwi => State == TransportState.Playing ? radio?.PlayingKiwi : null;
+    internal ISessionReceiverAudio? ConnectedReceiver(FmdxReceiver receiver) =>
+        Active && Current?.Url == receiver.Address ? radio?.ConnectedReceiver : null;
     internal bool CanTuneFm(FmdxReceiver receiver) => State == TransportState.Playing &&
         Current?.Url == receiver.Address && radio?.ReceivingFm == true;
     internal string? StreamTitle { get; private set; }

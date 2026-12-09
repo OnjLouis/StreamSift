@@ -156,7 +156,7 @@ internal static class Extraction
             var document = new HtmlParser().ParseDocument(body);
             if (discoverPageMedia && page.Scheme == Uri.UriSchemeHttps &&
                 mime is "text/html" or "application/xhtml+xml" &&
-                (receiver = FmDxPage.Read(document, page)) != null) return;
+                (receiver = FmDxPage.Read(document, page) ?? OpenWebRxPage.Read(document, page)) != null) return;
             if (allowFileIndex && (fileIndex = FileIndex.Read(document, page, token)) != null) return;
             if (discoverPageMedia && TryRadioSverigesStation(document)) return;
             if (IsRadioPlayStationPage(page) && document.QuerySelector("script#__NEXT_DATA__") is IElement radioPlay)
@@ -359,6 +359,7 @@ internal static class Extraction
                         linkTitle.StartsWith("Direct stream", StringComparison.OrdinalIgnoreCase);
                     if (directLink && linkTitle.Contains("subscription", StringComparison.OrdinalIgnoreCase)) continue;
                     bool audioType = type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+                    bool videoFile = HasExtension(uri, ".mp4", ".m4v", ".webm");
                     bool pageAudio = discoverPageMedia && source.TuneInId == null && element.LocalName == "a" &&
                         (audioType || FileIndex.AudioFormat(uri.AbsolutePath) != null);
                     var mediaName = pageAudio && article && label != null &&
@@ -366,7 +367,7 @@ internal static class Extraction
                         ? title ?? label : label;
                     Candidate(raw, mediaName, audioType ||
                         property.StartsWith("og:audio", StringComparison.OrdinalIgnoreCase) || publishedStream || directLink, baseUrl,
-                        type is "video/mp4" or "video/webm" ||
+                        type is "video/mp4" or "video/webm" || discoverPageMedia && element.LocalName == "a" && videoFile ||
                         property is "og:video:url" or "og:video:secure_url" && (Playlist(uri) || HasExtension(uri, ".mp4", ".webm")),
                         pageAudio: pageAudio);
                     if (element.LocalName is "a" or "iframe" && (IsGlobalPlayer(uri) || IsGlobalRadioplayer(uri)))
@@ -376,7 +377,7 @@ internal static class Extraction
                     if (element.LocalName == "iframe" && ListenerLink(uri.AbsolutePath + " " + element.GetAttribute("title")) &&
                         !HostIs(uri, "youtube.com") && !HostIs(uri, "spotify.com")) Add(raw, LinkKind.Player, label, relative: baseUrl);
                     if (element.LocalName == "a" && (PrimaryListeningPage(uri) || ListenerLink(descriptor) || ListenerHelp(uri, label)) &&
-                        !LikelyAudio(uri) && !Playlist(uri)) AddPlayer(raw, uri, label, baseUrl);
+                        !LikelyAudio(uri) && !Playlist(uri) && !videoFile) AddPlayer(raw, uri, label, baseUrl);
                     if (element.LocalName == "script" && IsSiteScript(uri))
                     {
                         var filename = uri.AbsolutePath[(uri.AbsolutePath.LastIndexOf('/') + 1)..];
@@ -417,6 +418,9 @@ internal static class Extraction
                 ScanText(script.TextContent, title, playlistBase: baseUrl);
             // Some station sites print the direct address as text instead of a link.
             ScanText(document.Body?.TextContent ?? "", title, playerCode: false);
+            if (allowFileIndex && !article &&
+                links.All(link => link.Kind == LinkKind.Video || link.Kind == LinkKind.Audio && link.PageAudio))
+                fileIndex = FileIndex.ReadLinkedMedia(document, page, baseUrl, token);
         }
 
         bool TryRadioSverigesStation(IDocument document)

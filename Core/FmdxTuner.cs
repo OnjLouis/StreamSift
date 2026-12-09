@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace StreamSift;
 
 public enum FmdxGuestAccess { Unknown, Allowed, Denied }
-public readonly record struct FmdxLiveState(decimal Frequency, string? StationName, bool? ForcedMono);
+public readonly record struct FmdxLiveState(decimal Frequency, string? StationName, bool? ForcedMono, decimal? SignalLevel = null);
 
 public static class FmdxTuner
 {
@@ -32,7 +32,12 @@ public static class FmdxTuner
             string? station = state.TryGetProperty("ps", out var ps) && ps.ValueKind == JsonValueKind.String
                 ? new string(ps.GetString()!.Where(character => !char.IsControl(character)).Take(64).ToArray()).Trim()
                 : null;
-            return new FmdxLiveState(Math.Round(frequency, 3), string.IsNullOrEmpty(station) ? null : station, ReadForcedMono(state));
+            decimal? signal = state.TryGetProperty("sig", out var level) &&
+                level.ValueKind is JsonValueKind.Number or JsonValueKind.String &&
+                decimal.TryParse(level.ToString(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out var value) && value is >= -200 and <= 200 ? value : null;
+            return new FmdxLiveState(Math.Round(frequency, 3), string.IsNullOrEmpty(station) ? null : station,
+                ReadForcedMono(state), signal);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or JsonException)

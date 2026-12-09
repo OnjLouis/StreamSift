@@ -15,6 +15,7 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
     internal decimal Frequency { get; private set; }
     internal string? StationName { get; private set; }
     internal bool SupportsAudioMode { get; private set; }
+    internal decimal? SignalLevel { get; private set; }
     internal bool? ForcedMono { get; private set; }
     internal string AudioModeStatus { get; private set; } = "";
 
@@ -32,6 +33,7 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
                 throw new InvalidDataException("Could not read the receiver frequency.");
             Frequency = state.Frequency;
             StationName = state.StationName;
+            SignalLevel = state.SignalLevel;
             SupportsAudioMode = supported;
             if (SupportsAudioMode) UpdateAudioMode(state.ForcedMono);
             return true;
@@ -77,6 +79,7 @@ internal sealed class MobileReceiverTuning(FmdxReceiver receiver, Func<bool> isP
                 if (disposed || !isPlaying() || inForeground?.Invoke() == false || reported is not { } value) continue;
                 if (SupportsAudioMode && !changingMode && audioRevision == modeRevision)
                     UpdateAudioMode(value.ForcedMono);
+                SignalLevel = value.SignalLevel;
                 if (busy || revision != tuneRevision) continue;
                 bool frequencyChanged = value.Frequency != Frequency;
                 if (!frequencyChanged && value.StationName == StationName) continue;

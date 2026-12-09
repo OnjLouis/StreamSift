@@ -17,7 +17,7 @@ public sealed class FmdxRelay : IDisposable
     private readonly string name;
     private readonly Func<CancellationToken, Task<string?>>? readTitle;
     private ReceiverAudioStream? primed;
-    private volatile KiwiAudio? activeKiwi;
+    private volatile ISessionReceiverAudio? activeSession;
     private readonly bool kiwi;
     private readonly Action<bool>? playbackChanged;
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
@@ -45,7 +45,8 @@ public sealed class FmdxRelay : IDisposable
 
     public Uri Address { get; }
     public bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
-    public KiwiAudio? PlayingKiwi => IsPlaying ? activeKiwi : null;
+    public KiwiAudio? PlayingKiwi => IsPlaying ? activeSession as KiwiAudio : null;
+    internal ISessionReceiverAudio? ConnectedSession => Volatile.Read(ref disposed) == 0 ? activeSession : null;
 
     private async Task RunAsync(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed, CancellationToken token)
     {
@@ -124,6 +125,7 @@ public sealed class FmdxRelay : IDisposable
         using (audio)
         using (var metadata = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
+            activeSession = audio as ISessionReceiverAudio;
             bool receiverEnded = false;
             try
             {
@@ -163,7 +165,6 @@ public sealed class FmdxRelay : IDisposable
                     }
                     if (!deliveringAudio)
                     {
-                        activeKiwi = audio as KiwiAudio;
                         audioStarted = true;
                         Volatile.Write(ref deliveringAudio, true);
                         playbackChanged?.Invoke(true);
@@ -178,14 +179,14 @@ public sealed class FmdxRelay : IDisposable
             finally
             {
                 metadata.Cancel();
-                activeKiwi = null;
+                activeSession = null;
                 if (deliveringAudio)
                 {
                     Volatile.Write(ref deliveringAudio, false);
                     playbackChanged?.Invoke(false);
                 }
             }
-            // A Kiwi can end a listening slot due to the operator's policy or time limit.
+            // A session receiver can end a listening slot due to the operator's policy or time limit.
             if (kiwi && receiverEnded) return false;
         }
         return true;

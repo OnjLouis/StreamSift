@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 
 namespace StreamSift;
@@ -299,6 +300,25 @@ public sealed class Discovery(HttpClient client)
                         var prefix = await Read(body, interval > 0 ? Math.Min(AudioProbeLimit, interval) : AudioProbeLimit,
                             token, stopOnAudio: true);
                         var codec = Sniff(prefix);
+                        bool directFile = entry && requests == 1 && final.Query.Length == 0;
+                        if (codec == null && observed == null && interval == 0 && (directFile || item.Link.PageAudio) &&
+                            requests < requestLimit && final.Scheme == "https" &&
+                            response.Content.Headers.ContentLength is long length &&
+                            Id3AudioOffset(prefix) is int offset && offset >= prefix.Length && offset < length)
+                        {
+                            using var segment = await Fetch(final, () =>
+                            {
+                                requests++;
+                                progress?.Report(requests + serverRequests);
+                            }, token, followRedirects: false, byteRange: new(offset, Math.Min(length - 1, offset + AudioProbeLimit - 1)));
+                            var range = segment.Content.Headers.ContentRange;
+                            if (segment.StatusCode == HttpStatusCode.PartialContent && range?.Unit == "bytes" &&
+                                range.From == offset && range.Length == length && segment.Content.Headers.ContentEncoding.Count == 0)
+                            {
+                                await using var audio = await segment.Content.ReadAsStreamAsync(token);
+                                codec = Sniff(await Read(audio, AudioProbeLimit, token, stopOnAudio: true));
+                            }
+                        }
                         if (codec != null)
                         {
                             if (response.Content.Headers.ContentLength == null)
@@ -341,7 +361,7 @@ public sealed class Discovery(HttpClient client)
                                 wasVerified = true;
                             }
                             else if (observed == null && status == null &&
-                                     (item.Link.PageAudio || entry && requests == 1 && final.Query.Length == 0) &&
+                                     (item.Link.PageAudio || directFile) &&
                                      response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentLength is > 0 &&
                                      final.Scheme == "https" &&
                                      (IsAudioType(kind) || kind is "application/octet-stream" or "application/ogg") &&
@@ -691,7 +711,7 @@ public sealed class Discovery(HttpClient client)
     }
 
     private async Task<HttpResponseMessage> Fetch(Uri uri, Action count, CancellationToken token, string? tuneInId = null,
-        bool followRedirects = true, string? demoGroup = null, bool requireHttps = false)
+        bool followRedirects = true, string? demoGroup = null, bool requireHttps = false, RangeHeaderValue? byteRange = null)
     {
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
@@ -705,6 +725,11 @@ public sealed class Discovery(HttpClient client)
                 request.Content = new FormUrlEncodedContent([new("id", demoGroup), new("mode", "2")]);
             request.Headers.UserAgent.ParseAdd("StreamSift/0.1");
             request.Headers.Accept.ParseAdd("*/*");
+            if (byteRange != null)
+            {
+                request.Headers.Range = byteRange;
+                request.Headers.AcceptEncoding.ParseAdd("identity");
+            }
             var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             if (!followRedirects || (int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
             using (response)
@@ -741,13 +766,20 @@ public sealed class Discovery(HttpClient client)
         return value.ToArray();
     }
 
+    private static int? Id3AudioOffset(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 10 || !data.StartsWith("ID3"u8) || data[3] is < 2 or > 4 ||
+            ((data[6] | data[7] | data[8] | data[9]) & 0x80) != 0) return null;
+        int size = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9];
+        return size + (data[3] == 4 && (data[5] & 0x10) != 0 ? 20 : 10);
+    }
+
     private static string? Sniff(ReadOnlySpan<byte> b)
     {
-        if (b.StartsWith("ID3"u8) && b.Length >= 10)
+        if (Id3AudioOffset(b) is int offset)
         {
-            int n = (b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9];
-            if (n > b.Length - 10) return null;
-            b = b[(n + 10)..];
+            if (offset > b.Length) return null;
+            b = b[offset..];
         }
         if (b.StartsWith("OggS"u8))
         {

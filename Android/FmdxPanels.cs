@@ -22,13 +22,13 @@ public sealed partial class MainActivity
     private const int FrequencyWheelSettleMilliseconds = 120;
 
     private FmdxGuestAccess GuestAccess(FmdxReceiver receiver) =>
-        receiver.Kiwi != null ? FmdxGuestAccess.Allowed :
+        receiver.HasSessionTuning ? FmdxGuestAccess.Allowed :
         fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow
             ? cached.Access : FmdxGuestAccess.Unknown;
 
     private async Task CheckGuestAccess(FmdxReceiver receiver, CancellationToken token)
     {
-        if (receiver.Kiwi != null || (fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow) ||
+        if (receiver.HasSessionTuning || (fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow) ||
             !fmChecks.Add(receiver.Address)) return;
         try
         {
@@ -241,7 +241,7 @@ public sealed partial class MainActivity
             {
                 if (checking || !showing) return;
                 var candidates = fmView.MatchesLocation(catalogue, filter.Text ?? "")
-                    .Where(receiver => receiver.Kiwi == null && (!fmAccess.TryGetValue(receiver.Address, out var record) ||
+                    .Where(receiver => !receiver.HasSessionTuning && (!fmAccess.TryGetValue(receiver.Address, out var record) ||
                         record.Expires <= DateTimeOffset.UtcNow))
                     .Take(GuestCheckBatch).ToArray();
                 if (candidates.Length == 0) { Announce("Tuning access is already checked for these receivers."); return; }
@@ -390,7 +390,7 @@ public sealed partial class MainActivity
     private void ShowTuneReceiver(FmdxReceiver receiver, View tuneButton)
     {
         if (!CanTune(receiver)) return;
-        if (receiver.Kiwi != null)
+        if (receiver.HasSessionTuning)
         {
             ShowKiwiTuning(receiver, tuneButton);
             return;
@@ -436,6 +436,9 @@ public sealed partial class MainActivity
         apply.Visibility = ViewStates.Gone;
         field.FocusChange += (_, args) => apply.Visibility = args.HasFocus ? ViewStates.Visible : ViewStates.Gone;
         var nowPlaying = ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
+        var signal = Button("Signal", () => { });
+        signal.ContentDescription = "Read Signal Level";
+        signal.Visibility = ViewStates.Gone;
         var entry = new LinearLayout(this);
         entry.SetGravity(GravityFlags.CenterVertical);
         entry.AddView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1));
@@ -455,9 +458,17 @@ public sealed partial class MainActivity
         content.AddView(notice);
         View[] controls = [step, frequency, field, apply];
         SetAvailable(false);
-        var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(content), tuneButton, out var heading, nowPlaying);
+        var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(content), tuneButton, out var heading, signal, nowPlaying);
 
         MobileReceiverTuning? tuning = null;
+        signal.Click += (_, _) =>
+        {
+            string reading = tuning?.SignalLevel is decimal dbf
+                ? $"Signal level {(dbf < 0 ? "minus " : "")}{Math.Abs(dbf):0.#} dBf."
+                : "Signal level unavailable.";
+            Report(reading, false);
+            SpeakReceiverSignal(signal, reading);
+        };
         FmdxReceiver? activeReceiver = receiver;
         ReceiverFrequencyGrid frequencies = new(FmdxTuner.MinimumFm, steps[fmStep]);
         frequency.FormatValue = row => $"{frequencies.FrequencyAt(row):0.###} MHz";
@@ -525,7 +536,7 @@ public sealed partial class MainActivity
         void SetAvailable(bool available)
         {
             wheels.Visibility = entry.Visibility = available ? ViewStates.Visible : ViewStates.Gone;
-            if (!available) mono.Visibility = audioModeStatus.Visibility = ViewStates.Gone;
+            if (!available) signal.Visibility = mono.Visibility = audioModeStatus.Visibility = ViewStates.Gone;
             foreach (var view in controls) view.Enabled = available;
         }
         void ResetFrequencyWheel(decimal selected)
@@ -561,6 +572,7 @@ public sealed partial class MainActivity
             UpdateFrequency(operation);
             ReportFrequency(operation.Frequency, false);
             SetAvailable(true);
+            signal.Visibility = operation.SignalLevel != null ? ViewStates.Visible : ViewStates.Gone;
             mono.Visibility = audioModeStatus.Visibility = operation.SupportsAudioMode ? ViewStates.Visible : ViewStates.Gone;
             notice.Text = operation.SupportsAudioMode ? "Frequency and audio mode changes affect everyone listening." :
                 "Frequency changes affect everyone listening to this receiver.";

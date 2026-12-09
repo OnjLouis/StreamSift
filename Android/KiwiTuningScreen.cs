@@ -9,7 +9,7 @@ public sealed partial class MainActivity
 {
     private void ShowKiwiTuning(FmdxReceiver receiver, View anchor)
     {
-        KiwiAudio? Listening() => playback.Current?.Url == receiver.Address ? playback.PlayingKiwi : null;
+        ISessionReceiverAudio? Listening() => playback.ConnectedReceiver(receiver);
         if (Listening() == null) return;
         var body = PanelContent();
         var status = Text("");
@@ -26,10 +26,9 @@ public sealed partial class MainActivity
         };
         var mode = new TunePicker(this, "Mode")
         {
-            MaxValue = KiwiTuning.Modes.Length - 1, FormatValue = KiwiTuning.ModeAt
+            FormatValue = tuning.ModeAt
         };
         step.SetDisplayedValues(Enumerable.Range(0, KiwiTuning.StepsKHz.Length).Select(KiwiTuning.StepAt).ToArray());
-        mode.SetDisplayedValues(Enumerable.Range(0, KiwiTuning.Modes.Length).Select(KiwiTuning.ModeAt).ToArray());
         frequency.FormatWheel();
         var wheels = new LinearLayout(this) { Orientation = Orientation.Horizontal, BaselineAligned = false };
         AddWheel(wheels, step, "Frequency step");
@@ -47,9 +46,15 @@ public sealed partial class MainActivity
         var modeColumn = AddWheel(body, mode, "Mode");
         body.AddView(status);
         var now = ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
-        var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(body), anchor, out _, now);
+        var more = ToolbarButton(Resource.Drawable.toolbar_more, "More Tuning Options", () => { });
+        more.Click += (_, _) =>
+        {
+            if (Listening() is { } current) ShowReceiverListening(receiver, current, more);
+        };
+        var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(body), anchor, out _, more, now);
         string lastFrequency = "";
         int gridRevision = -1;
+        string[] modes = [];
         bool movingFrequency = false;
         bool movingMode = false;
         var commitFrequency = new Java.Lang.Runnable(() => tuning.SelectFrequency(frequency.Value));
@@ -127,6 +132,15 @@ public sealed partial class MainActivity
         void Render()
         {
             status.Text = $"{receiver.Name}\n{tuning.ReceiverStatus}";
+            more.Enabled = tuning.Available;
+            var names = Enumerable.Range(0, tuning.ModeCount).Select(tuning.ModeAt).ToArray();
+            if (!modes.SequenceEqual(names))
+            {
+                modes = names;
+                mode.SetDisplayedValues(null);
+                mode.MaxValue = modes.Length - 1;
+                mode.SetDisplayedValues(modes);
+            }
             wheels.Visibility = modeColumn.Visibility = field.Visibility = tuning.Available ? ViewStates.Visible : ViewStates.Gone;
             if (gridRevision != tuning.GridRevision)
             {
@@ -136,7 +150,7 @@ public sealed partial class MainActivity
             }
             step.Value = tuning.Step;
             if (!movingFrequency) frequency.Value = tuning.FrequencyPosition;
-            if (!movingMode) mode.Value = (int)tuning.Mode;
+            if (!movingMode) mode.Value = tuning.ModePosition;
             step.UpdateAccessibleValue();
             frequency.UpdateAccessibleValue();
             mode.UpdateAccessibleValue();
