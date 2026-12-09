@@ -126,6 +126,17 @@ internal static class FmdxChecks
                 .SequenceEqual(new[] { fm }), "Receiver type composes with the query and country filters.");
         check(kiwi.Provider == "KiwiSDR" && kiwi.Matches("kiwisdr lincoln") && kiwi.Kiwi == new KiwiBand(0.001m, 30m),
             "The catalogue offers only safe, available, API-permitted KiwiSDRs and exposes their name, location and band to the shared search.");
+        var labelled = KiwiCatalogue.Read("""
+            {"schema":1,"receivers":[
+                {"status":"active","url":"http://napier.example.org","name":"\\u26f0\\ufe0f Приём! \\ud83d\\udc11 | Napier, New Zealand \\ud83c\\uddf3\\ud83c\\uddff","loc":"Napier, New Zealand 🇳🇿","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},
+                {"status":"active","url":"http://another.example.org","name":"Café SDR | Headless","loc":"Napier","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},
+                {"status":"active","url":"http://literal.example.org","name":"Test \\u000a \\ud800","loc":"Napier","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false}
+            ]}
+            """u8.ToArray());
+        check(labelled[0].ToString() == "⛰️ Приём! 🐑, Napier, New Zealand 🇳🇿, KiwiSDR, 0.001 to 30 MHz" &&
+            labelled[0].Matches("приём napier"), "KiwiSDR decodes escaped receiver labels and shows the location once.");
+        check(labelled[1].Name == "Café SDR | Headless" && labelled[2].Name == """Test \u000a \ud800""",
+            "KiwiSDR preserves distinct title text and does not turn invalid Unicode escapes into controls.");
         var saved = FavouritePlaylist.Parse(FavouritePlaylist.Export([kiwi.ToStation()])).Stations.Single();
         check(FmdxReceiver.FromStation(saved)?.Address == kiwi.Address, "KiwiSDR favourites preserve receiver identity.");
         var status = "status=active\noffline=no\next_api=2\nusers=1\nusers_max=4\nbands=150000-29000000";
