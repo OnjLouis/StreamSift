@@ -109,27 +109,26 @@ internal static class AppUpdate
         catch { TryClean(job); throw; }
     }
 
+    internal static Task CleanPreviousJobAsync(string[] args)
+    {
+        if (args is not ["--cleanup-update", var jobName] || !IsJobName(jobName))
+            return Task.CompletedTask;
+        var previousJob = Path.Combine(Root, jobName);
+        // Older update workers can leave the relaunched app in the staging directory.
+        if (string.Equals(Directory.GetCurrentDirectory(), previousJob, StringComparison.OrdinalIgnoreCase))
+            Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+        return Task.Run(async () =>
+        {
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                if (TryClean(previousJob)) break;
+                await Task.Delay(400).ConfigureAwait(false);
+            }
+        });
+    }
+
     internal static bool Run(string[] args)
     {
-        if (args is ["--cleanup-update", var jobName])
-        {
-            if (IsJobName(jobName))
-            {
-                var previousJob = Path.Combine(Root, jobName);
-                // Older update workers can leave the relaunched app in the staging directory.
-                if (string.Equals(Directory.GetCurrentDirectory(), previousJob, StringComparison.OrdinalIgnoreCase))
-                    Directory.SetCurrentDirectory(AppContext.BaseDirectory);
-                _ = Task.Run(async () =>
-                {
-                    for (int attempt = 0; attempt < 20; attempt++)
-                    {
-                        if (TryClean(previousJob)) break;
-                        await Task.Delay(400).ConfigureAwait(false);
-                    }
-                });
-            }
-            return false;
-        }
         if (args.FirstOrDefault() != "--apply-update") return false;
         var job = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         string? restartPath = null;
