@@ -4,7 +4,7 @@ internal sealed class PreferencesDialog : AppearanceForm
 {
     private readonly TabControl tabs = new() { AccessibleName = "Preference categories", Dock = DockStyle.Fill, TabIndex = 0 };
     private readonly CheckBox sounds = new() { Text = "&Search sounds", AutoSize = true };
-    private readonly CheckBox closeToTray = new() { Text = "Keep running in the system &tray when closed", AutoSize = true, TabIndex = 7 };
+    private readonly CheckBox closeToTray = new() { Text = "Minimise to the system &tray", AutoSize = true, TabIndex = 7 };
     private readonly ComboBox player = new() { AccessibleName = "Media player", DropDownStyle = ComboBoxStyle.DropDownList,
         Dock = DockStyle.Fill };
     private readonly Button choosePlayer = new() { Text = "Choose Pla&yer...", AccessibleName = "Choose Player", AutoSize = true };
@@ -193,7 +193,7 @@ internal sealed class PreferencesDialog : AppearanceForm
             sync.Focused || tabs.SelectedIndex == 1 ?
                 "Use the same shared folder on each device. Sync Favourites Now exchanges changes immediately." :
             appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
-            closeToTray.Focused ? "Keep receiver playback connected when you close the main window. Open StreamSift from its tray icon, or choose Exit to quit." :
+            closeToTray.Focused ? "Keep receiver playback connected when you minimise StreamSift. Press Enter on its tray icon or launch it again to reopen. Alt+F4 quits." :
             silentUpdates.Focused ?
                 "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks." :
             updates.Focused || tabs.SelectedIndex == 2 ?

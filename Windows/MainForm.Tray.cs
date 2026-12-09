@@ -2,8 +2,8 @@ namespace StreamSift;
 
 internal sealed partial class MainForm
 {
-    private NotifyIcon? trayIcon;
-    private bool exitRequested;
+    private TrayIcon? trayIcon;
+    private FormWindowState restoreWindowState;
 
     private void UpdateTrayIcon()
     {
@@ -13,41 +13,50 @@ internal sealed partial class MainForm
             return;
         }
 
-        if (trayIcon != null) return;
+        if (trayIcon != null || !IsHandleCreated) return;
         var menu = new ContextMenuStrip();
         menu.Items.Add(MenuCommand.Create("&Open StreamSift", RestoreFromTray));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(MenuCommand.Create("E&xit", QuitApplication));
-        trayIcon = new NotifyIcon
-        {
-            Icon = Icon ?? System.Drawing.SystemIcons.Application,
-            Text = Program.Name,
-            ContextMenuStrip = menu,
-            Visible = true
-        };
-        trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+        trayIcon = new(Handle, Icon ?? System.Drawing.SystemIcons.Application, menu, RestoreFromTray);
     }
 
-    private void RestoreFromTray()
+    private void UpdateTrayWindowState()
     {
+        if (WindowState != FormWindowState.Minimized)
+        {
+            restoreWindowState = WindowState;
+            return;
+        }
+        if (trayIcon?.IsAvailable != true || !Visible || closing) return;
+        // Let the shell finish minimizing before removing the window from the taskbar.
+        BeginInvoke(() =>
+        {
+            if (trayIcon?.IsAvailable != true || WindowState != FormWindowState.Minimized || !Visible || closing) return;
+            RememberLastResults();
+            Hide();
+        });
+    }
+
+    internal void RestoreFromTray()
+    {
+        if (closing || IsDisposed) return;
+        if (WindowState == FormWindowState.Minimized) WindowState = restoreWindowState;
         Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
     }
 
-    private void QuitApplication()
-    {
-        exitRequested = true;
-        Close();
-    }
+    private void QuitApplication() => Close();
 
     private void DisposeTrayIcon()
     {
-        if (trayIcon == null) return;
-        trayIcon.Visible = false;
-        trayIcon.ContextMenuStrip?.Dispose();
-        trayIcon.Dispose();
+        trayIcon?.Dispose();
         trayIcon = null;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (trayIcon?.HandleMessage(message) != true) base.WndProc(ref message);
     }
 }
 

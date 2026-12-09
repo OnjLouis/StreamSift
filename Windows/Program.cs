@@ -15,11 +15,15 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
         bool checkingControls = args is ["--check-controls"];
+        bool updateWorker = args.FirstOrDefault() == "--apply-update";
+        using var instance = checkingControls || updateWorker ? null : new SingleInstance();
+        if (instance?.BecomePrimary() == false) return 0;
         var preferences = checkingControls ? new Preferences() : Preferences.Load(Preferences.UserDirectory);
         WindowsAppearance.Initialize(checkingControls ? AppearanceMode.Light : preferences.Appearance);
         if (AppUpdate.Run(args)) return 0;
         using var window = new MainForm(readHistory: !checkingControls, currentPreferences: preferences);
         if (checkingControls) return window.CheckControls();
+        instance?.Listen(window);
         Application.Run(window);
         return 0;
     }

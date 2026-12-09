@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.4.14</p>
+<p id="current-version">Version 1.4.15</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -28,6 +28,11 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.15</h3>
+<ul>
+<li>With Minimise to the system tray enabled, minimising keeps receiver playback connected. Alt+F4 quits.</li>
+<li>Press Enter on the tray icon or launch the same installed copy to restore the existing window.</li>
+</ul>
 <h3>1.4.14</h3>
 <ul>
 <li>KiwiSDR receiver names display their actual characters and show their location once.</li>
@@ -217,7 +222,7 @@ dd { margin-bottom: .5rem; }
 </ul>
 <p>To change which player Shift+Enter opens, choose the default app for <code>.m3u8</code> in Windows Settings, Apps, Default apps. The Media player preference does not change this Windows setting.</p>
 <h2 id="preferences">Preferences</h2>
-<p>In General, enable <strong>Keep running in the system tray when closed</strong> to close the window while a receiver keeps playing. Choose <strong>Open StreamSift</strong> from the tray icon menu to bring the window back, or <strong>Exit</strong> to quit. With a keyboard, press Windows+B to reach the notification area.</p>
+<p>In General, enable <strong>Minimise to the system tray</strong> to move StreamSift off the taskbar and keep receiver playback connected. Press Windows+B to reach the notification area, select StreamSift, then press Enter to restore its window. The Application key opens the tray menu, which offers <strong>Open StreamSift</strong> and <strong>Exit</strong>. Launching the same installed copy also restores the window. Alt+F4 and the Close button quit StreamSift.</p>
 <p>Choose Options, Preferences or press Ctrl+,.</p>
 <p>When a website scan finds no results, Find Streams and Files tries the public radio directory and then the browser, if available. Use the Actions menu to choose one method, or press Escape to cancel the entire search.</p>
 <p>On the General tab, turn search sounds on or off. When sounds are enabled, the search sound plays at the start and repeats every two seconds while the search runs. Choose the playlist save folder under Playlists and Favourites. The default is <code>User\Playlists</code> beside StreamSift. The folder is created when you first open it from StreamSift or save a playlist there.</p>

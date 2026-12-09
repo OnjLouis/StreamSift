@@ -228,16 +228,11 @@ internal sealed partial class MainForm : AppearanceForm
             await CheckAtStartupAsync();
         };
         Activated += (_, _) => PresentStartupOffer();
+        Resize += (_, _) => UpdateTrayWindowState();
+        HandleCreated += (_, _) => UpdateTrayIcon();
+        HandleDestroyed += (_, _) => DisposeTrayIcon();
         FormClosing += (_, e) =>
         {
-            if (e.CloseReason == CloseReason.UserClosing && !exitRequested && trayIcon?.Visible == true)
-            {
-                e.Cancel = true;
-                RememberLastResults();
-                Hide();
-                return;
-            }
-            exitRequested = true;
             if (updateCheck != null) { updateCheck.Cancel(); e.Cancel = true; return; }
             if (waitForScanOnClose && scan != null)
             {
