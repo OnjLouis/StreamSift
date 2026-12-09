@@ -10,7 +10,7 @@ namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
-    private readonly FmdxCatalogue fmCatalogue = new();
+    private readonly ReceiverCatalogue fmCatalogue = new();
     private readonly Dictionary<Uri, (FmdxGuestAccess Access, DateTimeOffset Expires)> fmAccess = [];
     private readonly HashSet<Uri> fmChecks = [];
     private event Action? FmAccessChanged;
@@ -22,12 +22,13 @@ public sealed partial class MainActivity
     private const int FrequencyWheelSettleMilliseconds = 120;
 
     private FmdxGuestAccess GuestAccess(FmdxReceiver receiver) =>
+        receiver.Kiwi != null ? FmdxGuestAccess.Allowed :
         fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow
             ? cached.Access : FmdxGuestAccess.Unknown;
 
     private async Task CheckGuestAccess(FmdxReceiver receiver, CancellationToken token)
     {
-        if ((fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow) ||
+        if (receiver.Kiwi != null || (fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow) ||
             !fmChecks.Add(receiver.Address)) return;
         try
         {
@@ -53,7 +54,7 @@ public sealed partial class MainActivity
             if (FmdxReceiver.FromStation(playback.Current) is { } current && CanTune(current))
                 ShowTuneReceiver(current, homeTune);
         });
-        homeTune.ContentDescription = "Tune FM Receiver";
+        homeTune.ContentDescription = "Tune Receiver";
         homeTune.Visibility = ViewStates.Gone;
         FmAccessChanged += RefreshHomeTuneButton;
         return homeTune;
@@ -77,7 +78,8 @@ public sealed partial class MainActivity
     }
 
     private static bool CanPlayAudio(Station row) => !row.IsVideo &&
-        (row.Url.Scheme == Uri.UriSchemeHttps || PublicLiveRadio.CanUseHttp(row));
+        (row.LocalOnly ? FmdxReceiver.FromStation(row) != null :
+            row.Url.Scheme == Uri.UriSchemeHttps || PublicLiveRadio.CanUseHttp(row));
 
     private Dialog OpenFmPage(string title, View body, View returnFocus, out TextView heading, params View[] actions)
     {
@@ -133,9 +135,9 @@ public sealed partial class MainActivity
     {
         if (search != null || IsFinishing || IsDestroyed) return;
         var content = PanelContent();
-        var filter = new EditText(this) { Hint = "Filter FM receivers" };
+        var filter = new EditText(this) { Hint = "Name, location or type", ContentDescription = "Filter radio receivers" };
         filter.SetSingleLine(true);
-        var state = Text("Loading public FM receivers…");
+        var state = Text("Loading public radio receivers…");
         var list = new ListView(this);
         var options = ToolbarButton(Resource.Drawable.fm_filter, "Filter and Sort Receivers", () => { });
         var random = ToolbarButton(Resource.Drawable.fm_shuffle, "Play Random", () => { });
@@ -150,7 +152,7 @@ public sealed partial class MainActivity
         content.AddView(filter);
         content.AddView(state);
         content.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
-        var dialog = OpenFmPage("FM Receivers", content, returnFocus ?? genres, out _, options, random, now, tune);
+        var dialog = OpenFmPage("Radio Receivers", content, returnFocus ?? genres, out _, options, random, now, tune);
         void DismissFilterKeyboard()
         {
             if (!filter.HasFocus) return;
@@ -197,7 +199,7 @@ public sealed partial class MainActivity
             entries = rows.Select(receiver => receiver.ToStation()).ToArray();
             adapter.NotifyDataSetChanged();
             if (rows.Length > 0) list.SetSelection(Math.Clamp(previous, 0, rows.Length - 1));
-            state.Text = "No matching FM receivers.";
+            state.Text = "No matching radio receivers.";
             state.Visibility = rows.Length == 0 ? ViewStates.Visible : ViewStates.Gone;
             options.Enabled = catalogue.Length > 0;
             random.Enabled = rows.Length > 0;
@@ -239,8 +241,8 @@ public sealed partial class MainActivity
             {
                 if (checking || !showing) return;
                 var candidates = fmView.MatchesLocation(catalogue, filter.Text ?? "")
-                    .Where(receiver => !fmAccess.TryGetValue(receiver.Address, out var record) ||
-                        record.Expires <= DateTimeOffset.UtcNow)
+                    .Where(receiver => receiver.Kiwi == null && (!fmAccess.TryGetValue(receiver.Address, out var record) ||
+                        record.Expires <= DateTimeOffset.UtcNow))
                     .Take(GuestCheckBatch).ToArray();
                 if (candidates.Length == 0) { Announce("Tuning access is already checked for these receivers."); return; }
                 checking = true;
@@ -280,17 +282,19 @@ public sealed partial class MainActivity
         try
         {
             using var client = PublicNetwork.CreateClient();
-            catalogue = await fmCatalogue.GetAsync(client, load.Token);
+            var loaded = await fmCatalogue.GetAsync(client, load.Token);
+            catalogue = loaded.Rows;
             if (showing)
             {
                 Reload();
+                if (catalogue.Length == 0) state.Text = loaded.Status;
                 Reveal(lastPlayedReceiver, focus: true);
             }
         }
         catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or
             OperationCanceledException or System.Text.Json.JsonException)
         {
-            if (showing) state.Text = "Could not load public FM receivers. Go back and try again.";
+            if (showing) state.Text = "Could not load public radio receivers. Go back and try again.";
         }
     }
 
@@ -299,6 +303,10 @@ public sealed partial class MainActivity
         var body = PanelContent();
         var countries = FmReceiverView.Countries(catalogue);
         string CountryName() => countries.FirstOrDefault(item => item.Code == fmView.Country).Name ?? "All countries";
+        var types = FmReceiverView.ProviderChoices;
+        AddHeading(body, "Receiver Type");
+        AddOptions(types.Select(type => type.Label).ToArray(), Array.FindIndex(types, type => type.Value == fmView.Provider),
+            selected => fmView = fmView with { Provider = types[selected].Value });
         AddHeading(body, "Country");
         var country = Button(CountryName(), () => { });
         country.Click += (_, _) => ShowReceiverCountries(country, countries, selected =>
@@ -382,6 +390,11 @@ public sealed partial class MainActivity
     private void ShowTuneReceiver(FmdxReceiver receiver, View tuneButton)
     {
         if (!CanTune(receiver)) return;
+        if (receiver.Kiwi != null)
+        {
+            ShowKiwiTuning(receiver, tuneButton);
+            return;
+        }
         var content = PanelContent();
         var status = Text("Reading frequency…");
         var rds = Text("");
@@ -410,7 +423,7 @@ public sealed partial class MainActivity
                 MarginEnd = Dp(3)
             });
         }
-        var field = new EditText(this)
+        var field = new TuningFrequencyEntry(this)
         {
             Hint = "Frequency in megahertz",
             ImeOptions = ImeAction.Done,
@@ -532,7 +545,7 @@ public sealed partial class MainActivity
         }
         void UpdateFrequency(MobileReceiverTuning source)
         {
-            field.Text = renderedFrequency = source.Frequency.ToString("0.###");
+            field.ShowTunedValue(renderedFrequency = source.Frequency.ToString("0.###"));
         }
         void ReportFrequency(decimal frequency, bool announce)
         {
@@ -657,9 +670,37 @@ public sealed partial class MainActivity
         PlaybackChanged();
     }
 
+    private static bool IsEditorTextEvent(global::Android.Views.Accessibility.AccessibilityEvent? notification) =>
+        notification?.EventType is global::Android.Views.Accessibility.EventTypes.ViewTextChanged or
+            global::Android.Views.Accessibility.EventTypes.ViewTextSelectionChanged;
+
+    private sealed class TuningFrequencyEntry(Android.Content.Context context) : EditText(context)
+    {
+        private bool showingTunedValue;
+
+        internal void ShowTunedValue(string value)
+        {
+            if (Text == value) return;
+            // This edit mirrors the wheel. The wheel already exposes the new value.
+            showingTunedValue = true;
+            try { Text = value; }
+            finally { showingTunedValue = false; }
+        }
+
+        public override void SendAccessibilityEventUnchecked(global::Android.Views.Accessibility.AccessibilityEvent? notification)
+        {
+            if (!showingTunedValue || !IsEditorTextEvent(notification))
+                base.SendAccessibilityEventUnchecked(notification);
+        }
+    }
+
     private sealed class TunePicker : NumberPicker
     {
         private readonly string label;
+        private const int DragSpeechSettleMilliseconds = 150;
+        private Java.Lang.Runnable? announceSelection;
+        private EditText? formattedValue;
+        private bool dragged;
         internal Func<int, string> FormatValue { get; set; } = _ => "";
         internal event Action<int>? SelectionChanged;
 
@@ -671,15 +712,69 @@ public sealed partial class MainActivity
             DescendantFocusability = DescendantFocusability.BlockDescendants;
             WrapSelectorWheel = false;
             ValueChanged += (_, args) => SelectionUpdated(args.NewVal);
+            Scroll += (_, args) =>
+            {
+                if (args.ScrollState != NumberPickerScrollState.Idle)
+                {
+                    dragged = true;
+                    if (announceSelection != null) RemoveCallbacks(announceSelection);
+                    return;
+                }
+                if (!dragged) return;
+                dragged = false;
+                announceSelection ??= new Java.Lang.Runnable(() =>
+                {
+                    if (HasWindowFocus && Context?.GetSystemService(Android.Content.Context.AccessibilityService)
+                        is global::Android.Views.Accessibility.AccessibilityManager { IsTouchExplorationEnabled: true })
+                        AnnounceForAccessibility(FormatValue(Value));
+                });
+                PostDelayed(announceSelection, DragSpeechSettleMilliseconds);
+            };
         }
+
+        internal void FormatWheel()
+        {
+            SetFormatter(new WheelFormatter(this));
+            if (formattedValue == null)
+            {
+                for (int index = 0; index < ChildCount; index++)
+                {
+                    if (GetChildAt(index) is not EditText input) continue;
+                    // Keep the native centre label. NumberPicker's input filter otherwise strips units.
+                    input.SetFilters([]);
+                    formattedValue = input;
+                    break;
+                }
+            }
+            UpdateAccessibleValue();
+        }
+
+        private sealed class WheelFormatter(TunePicker picker) : Java.Lang.Object, IFormatter
+        {
+            public string Format(int value) => picker.FormatValue(value);
+        }
+
+        private string SpokenValue() => $"{FormatValue(Value)}, {Value - MinValue + 1} of {MaxValue - MinValue + 1}";
 
         // Expose the wheel as one adjustable control, including its name and the current value.
         public override AccessibilityNodeProvider? AccessibilityNodeProvider => null;
         public override void AddChildrenForAccessibility(IList<View>? children) { }
 
+        protected override bool DispatchHoverEvent(MotionEvent? motion)
+        {
+            if (motion == null) return false;
+            // NumberPicker's hover dispatcher assumes virtual children. This wheel exposes only the host view.
+            OnHoverEvent(motion);
+            return true;
+        }
+
+        public override bool OnRequestSendAccessibilityEvent(View? child, global::Android.Views.Accessibility.AccessibilityEvent? notification) =>
+            !IsEditorTextEvent(notification) && base.OnRequestSendAccessibilityEvent(child, notification);
+
         internal void UpdateAccessibleValue()
         {
-            string value = FormatValue(Value);
+            if (formattedValue != null) formattedValue.Text = FormatValue(Value);
+            string value = SpokenValue();
             if (OperatingSystem.IsAndroidVersionAtLeast(30))
             {
                 ContentDescription = label;

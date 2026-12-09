@@ -7,8 +7,8 @@
     <AssemblyName>StreamSift</AssemblyName>
     <ApplicationTitle>StreamSift</ApplicationTitle>
     <ApplicationId>me.onj.streamsift</ApplicationId>
-    <ApplicationDisplayVersion>1.4.12</ApplicationDisplayVersion>
-    <ApplicationVersion>46</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.13</ApplicationDisplayVersion>
+    <ApplicationVersion>58</ApplicationVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
@@ -28,7 +28,7 @@
     <Compile Include="../Windows/ResultView.cs" Link="ResultView.cs" />
     <Compile Include="../iOS/SessionStore.cs;../iOS/MobileFavouriteImporter.cs;../iOS/PublicMediaResponse.cs;../iOS/TrackDownload.cs;../iOS/PrivacyNotice.cs;../iOS/MobileAbout.cs" />
     <Compile Include="../iOS/PodcastFeedSubscription.cs" />
-    <Compile Include="../iOS/FmReceiverView.cs;../iOS/ReceiverFrequencyGrid.cs" />
+    <Compile Include="../iOS/FmReceiverView.cs;../iOS/ReceiverFrequencyGrid.cs;../iOS/KiwiTuning.cs" />
     <Compile Include="../iOS/TrackMetadata.cs;../iOS/PlaybackSpeed.cs;../iOS/ResultWebsite.cs;../iOS/LiveAudioStream.cs;../iOS/LiveRetry.cs;../iOS/PlaybackTimers.cs;../iOS/SearchHeartbeat.cs;../iOS/MobileReceiverTuning.cs" />
     <AndroidAsset Include="../iOS/NLayer-LICENSE.txt" Link="NLayer-LICENSE.txt" />
     <AndroidAsset Include="Media3-LICENSE.txt" />

@@ -1,0 +1,187 @@
+using System.Globalization;
+using System.Net.WebSockets;
+
+namespace StreamSift.Mobile;
+
+internal readonly struct KiwiFrequencyScale
+{
+    private readonly KiwiBand band;
+    private readonly decimal first;
+    private readonly decimal step;
+    private readonly int regularCount;
+    private readonly bool includeLower;
+    private readonly bool includeUpper;
+
+    internal KiwiFrequencyScale(KiwiBand band, decimal current, decimal stepKHz)
+    {
+        this.band = band;
+        step = stepKHz / 1000m;
+        current = Math.Clamp(current, band.Minimum, band.Maximum);
+        // Preserve the current frequency's offset when choosing a new step size.
+        first = band.Minimum + (current - band.Minimum) % step;
+        regularCount = (int)decimal.Floor((band.Maximum - first) / step) + 1;
+        includeLower = first > band.Minimum;
+        includeUpper = first + (regularCount - 1) * step < band.Maximum;
+    }
+
+    internal int Count => regularCount + (includeLower ? 1 : 0) + (includeUpper ? 1 : 0);
+
+    internal decimal FrequencyAt(int index)
+    {
+        index = Math.Clamp(index, 0, Count - 1);
+        if (includeLower && index == 0) return band.Minimum;
+        if (includeUpper && index == Count - 1) return band.Maximum;
+        return first + (index - (includeLower ? 1 : 0)) * step;
+    }
+
+    internal int IndexOf(decimal frequency)
+    {
+        if (frequency <= band.Minimum) return 0;
+        if (frequency >= band.Maximum) return Count - 1;
+        int regular = (int)decimal.Round((frequency - first) / step, 0, MidpointRounding.AwayFromZero);
+        return Math.Clamp(regular, 0, regularCount - 1) + (includeLower ? 1 : 0);
+    }
+}
+
+internal sealed class KiwiTuning(Func<KiwiAudio?> listening, Action changed, Action<string> announce, Action? tuned = null)
+{
+    internal static readonly decimal[] StepsKHz = [0.1m, 1m, 5m, 10m];
+    internal static readonly KiwiMode[] Modes = Enum.GetValues<KiwiMode>();
+    private KiwiAudio? session;
+    private KiwiFrequencyScale scale;
+    private CancellationTokenSource? worker;
+    private (decimal Frequency, KiwiMode Mode)? queued;
+    private bool attached;
+
+    internal int Step { get; private set; } = 1;
+    internal KiwiMode Mode { get; private set; }
+    internal decimal Frequency { get; private set; }
+    internal bool Available => session != null;
+    internal int GridRevision { get; private set; }
+    internal int FrequencyPositions => Available ? scale.Count : 1;
+    internal int FrequencyPosition => Available ? scale.IndexOf(Frequency) : 0;
+    internal string ReceiverStatus { get; private set; } = "Play this receiver to tune it.";
+    internal string FrequencyText => Available ? Number(Frequency) : "";
+    internal string FrequencyAt(int position) => $"{Number(scale.FrequencyAt(position))} MHz";
+    internal static string StepAt(int position) => $"{StepsKHz[position]} kHz";
+    internal static string ModeAt(int position) => Modes[position].ToString();
+
+    internal void Attach()
+    {
+        attached = true;
+        Refresh();
+    }
+
+    internal void Detach()
+    {
+        attached = false;
+        Refresh();
+    }
+
+    internal void Refresh()
+    {
+        var current = attached ? listening() : null;
+        if (!ReferenceEquals(session, current))
+        {
+            queued = null;
+            worker?.Cancel();
+            session = current;
+            ReceiverStatus = current?.Band.ToString() ?? "Play this receiver to tune it.";
+            if (current != null)
+            {
+                Frequency = current.Frequency;
+                Mode = current.Mode;
+                UpdateScale();
+            }
+        }
+        changed();
+    }
+
+    internal void SelectStep(int position)
+    {
+        Step = Math.Clamp(position, 0, StepsKHz.Length - 1);
+        UpdateScale();
+        changed();
+    }
+
+    internal void SelectFrequency(int position)
+    {
+        if (Available) Select(scale.FrequencyAt(position), Mode);
+    }
+
+    internal void SelectMode(int position) =>
+        Select(Frequency, Modes[Math.Clamp(position, 0, Modes.Length - 1)]);
+
+    internal bool EnterFrequency(string text)
+    {
+        if (session == null) return false;
+        if (!KiwiAudio.TryFrequency(text, session.Band, out decimal frequency))
+        {
+            announce($"Enter a frequency from {session.Band}.");
+            return false;
+        }
+
+        Select(frequency, Mode, centerScale: true);
+        return true;
+    }
+
+    private void UpdateScale()
+    {
+        if (session == null) return;
+        scale = new(session.Band, Frequency, StepsKHz[Step]);
+        GridRevision++;
+    }
+
+    private void Select(decimal frequency, KiwiMode mode, bool centerScale = false)
+    {
+        if (session == null || !ReferenceEquals(session, listening()) || (frequency == Frequency && mode == Mode)) return;
+        Frequency = frequency;
+        Mode = mode;
+        if (centerScale) UpdateScale();
+        queued = (frequency, mode);
+        changed();
+        if (worker == null && session is { } current) _ = SendAsync(current);
+    }
+
+    private async Task SendAsync(KiwiAudio current)
+    {
+        using var lifetime = new CancellationTokenSource();
+        worker = lifetime;
+        try
+        {
+            // Keep the latest request when several accessibility adjustments arrive during a write.
+            while (queued is { } target && !lifetime.IsCancellationRequested && ReferenceEquals(current, listening()))
+            {
+                queued = null;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                await current.TuneAsync(target.Frequency, target.Mode, deadline.Token);
+                if (attached && !lifetime.IsCancellationRequested && queued == null && ReferenceEquals(current, listening()))
+                    tuned?.Invoke();
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or WebSocketException or ObjectDisposedException or
+            InvalidDataException or OperationCanceledException)
+        {
+            if (attached && ReferenceEquals(current, listening()))
+            {
+                queued = null;
+                Frequency = current.Frequency;
+                Mode = current.Mode;
+                UpdateScale();
+                changed();
+                announce("The tuning request could not be sent.");
+            }
+        }
+        finally
+        {
+            worker = null;
+            if (!ReferenceEquals(session, listening()) && attached) Refresh();
+            if (queued != null && attached && session is { } next) _ = SendAsync(next);
+        }
+    }
+
+    private static string Number(decimal value) => value.ToString("0.######", CultureInfo.CurrentCulture);
+}
+

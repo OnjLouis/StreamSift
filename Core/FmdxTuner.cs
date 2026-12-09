@@ -104,7 +104,8 @@ public static class FmdxTuner
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(receiver.Address, "api"));
         request.Headers.CacheControl = new() { NoCache = true };
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        using var local = receiver.Local ? PublicNetwork.CreateLocalClient(receiver.Address) : null;
+        using var response = await (local ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         var data = await FmdxCatalogue.ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
         return JsonDocument.Parse(data);
     }
@@ -170,13 +171,10 @@ public static class FmdxTuner
     private static async Task SendCommandAsync(FmdxReceiver receiver, string command, Func<bool> isPlaying, CancellationToken token)
     {
         if (!isPlaying()) throw new InvalidDataException(PlayToTune);
-        using var transport = PublicNetwork.CreateWebSocketInvoker();
-        using var socket = new ClientWebSocket();
-        socket.Options.SetRequestHeader("Origin", receiver.Address.GetLeftPart(UriPartial.Authority));
-        await socket.ConnectAsync(FmdxAudio.SocketAddress(receiver, "text"), transport, token).ConfigureAwait(false);
+        using var connection = await FmdxConnection.OpenAsync(receiver, "text", token).ConfigureAwait(false);
         if (!isPlaying()) throw new InvalidDataException(PlayToTune);
         token.ThrowIfCancellationRequested();
-        await socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(),
+        await connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(),
             WebSocketMessageType.Text, true, token).ConfigureAwait(false);
     }
 

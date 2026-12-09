@@ -10,11 +10,13 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
     private static readonly TimeSpan RadioHeadStart = TimeSpan.FromMilliseconds(350);
 
     public Task<SearchRun> FindAsync(string input, SearchMethod first, bool fallback, CancellationToken cancel,
-        Action<SearchMethod, int>? starting = null, Action<Station>? verified = null)
+        Action<SearchMethod, int>? starting = null, Action<Station>? verified = null, bool allowBrowser = true)
     {
+        if (first == SearchMethod.Passive && LocalMedia.TryInput(input, out var local))
+            return LocalMedia.FindAsync(local, cancel);
         if (!PublicNetwork.TryInput(input, out var address)) throw new ArgumentException("Invalid public address.");
         var plain = ImplicitHttpAlternative(input, address);
-        return RunAsync(first, fallback, (method, token) => RunMethod(address, plain, method, token, verified), cancel, starting);
+        return RunAsync(first, fallback, (method, token) => RunMethod(address, plain, method, token, verified), cancel, starting, allowBrowser);
     }
 
     internal static Uri? ImplicitHttpAlternative(string input, Uri address)
@@ -44,6 +46,9 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
     internal static string StationText(string input)
     {
         input = input.Trim();
+        if (input.Length > 1 && input[0] == '#' && char.IsLetterOrDigit(input[1]) &&
+            input.Skip(1).All(c => char.IsLetterOrDigit(c) || c == '_'))
+            return input[1..].Replace('_', ' ').TrimEnd();
         // A bare filename is a station-name hint, not a website or a codec filter.
         int dot = input.IndexOf('.');
         if (dot > 0 && input[dot..].ToLowerInvariant() is ".mp3" or ".aac" or ".flac" or ".ogg" or ".opus" &&
@@ -57,7 +62,7 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
     {
         if (!CanSearchStation(name)) throw new ArgumentException("Invalid station name.");
         var directory = new DirectoryDiscovery(client, cacheDirectory);
-        if (RadioGenres.Match(name) is { } genre)
+        if (RadioGenres.Match(StationText(name)) is { } genre)
         {
             var genreResults = await directory
                 .FindByGenreAsync(genre.Name, genre.Tag, cancel, preferHttpsPlayback, verified).ConfigureAwait(false);
@@ -224,9 +229,11 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
 
     internal static async Task<SearchRun> RunAsync(SearchMethod first, bool fallback,
         Func<SearchMethod, CancellationToken, Task<SearchResult>> scan, CancellationToken cancel,
-        Action<SearchMethod, int>? starting = null)
+        Action<SearchMethod, int>? starting = null, bool allowBrowser = true)
     {
-        IEnumerable<SearchMethod> methods = fallback ? new[] { first }.Concat(FallbackOrder.Where(method => method != first)) : [first];
+        IEnumerable<SearchMethod> methods = fallback
+            ? new[] { first }.Concat(FallbackOrder.Where(method => method != first && (allowBrowser || method != SearchMethod.Browser)))
+            : [first];
         int attempts = 0, failed = 0, requests = 0, unavailable = 0;
         bool limitReached = false;
         SearchMethod last = first;

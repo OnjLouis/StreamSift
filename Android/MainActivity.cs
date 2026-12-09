@@ -34,7 +34,7 @@ public sealed partial class MainActivity : Activity
     private TextView status = null!;
     private ProgressBar searchIndicator = null!;
     private Button cancel = null!, filter = null!;
-    private ImageButton recent = null!, genres = null!, settings = null!, clearSearch = null!;
+    private ImageButton recent = null!, genres = null!, radioReceivers = null!, settings = null!, clearSearch = null!;
     private LinearLayout resultActions = null!;
     private Button previous = null!, playPause = null!, next = null!, nowPlaying = null!;
     private ListView list = null!;
@@ -187,15 +187,20 @@ public sealed partial class MainActivity : Activity
         var title = Text("StreamSift", 22);
         Heading(title);
         title.SetSingleLine(true);
+        title.SetAutoSizeTextTypeUniformWithConfiguration(12, 20, 1, (int)Android.Util.ComplexUnitType.Sp);
         title.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
         var toolbar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         toolbar.SetGravity(GravityFlags.CenterVertical);
-        toolbar.AddView(title, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
+        // Fit all six actions at their full touch size on compact phones.
+        if (Resources!.Configuration!.ScreenWidthDp >= 380)
+            toolbar.AddView(title, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
+        else toolbar.SetGravity(GravityFlags.Center);
         recent = ToolbarButton(Resource.Drawable.toolbar_history, "Searches and Podcasts", ShowHistory);
-        genres = ToolbarButton(Resource.Drawable.toolbar_genres, "Genres and FM", ShowGenres);
+        genres = ToolbarButton(Resource.Drawable.toolbar_genres, "Genres", ShowGenres);
+        radioReceivers = ToolbarButton(Resource.Drawable.toolbar_receivers, "Radio Receivers", () => ShowFmReceivers(radioReceivers));
         settings = ToolbarButton(Resource.Drawable.toolbar_settings, "Settings", ShowSettings);
         favouritesButton = ToolbarButton(Resource.Drawable.toolbar_favourites, "Favourites", ShowFavourites);
-        foreach (var control in new[] { recent, favouritesButton, genres, BuildTimersButton(), settings })
+        foreach (var control in new[] { recent, favouritesButton, genres, radioReceivers, BuildTimersButton(), settings })
             toolbar.AddView(control, new LinearLayout.LayoutParams(Dp(48), Dp(48)));
         root.AddView(toolbar);
         homeContent = Column();
@@ -305,7 +310,7 @@ public sealed partial class MainActivity : Activity
         bool searching = search != null;
         clearSearch.Visibility = !searching && address.Text?.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
         cancel.Visibility = searching ? ViewStates.Visible : ViewStates.Gone;
-        genres.Enabled = !searching;
+        genres.Enabled = radioReceivers.Enabled = !searching;
     }
 
     private void ClearSearchText()
@@ -391,7 +396,8 @@ public sealed partial class MainActivity : Activity
             ShowFmReceivers();
             return;
         }
-        bool byUrl = PublicNetwork.TryInput(input, out var url);
+        bool localReceiver = LocalMedia.TryInput(input, out var local);
+        bool byUrl = PublicNetwork.TryInput(input, out var url) || localReceiver;
         if (!byName && !byUrl)
         {
             status.Text = "Enter a public address, station name, call sign or podcast title.";
@@ -455,7 +461,10 @@ public sealed partial class MainActivity : Activity
                 : byName
                     ? (await sequence.FindStationAsync(input, operation.Token, preferHttpsPlayback: true,
                         includePodcasts: true, listPodcastShows: true, verified: verified, allowHttpRadio: true)).Result
-                    : await new Discovery(client).FindAsync(url, operation.Token, verified: verified), operation.Token);
+                    : localReceiver
+                        ? (await sequence.FindAsync(local.AbsoluteUri, SearchMethod.Passive, fallback: false, operation.Token)).Result
+                        : (await sequence.FindAsync(url.AbsoluteUri, SearchMethod.Passive, fallback: true, operation.Token,
+                            verified: verified, allowBrowser: false)).Result, operation.Token);
             acceptingResults = false;
             operation.Token.ThrowIfCancellationRequested();
             if (result.PodcastShows.Count != 0)

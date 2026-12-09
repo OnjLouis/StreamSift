@@ -18,6 +18,7 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
     private FmdxRelay? fmRelay;
     private const int FmMinimumBufferMs = 750, FmMaximumBufferMs = 1500;
     internal bool ReceivingFm => fmRelay?.IsPlaying == true;
+    internal KiwiAudio? PlayingKiwi => fmRelay?.PlayingKiwi;
     internal SpectrumInput Spectrum { get; } = new();
 
     internal LiveRadioPlayer(Context context, AndroidPlayback owner, float volume, bool fmReceiver)
@@ -49,11 +50,11 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
         if (FmdxReceiver.FromStation(station) is { } receiver)
         {
             fmRelay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
-                async token =>
+                receiver.Kiwi != null ? null : async token =>
                 {
                     using var client = PublicNetwork.CreateClient();
                     return await FmdxTuner.TitleAsync(client, receiver, token);
-                });
+                }, kiwi: receiver.Kiwi != null);
             address = fmRelay.Address;
             sourceFactory.PrivateRelay = address;
         }
@@ -61,6 +62,7 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
         var item = new MediaItem.Builder().SetUri(address.AbsoluteUri)!;
         hls = station.IsHls;
         if (hls) item.SetMimeType(MimeTypes.ApplicationM3u8);
+        else if (FmdxReceiver.FromStation(station)?.Kiwi != null) item.SetMimeType("audio/flac");
         player.SetMediaItem(item.Build()!);
         player.Prepare();
         player.Play();

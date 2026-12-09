@@ -21,8 +21,8 @@ public sealed partial class MainActivity
         private readonly ListView list;
         private readonly SwipeRefreshLayout refresh;
         private readonly TextView empty;
-        private readonly Button edit;
-        private readonly Button actions;
+        private readonly Button edit, tune;
+        private readonly ImageButton actions;
         private readonly Button deleteSelected;
         private readonly LinearLayout content;
         private readonly HashSet<string> collapsed = new(StringComparer.OrdinalIgnoreCase);
@@ -37,15 +37,20 @@ public sealed partial class MainActivity
             this.owner = owner;
             content = owner.PanelContent();
             var controls = new LinearLayout(owner) { Orientation = Orientation.Horizontal, BaselineAligned = false };
-            var nowPlaying = new Button(owner) { Text = "Now Playing" };
-            nowPlaying.SetAllCaps(false);
-            nowPlaying.SetMinHeight(owner.Dp(48));
+            var nowPlaying = owner.ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
             nowPlaying.Click += (_, _) => owner.ShowNowPlaying(nowPlaying);
+            tune = owner.Button("Tune", () =>
+            {
+                if (FmdxReceiver.FromStation(owner.playback.Current) is { } receiver)
+                    owner.ShowTuneReceiver(receiver, tune!);
+            });
+
             edit = owner.Button("Edit", ToggleEditing);
-            actions = owner.Button("Actions", OpenActions);
-            actions.ContentDescription = "Favourites Actions";
-            foreach (var control in new[] { actions, nowPlaying, edit })
-                controls.AddView(control, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, control == nowPlaying ? 1.35f : 1f));
+            actions = owner.ToolbarButton(Resource.Drawable.toolbar_more, "Favourites Actions", OpenActions);
+            foreach (View control in new View[] { actions, nowPlaying, tune, edit })
+                controls.AddView(control, control is ImageButton
+                    ? new LinearLayout.LayoutParams(owner.Dp(48), ViewGroup.LayoutParams.MatchParent)
+                    : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1));
             content.AddView(controls);
             empty = owner.Text("No favourites");
             content.AddView(empty);
@@ -71,8 +76,12 @@ public sealed partial class MainActivity
             var dialog = owner.OpenPanel("Favourites", content, owner.favouritesButton, scroll: false, closeTitle: "Close");
             owner.favouritesList = list;
             owner.refreshFavourites = Refresh;
+            owner.playback.Changed += UpdateTune;
+            owner.FmAccessChanged += UpdateTune;
             dialog.DismissEvent += (_, _) =>
             {
+                owner.playback.Changed -= UpdateTune;
+                owner.FmAccessChanged -= UpdateTune;
                 owner.favouritesList = null;
                 owner.refreshFavourites = null;
                 owner.editingFavourites = false;
@@ -88,7 +97,15 @@ public sealed partial class MainActivity
             empty.Visibility = rows.Length == 0 ? ViewStates.Visible : ViewStates.Gone;
             edit.Enabled = rows.Length != 0 || editing;
             UpdateDeleteButton();
+            UpdateTune();
             adapter.NotifyDataSetChanged();
+        }
+
+        private void UpdateTune()
+        {
+            var receiver = FmdxReceiver.FromStation(owner.playback.Current);
+            tune.Visibility = !editing && receiver != null ? ViewStates.Visible : ViewStates.Gone;
+            tune.Enabled = receiver != null && owner.CanTune(receiver);
         }
 
         private void ToggleEditing()
@@ -99,7 +116,7 @@ public sealed partial class MainActivity
             selected.Clear();
             edit.Text = editing ? "Done" : "Edit";
             edit.ContentDescription = editing ? "Done Editing" : "Edit";
-            actions.ContentDescription = editing ? "Edit Actions" : "Favourites Actions";
+            actions.TooltipText = actions.ContentDescription = editing ? "Edit Actions" : "Favourites Actions";
             Refresh();
         }
 

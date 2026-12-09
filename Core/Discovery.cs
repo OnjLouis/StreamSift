@@ -7,6 +7,8 @@ namespace StreamSift;
 public sealed record Station(string Name, Uri Url, string Format, int? Bitrate, Uri FoundOn, bool IsHls, int? Listeners = null,
     bool IsVideo = false, bool IsTrack = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LocalOnly { get; init; }
     public DateTime? DateModified { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? DateModifiedLabel => DateModified?.ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
@@ -468,6 +470,11 @@ public sealed class Discovery(HttpClient client)
                 address.Scheme == "https" && start.Query.Length == 0 && address.Query.Length == 0;
             var info = Extraction.Read(text, type, address, source, site ?? start, deadline.Token, allowFileIndex,
                 discoverPageMedia: observed == null && depth == 0 && (source.Url == start || source.Url == plain));
+            if (content.Length <= textCap && info.Receiver is { } receiver)
+            {
+                Add(receiver.Url, source, receiver.Name, receiver.Format, null, false);
+                return;
+            }
             if (info.FileIndex is FileIndex index)
             {
                 fileIndex = content.Length <= textCap ? index : index with { Truncated = true };

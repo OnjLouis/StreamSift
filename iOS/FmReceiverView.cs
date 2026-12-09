@@ -2,14 +2,17 @@ namespace StreamSift.Mobile;
 
 internal enum FmReceiverOrder { Name, NameDescending, Country, City, GuestTuning }
 
-internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order)
+internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order,
+    string? Provider = null)
 {
     private static readonly StringComparer NameComparer = StringComparer.CurrentCultureIgnoreCase;
 
     internal IEnumerable<FmdxReceiver> MatchesLocation(IEnumerable<FmdxReceiver> catalogue, string query)
     {
         string? country = Country;
-        return catalogue.Where(row => (country == null || row.Country == country) && row.Matches(query));
+        string? provider = Provider;
+        return catalogue.Where(row => (country == null || row.Country == country) &&
+            (provider == null || row.Provider == provider) && row.Matches(query));
     }
 
     internal FmdxReceiver[] Apply(IEnumerable<FmdxReceiver> catalogue, string query, Func<FmdxReceiver, FmdxGuestAccess> access)
@@ -31,6 +34,9 @@ internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess?
         };
         return ordered.ToArray();
     }
+
+    internal static readonly (string? Value, string Label)[] ProviderChoices =
+        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("KiwiSDR", "KiwiSDR")];
 
     internal static string CountryName(FmdxReceiver row) =>
         row.CountryName.Length > 0 ? row.CountryName : row.Country.Length > 0 ? row.Country : "Country not listed";

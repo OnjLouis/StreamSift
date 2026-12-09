@@ -47,6 +47,7 @@ internal sealed partial class AndroidPlayback
     internal SpectrumInput? Spectrum => layer2?.Spectrum ?? radio?.Spectrum ?? file?.Spectrum;
     internal TransportState State { get; private set; }
     internal bool Active => State is TransportState.Playing or TransportState.Buffering or TransportState.Reconnecting;
+    internal KiwiAudio? PlayingKiwi => State == TransportState.Playing ? radio?.PlayingKiwi : null;
     internal bool CanTuneFm(FmdxReceiver receiver) => State == TransportState.Playing &&
         Current?.Url == receiver.Address && radio?.ReceivingFm == true;
     internal string? StreamTitle { get; private set; }
@@ -100,14 +101,14 @@ internal sealed partial class AndroidPlayback
         index = match;
     }
 
-    internal async Task RestoreLegacyFmQueueAsync(FmdxCatalogue catalogue)
+    internal async Task RestoreLegacyFmQueueAsync(ReceiverCatalogue catalogue)
     {
         if (legacyFmQueue == null) return;
         using var client = PublicNetwork.CreateClient();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            var receivers = await catalogue.GetAsync(client, timeout.Token);
+            var receivers = (await catalogue.GetAsync(client, timeout.Token)).Rows;
             if (!ReferenceEquals(legacyFmQueue, queue) || Current is not { } current || favouritesQueue) return;
             int match = Array.FindIndex(receivers, receiver => receiver.Address == current.Url);
             if (match < 0) return;

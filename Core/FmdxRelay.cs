@@ -16,7 +16,9 @@ public sealed class FmdxRelay : IDisposable
     internal const int MetadataInterval = 16 * 1024;
     private readonly string name;
     private readonly Func<CancellationToken, Task<string?>>? readTitle;
-    private FmdxAudioStream? primed;
+    private ReceiverAudioStream? primed;
+    private volatile KiwiAudio? activeKiwi;
+    private readonly bool kiwi;
     private readonly Action<bool>? playbackChanged;
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop = new();
@@ -25,25 +27,27 @@ public sealed class FmdxRelay : IDisposable
     private bool audioStarted;
     private bool deliveringAudio;
 
-    public FmdxRelay(Func<CancellationToken, Task<FmdxAudioStream>> openAudio, Action failed,
+    public FmdxRelay(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed,
         string receiverName = "FM receiver", Func<CancellationToken, Task<string?>>? readTitle = null,
-        FmdxAudioStream? primed = null, Action<bool>? playbackChanged = null)
+        ReceiverAudioStream? primed = null, Action<bool>? playbackChanged = null, bool kiwi = false)
     {
         name = new string(receiverName.Where(c => !char.IsControl(c)).Take(120).ToArray()).Trim();
         if (name.Length == 0) name = "FM receiver";
         this.readTitle = readTitle;
         this.primed = primed;
         this.playbackChanged = playbackChanged;
+        this.kiwi = kiwi;
         listener.Start(backlog: 2);
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        Address = new Uri($"http://127.0.0.1:{port}/{Guid.NewGuid():N}/{Uri.EscapeDataString(name)}.mp3");
+        Address = new Uri($"http://127.0.0.1:{port}/{Guid.NewGuid():N}/{Uri.EscapeDataString(name)}.{(kiwi ? "flac" : "mp3")}");
         processing = RunAsync(openAudio, failed, stop.Token);
     }
 
     public Uri Address { get; }
     public bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
+    public KiwiAudio? PlayingKiwi => IsPlaying ? activeKiwi : null;
 
-    private async Task RunAsync(Func<CancellationToken, Task<FmdxAudioStream>> openAudio, Action failed, CancellationToken token)
+    private async Task RunAsync(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed, CancellationToken token)
     {
         try
         {
@@ -64,7 +68,7 @@ public sealed class FmdxRelay : IDisposable
         }
     }
 
-    private async Task<bool> ServeAsync(NetworkStream output, Func<CancellationToken, Task<FmdxAudioStream>> openAudio,
+    private async Task<bool> ServeAsync(NetworkStream output, Func<CancellationToken, Task<ReceiverAudioStream>> openAudio,
         Action failed, CancellationToken token)
     {
         PlayerRequest? playerRequest;
@@ -89,7 +93,7 @@ public sealed class FmdxRelay : IDisposable
 
         using var read = CancellationTokenSource.CreateLinkedTokenSource(token);
         read.CancelAfter(AudioWait);
-        FmdxAudioStream? audio = null;
+        ReceiverAudioStream? audio = null;
         var buffer = new byte[8192];
         int count;
         try
@@ -120,6 +124,7 @@ public sealed class FmdxRelay : IDisposable
         using (audio)
         using (var metadata = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
+            bool receiverEnded = false;
             try
             {
                 await output.WriteAsync(AudioResponse(playerRequest.Metadata), read.Token).ConfigureAwait(false);
@@ -158,6 +163,7 @@ public sealed class FmdxRelay : IDisposable
                     }
                     if (!deliveringAudio)
                     {
+                        activeKiwi = audio as KiwiAudio;
                         audioStarted = true;
                         Volatile.Write(ref deliveringAudio, true);
                         playbackChanged?.Invoke(true);
@@ -165,23 +171,28 @@ public sealed class FmdxRelay : IDisposable
                     read.CancelAfter(AudioWait);
                     count = await audio.ReadAsync(buffer, read.Token).ConfigureAwait(false);
                 }
+                receiverEnded = true;
             }
+            catch (InvalidDataException) { receiverEnded = true; }
             catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException) { }
             finally
             {
                 metadata.Cancel();
+                activeKiwi = null;
                 if (deliveringAudio)
                 {
                     Volatile.Write(ref deliveringAudio, false);
                     playbackChanged?.Invoke(false);
                 }
             }
+            // A Kiwi can end a listening slot due to the operator's policy or time limit.
+            if (kiwi && receiverEnded) return false;
         }
         return true;
     }
 
     private byte[] AudioResponse(bool metadata) => Encoding.Latin1.GetBytes(
-        $"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nCache-Control: no-store\r\nConnection: close\r\nicy-name: {name}\r\n" +
+        $"HTTP/1.1 200 OK\r\nContent-Type: {(kiwi ? "audio/flac" : "audio/mpeg")}\r\nCache-Control: no-store\r\nConnection: close\r\nicy-name: {name}\r\n" +
         (metadata ? $"icy-metaint: {MetadataInterval}\r\n" : "") + "\r\n");
 
     private static byte[] TitleBlock(string title)
@@ -230,7 +241,7 @@ public sealed class FmdxRelay : IDisposable
         bool correctHost = hosts.Length == 0 && request[2] == "HTTP/1.0" ||
             hosts.Length == 1 && hosts[0][5..].Trim() == Address.Authority;
         if (!correctHost) return null;
-        bool metadata = headers.Skip(1).Any(line => line.StartsWith("Icy-MetaData:", StringComparison.OrdinalIgnoreCase) &&
+        bool metadata = !kiwi && headers.Skip(1).Any(line => line.StartsWith("Icy-MetaData:", StringComparison.OrdinalIgnoreCase) &&
             line["Icy-MetaData:".Length..].Trim() == "1");
         return new(request[0] == "HEAD", metadata);
     }
