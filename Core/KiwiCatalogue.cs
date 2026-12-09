@@ -1,6 +1,7 @@
 #if NET7_0_OR_GREATER
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace StreamSift;
 
@@ -16,6 +17,8 @@ public sealed record KiwiBand(decimal Minimum, decimal Maximum)
 
 internal sealed class KiwiCatalogue
 {
+    private const int MaximumLabelLength = 180;
+    private const int UnicodeEscapeLength = 6;
     private static readonly Uri Directory = new("https://cdn.aethersdr.com/kiwi.json");
     private FmdxReceiver[]? cached;
     private DateTimeOffset expires;
@@ -50,8 +53,12 @@ internal sealed class KiwiCatalogue
                 range.GetArrayLength() != 2 || Int(range[0]) is not int low || Int(range[1]) is not int high ||
                 KiwiBand.FromHertz(low, high) is not { } band || Number(row, "freq_offset", 0) != 0)
                 continue;
-            string name = Text(row, "name", 180), location = Text(row, "loc", 180);
+            string name = Label(row, "name"), location = Label(row, "loc");
             if (name.Length == 0) continue;
+            int separator = name.LastIndexOf('|');
+            if (separator > 0 && location.Length != 0 &&
+                name.AsSpan(separator + 1).Trim().Equals(location, StringComparison.OrdinalIgnoreCase))
+                name = name[..separator].TrimEnd();
             receivers.TryAdd(address, new(name, location, "", "", address, band));
         }
         return receivers.Values.ToArray();
@@ -72,6 +79,24 @@ internal sealed class KiwiCatalogue
     private static string Text(JsonElement item, string key, int max) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String &&
         value.GetString() is { } text && text.Length <= max && !text.Any(char.IsControl) ? text.Trim() : "";
+
+    private static string Label(JsonElement item, string key)
+    {
+        var text = Text(item, key, MaximumLabelLength * UnicodeEscapeLength);
+        // Some directory labels contain literal JSON escapes after the first decode.
+        text = Regex.Replace(text, @"(?:\\u[0-9a-fA-F]{4})+", match =>
+        {
+            try
+            {
+                using var json = JsonDocument.Parse($"\"{match.Value}\"");
+                var decoded = json.RootElement.GetString();
+                if (decoded != null && !decoded.Any(char.IsControl)) return decoded;
+            }
+            catch (InvalidOperationException) { }
+            return match.Value;
+        }).Trim();
+        return text.Length <= MaximumLabelLength ? text : "";
+    }
 
     internal static bool TryFrequency(string text, KiwiBand band, out decimal mhz) =>
         (decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out mhz) ||
