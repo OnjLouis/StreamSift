@@ -81,6 +81,7 @@ struct Station: Codable, Equatable {
     var listeners: Int?
     var isVideo: Bool?
     var isHls: Bool?
+    var localOnly: Bool? = nil
     var isTrack: Bool?
     var dateModified: String?
     var dateModifiedLabel: String?
@@ -210,24 +211,32 @@ enum SearchMode: String, Codable {
 struct ScannerOutput {
     private static let maxBytes = 8 * 1024 * 1024
     private static let maxProgressLines = 2
+    private static let maxVerifiedRows = 600
     let fallback: Bool
+    var progressive = false
     private(set) var payload = Data()
     private(set) var invalid = false
     private var progressCount = 0
+    private var verifiedCount = 0
 
-    mutating func receive(_ data: Data) -> [SearchMode] {
+    mutating func receive(_ data: Data, onVerified: ((Station) -> Void)? = nil) -> [SearchMode] {
         guard !invalid, data.count <= Self.maxBytes - payload.count else { invalid = true; return [] }
         payload.append(data)
-        guard fallback else { return [] }
+        guard fallback || progressive else { return [] }
         var progress: [SearchMode] = []
         while let newline = payload.firstIndex(of: 10) {
             let line = String(decoding: payload[..<newline], as: UTF8.self).trimmingCharacters(in: .newlines)
-            guard progressCount < Self.maxProgressLines, let next = SearchMode(rawValue: line) else {
+            if progressive, line.hasPrefix("row:"), verifiedCount < Self.maxVerifiedRows,
+               let row = try? JSONDecoder().decode(Station.self, from: Data(line.dropFirst(4).utf8)) {
+                verifiedCount += 1
+                onVerified?(row)
+            } else if fallback, progressCount < Self.maxProgressLines, let next = SearchMode(rawValue: line) {
+                progressCount += 1
+                progress.append(next)
+            } else {
                 invalid = true
                 break
             }
-            progressCount += 1
-            progress.append(next)
             payload.removeSubrange(...newline)
         }
         return progress
@@ -237,7 +246,8 @@ struct ScannerOutput {
 final class ScanJob {
     private let process = Process()
 
-    func start(_ address: String, mode: SearchMode, fallback: Bool, recentSearches: [String], onFallback: @escaping (SearchMode) -> Void,
+    func start(_ address: String, mode: SearchMode, fallback: Bool, recentSearches: [String],
+               onVerified: ((Station) -> Void)? = nil, onFallback: @escaping (SearchMode) -> Void,
                completed: @escaping (Result<SearchResult, Error>) -> Void) throws {
         guard !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               address.utf16.count <= 4096, !address.contains("\0"), !address.contains(where: \.isNewline)
@@ -246,7 +256,7 @@ final class ScanJob {
         let output = Pipe()
         let input = Pipe()
         process.executableURL = scanner
-        process.arguments = [mode.rawValue] + (fallback ? ["--fallback"] : [])
+        process.arguments = [mode.rawValue] + (fallback ? ["--fallback"] : []) + (onVerified == nil ? [] : ["--progress"])
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         process.standardInput = input
@@ -262,11 +272,13 @@ final class ScanJob {
             throw error
         }
         DispatchQueue.global(qos: .userInitiated).async { [process] in
-            var reply = ScannerOutput(fallback: fallback)
+            var reply = ScannerOutput(fallback: fallback, progressive: onVerified != nil)
             while true {
                 let data = output.fileHandleForReading.availableData
                 if data.isEmpty { break }
-                for next in reply.receive(data) { DispatchQueue.main.async { onFallback(next) } }
+                for next in reply.receive(data, onVerified: { row in
+                    DispatchQueue.main.async { onVerified?(row) }
+                }) { DispatchQueue.main.async { onFallback(next) } }
             }
             process.waitUntilExit()
             let result = Result {
@@ -342,7 +354,8 @@ struct Preferences: Equatable {
     var appearance = AppearanceChoice.system
     var sounds = true
     var startupUpdates = true
-    var automaticFallback = false
+    var installUpdatesSilently = false
+    var closeToMenuBar = false
     var mediaPlayer = MediaPlayerChoice.automatic
     var customPlayerPath: String?
     var customFolder: String?
@@ -363,7 +376,8 @@ struct Preferences: Equatable {
         appearance = AppearanceChoice(rawValue: defaults.string(forKey: "Appearance") ?? "") ?? .system
         sounds = (defaults.object(forKey: "SearchSounds") as? Bool) ?? true
         startupUpdates = (defaults.object(forKey: "CheckUpdatesAtStartup") as? Bool) ?? true
-        automaticFallback = defaults.bool(forKey: "AutomaticFallback")
+        installUpdatesSilently = defaults.bool(forKey: "InstallUpdatesSilently")
+        closeToMenuBar = defaults.bool(forKey: "CloseToMenuBar")
         mediaPlayer = MediaPlayerChoice(rawValue: defaults.string(forKey: "MediaPlayer") ?? "") ?? .automatic
         customPlayerPath = StreamPreview.customPlayerPath(defaults.string(forKey: "CustomPlayerPath"))
         customFolder = Self.validFolder(defaults.string(forKey: "PlaylistFolder") ?? "")
@@ -373,7 +387,8 @@ struct Preferences: Equatable {
         defaults.set(appearance.rawValue, forKey: "Appearance")
         defaults.set(sounds, forKey: "SearchSounds")
         defaults.set(startupUpdates, forKey: "CheckUpdatesAtStartup")
-        defaults.set(automaticFallback, forKey: "AutomaticFallback")
+        defaults.set(installUpdatesSilently, forKey: "InstallUpdatesSilently")
+        defaults.set(closeToMenuBar, forKey: "CloseToMenuBar")
         defaults.set(mediaPlayer.rawValue, forKey: "MediaPlayer")
         defaults.set(customPlayerPath, forKey: "CustomPlayerPath")
         defaults.set(customFolder, forKey: "PlaylistFolder")

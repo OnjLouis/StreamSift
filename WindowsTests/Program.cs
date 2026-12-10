@@ -26,6 +26,8 @@ void Reject(Action test, string label)
     throw new InvalidOperationException(label);
 }
 
+await FmdxChecks.Run(Check);
+
 foreach (var resource in new[] { SearchSounds.SearchResource, SearchSounds.DoneResource, SearchSounds.FailureResource })
 {
     using var sound = typeof(SearchSounds).Assembly.GetManifestResourceStream(resource);
@@ -46,24 +48,25 @@ using (var sha = SHA256.Create())
 var prefsFolder = Path.Combine(directory, "prefs");
 Directory.CreateDirectory(prefsFolder);
 Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true, PlaylistFolder: null,
-        AutomaticFallback: false, MediaPlayer: PlayerChoice.Automatic } defaults &&
+        MediaPlayer: PlayerChoice.Automatic } defaults &&
     defaults.ExportFolder == Preferences.DefaultPlaylistFolder, "New install defaults.");
 File.WriteAllText(Path.Combine(prefsFolder, "SearchSounds.off"), "");
 Check(!Preferences.Load(prefsFolder).SearchSounds, "Prior muted build stays muted.");
 var exportFolder = Path.Combine(directory, "my playlists");
 File.WriteAllText(Path.Combine(prefsFolder, "Preferences.json"), """{"SearchSounds":true,"CheckUpdatesAtStartup":true}""");
-Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true, AutomaticFallback: false,
+Check(Preferences.Load(prefsFolder) is { SearchSounds: true, CheckUpdatesAtStartup: true,
         MediaPlayer: PlayerChoice.Automatic, Appearance: AppearanceMode.System },
-    "Older preferences retain Automatic playback, system appearance and opt-out of automatic search fallback.");
+    "Older preferences retain Automatic playback, and system appearance.");
 string prefsFile = Path.Combine(prefsFolder, "Preferences.json");
 File.WriteAllText(prefsFile, """{"SearchSounds":false,"CheckUpdatesAtStartup":false,"MediaPlayer":2}""");
-Check(!Preferences.Load(prefsFolder).CheckUpdatesAtStartup, "An explicit startup update opt-out stays off.");
+Check(Preferences.Load(prefsFolder) is { CheckUpdatesAtStartup: false, InstallUpdatesSilently: false },
+    "An explicit startup update opt-out stays off and existing settings do not opt in to silent updates.");
 Preferences.Load(prefsFolder).Save(prefsFolder);
 using (var saved = JsonDocument.Parse(File.ReadAllBytes(prefsFile)))
     Check(saved.RootElement.TryGetProperty("MediaPlayer", out var selectedPlayer) && selectedPlayer.GetInt32() == 2,
         "A specific media player survives reopening and saving Preferences.");
 File.WriteAllText(prefsFile, """{"SearchSounds":false,"AutomaticFallback":true,"MediaPlayer":99}""");
-Check(Preferences.Load(prefsFolder) is { SearchSounds: false, AutomaticFallback: true, MediaPlayer: PlayerChoice.Automatic },
+Check(Preferences.Load(prefsFolder) is { SearchSounds: false, MediaPlayer: PlayerChoice.Automatic },
     "An unknown player choice does not reset other preferences.");
 Check(Preferences.Load(prefsFolder).CheckUpdatesAtStartup, "Use the default when there is no stored update setting.");
 var savedPlayerPath = Path.Combine(directory, "Portable Player", "Player.exe");
@@ -73,7 +76,8 @@ using (var saved = JsonDocument.Parse(File.ReadAllBytes(prefsFile)))
     Check(saved.RootElement.GetProperty("MediaPlayer").GetInt32() == 4 &&
         saved.RootElement.TryGetProperty("CustomPlayerPath", out var path) && path.GetString() == savedPlayerPath,
         "A selected custom player survives saving even if the executable is currently unavailable.");
-var settings = new Preferences(true, true, exportFolder, AutomaticFallback: true, MediaPlayer: PlayerChoice.Vlc);
+var settings = new Preferences(true, true, exportFolder, MediaPlayer: PlayerChoice.Vlc,
+    InstallUpdatesSilently: true);
 settings.Save(prefsFolder);
 Check(Preferences.Load(prefsFolder).ShowToolbar, "The toolbar is visible by default.");
 Check(Preferences.Load(prefsFolder) == settings && !Directory.Exists(exportFolder), "Saved preferences override the old marker without creating the export folder.");
@@ -95,7 +99,7 @@ Check(WindowsAppearance.ResolveDark(AppearanceMode.System, highContrast: false, 
       Enum.GetValues<AppearanceMode>().All(appearance =>
           !WindowsAppearance.ResolveDark(appearance, highContrast: true, systemDark: true)),
     "Explicit choices and system dark mode resolve correctly, and high contrast takes precedence.");
-Check(StreamSift.Program.AboutText == $"{StreamSift.Program.Name} {StreamSift.Program.Version}\r\nDeveloped by Andre Louis with help from GPT Codex.",
+Check(StreamSift.Program.AboutText == $"{StreamSift.Program.Name} {StreamSift.Program.Version}\r\nDeveloped by Andre Louis with help from GPT Codex.\r\nArtwork by Alice Louis",
     "About announces the product, build version, and developer credit.");
 (settings with { SearchSounds = false }).Save(prefsFolder);
 Check(Preferences.Load(prefsFolder) == (settings with { SearchSounds = false }) &&
@@ -249,8 +253,9 @@ var vlcPath = Path.Combine(playerRoot, "VideoLAN", "VLC", "vlc.exe");
 var foobarPath = Path.Combine(playerRoot, "foobar2000", "foobar2000.exe");
 var fastPlayPath = Path.Combine(playerRoot, "FastPlay", "FastPlay.exe");
 var portableFoobar = Path.Combine(directory, "portable", "foobar2000.exe");
-var otherPlayer = Path.Combine(playerRoot, "wmplayer.exe");
-foreach (var exe in new[] { vlcPath, foobarPath, fastPlayPath, portableFoobar, otherPlayer })
+var otherPlayer = Path.Combine(playerRoot, "other.exe");
+var windowsMediaPath = Path.Combine(playerRoot, "Windows Media Player", "wmplayer.exe");
+foreach (var exe in new[] { vlcPath, foobarPath, fastPlayPath, portableFoobar, otherPlayer, windowsMediaPath })
 {
     Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
     File.WriteAllText(exe, "");
@@ -274,6 +279,33 @@ Check(StreamPreview.ResolvePlayer(PlayerChoice.Automatic, portableFoobar, [playe
     preferred == portableFoobar, "Automatic prefers a supported default, including portable players.");
 Check(StreamPreview.ResolvePlayer(PlayerChoice.Automatic, otherPlayer, [playerRoot]) is { ShellPlaylist: true, NeedsPlaylist: true },
     "Automatic uses the registered default playlist app even if it does not accept direct URL arguments.");
+var builtIn = StreamPreview.ResolvePlayer(PlayerChoice.WindowsMediaPlayer, portableFoobar, [playerRoot]);
+Check(builtIn is { ShellPlaylist: false } && builtIn.Executable == windowsMediaPath &&
+    builtIn.Name == "Windows Media Player (Legacy)" &&
+    StreamPreview.ResolvePlayer(PlayerChoice.WindowsMediaPlayer, portableFoobar, []) == null,
+    "The Windows Media Player preset finds the installed player and never falls back to a different app.");
+Check((int)PlayerChoice.Custom == 4 && (int)PlayerChoice.WindowsMediaPlayer != (int)PlayerChoice.Custom,
+    "The Windows Media Player preset does not change the value of an existing saved choice.");
+Check(StreamPreview.ResolvePlayer(PlayerChoice.Automatic, null, []) == null &&
+    StreamPreview.ResolvePlayer(PlayerChoice.Automatic, null, [Path.GetDirectoryName(playerRoot)!]) == null,
+    "The explicit Windows Media Player preset does not change automatic discovery.");
+var wmpTrack = track with { Url = new Uri("https://example.org/audio.mp3?a=1&b=2") };
+var windowsMediaCommand = StreamPreview.Command(builtIn!, station);
+Check(windowsMediaCommand.FileName == windowsMediaPath && !windowsMediaCommand.UseShellExecute &&
+    windowsMediaCommand.ArgumentList.SequenceEqual([station.Url.AbsoluteUri]),
+    "Single results open directly as one URL argument.");
+var asxFolder = Path.Combine(directory, "asx");
+var asx = FoobarHandoff.Stage(asxFolder, [wmpTrack, small], useAsx: true);
+var entries = File.ReadLines(asx).Where(line => line.Contains("<REF", StringComparison.Ordinal)).ToArray();
+Check(Path.GetExtension(asx) == ".asx" && entries.SequenceEqual([
+        $"  <ENTRY><REF HREF=\"{wmpTrack.Url.AbsoluteUri}\" /></ENTRY>",
+        $"  <ENTRY><REF HREF=\"{small.Url.AbsoluteUri}\" /></ENTRY>"]) &&
+    StreamPreview.Command(builtIn!, wmpTrack, asx).ArgumentList.SequenceEqual([asx]),
+    "Windows Media Player receives an ASX playlist with the original query separators and selected order.");
+Reject(() => StreamPreview.Command(builtIn!, wmpTrack, handoff), "Windows Media Player was given a temporary M3U8 playlist.");
+File.SetLastWriteTimeUtc(asx, DateTime.UtcNow.AddMinutes(-3));
+Check(FoobarHandoff.Prune(asxFolder, DateTime.UtcNow) == 0 && !File.Exists(asx),
+    "Expired Windows Media Player handoffs are cleaned up.");
 Check(StreamPreview.ResolvePlayer(PlayerChoice.Vlc, portableFoobar, [playerRoot]) is { Executable: var chosenVlc } && chosenVlc == vlcPath,
     "Explicit VLC ignores the Foobar2000 association.");
 Check(StreamPreview.ResolvePlayer(PlayerChoice.Foobar2000, vlcPath, [playerRoot]) is { Executable: var chosenFoobar } &&
@@ -359,9 +391,40 @@ var stableStream = new Uri("https://audio.example/listen");
 var directoryStation = new Station("Directory station", stableStream, "MP3", null,
     new Uri("https://radio.example/stations?token=fixture"), false);
 var savedFavourites = new FavouriteStore(prefsFolder);
+Check(savedFavourites.FolderForPlaylistsAndFavourites(exportFolder) == exportFolder,
+    "The existing playlist folder is used when no favourites folder has been chosen.");
+var sharedFolder = Path.Combine(prefsFolder, "Shared folder");
+var savedCheckpoint = new SharedFavouriteCheckpoint(Guid.NewGuid(), "fixture");
+savedFavourites.SetSharedFolder(new(sharedFolder, savedCheckpoint));
+var reopenedFavourites = new FavouriteStore(prefsFolder);
+Check(reopenedFavourites.FolderForPlaylistsAndFavourites(exportFolder) == sharedFolder &&
+    reopenedFavourites.SharedFolder?.Checkpoint == savedCheckpoint && !Directory.Exists(sharedFolder),
+    "The existing sync folder takes precedence and its checkpoint is preserved without moving any files.");
 Check(savedFavourites.Toggle(directoryStation) && new FavouriteStore(prefsFolder).Items is
     [{ FoundOn: var savedAddress }] && savedAddress == stableStream,
     "Favourites save a stable playable link when the directory address is temporary.");
+var httpAddress = new Uri("http://audio.example/desktop-only");
+var desktopOnly = directoryStation with { Name = "Desktop only", Url = httpAddress, FoundOn = httpAddress };
+Check(savedFavourites.Merge([directoryStation, desktopOnly], "Playlist") == 2 &&
+    savedFavourites.InGroup("Playlist").Length == 2, "A playlist keeps its own membership.");
+savedFavourites.ApplyShared([new SharedFavouriteGroup("Playlist", [directoryStation])]);
+Check(new FavouriteStore(prefsFolder).InGroup("Playlist").Select(row => row.Url).SequenceEqual([stableStream, httpAddress]),
+    "Pulling shared favourites preserves desktop-only HTTP favourites.");
+Check(savedFavourites.Merge([directoryStation], "") == 1 &&
+    savedFavourites.RemoveGroup("playlist") && !savedFavourites.RemoveGroup("playlist") &&
+    new FavouriteStore(prefsFolder).Groups is [{ Key: "" }] &&
+    new FavouriteStore(prefsFolder).Items.Select(row => row.Url).SequenceEqual([stableStream]),
+    "Deleting one playlist persists the removal and leaves shared entries in other playlists.");
+Check(savedFavourites.Merge([directoryStation, desktopOnly], "Imported") == 2 &&
+    savedFavourites.Merge([desktopOnly]) == 1 &&
+    savedFavourites.Remove([stableStream, httpAddress], "") &&
+    new FavouriteStore(prefsFolder).Groups is [{ Key: "Imported" }] &&
+    savedFavourites.InGroup("Imported").Select(row => row.Url).SequenceEqual([stableStream, httpAddress]),
+    "Bulk removal from Saved in StreamSift preserves copies in imported playlists.");
+Check(savedFavourites.Remove([stableStream, httpAddress], null) &&
+    new FavouriteStore(prefsFolder).Items.Length == 0 &&
+    !savedFavourites.Remove([stableStream], null),
+    "Bulk removal from All Favourites persists across playlists and can safely be repeated.");
 var assets = new Dictionary<string, byte[]>
 {
     [asset] = File.ReadAllBytes(zip), [asset + ".json"] = signed.ManifestBytes,

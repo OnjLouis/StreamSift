@@ -1,0 +1,480 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using StreamSift;
+
+internal static class FmdxChecks
+{
+    internal static async Task Run(Action<bool, string> check)
+    {
+        CheckKiwi(check);
+        await CheckOpenWebRxAsync(check);
+        var countries = FmdxCatalogue.Read("""
+            {"dataset":[
+                {"status":1,"name":"Bangor","country":"ie","countryName":"United Kingdom of Great Britain and Northern Ireland","url":"https://bangor.example.org/"},
+                {"status":1,"name":"Cheltenham","country":"gb","countryName":"United Kingdom of Great Britain and Northern Ireland (the)","url":"https://cheltenham.example.org/"},
+                {"status":1,"name":"Dublin","country":"ie","countryName":"Ireland","url":"https://dublin.example.org/"}
+            ]}
+            """u8.ToArray());
+        check(FmReceiverView.Countries(countries).SequenceEqual(new[] { ("IE", "Ireland"), ("GB", "United Kingdom") }) &&
+            new FmReceiverView("GB", null, FmReceiverOrder.Name).MatchesLocation(countries, "").Count() == 2,
+            "The long United Kingdom label and conflicting upstream country code yield one country filter.");
+        var receivers = FmdxCatalogue.Read("""
+            {"dataset":[
+              {"status":1,"name":" Hörne Receiver ","city":"Winchester","country":"gb","countryName":"United Kingdom","url":"https://dx.example.org/receiver"},
+              {"status":1,"name":"Duplicate","url":"https://dx.example.org/receiver/"},
+              {"status":2,"name":"Locked","url":"https://locked.example.org/"},
+              {"status":0,"name":"Offline","url":"https://offline.example.org/"},
+              {"status":1,"name":"Unsafe","url":"https://192.168.1.5/"},
+              {"status":1,"name":"HTTP","url":"http://dx.example.org/"},
+              {"status":1,"name":"Token","url":"https://dx.example.org/?key=value"},
+              {"status":1,"name":"Bad","url":"https://bad.example.org/","city":7}
+            ]}
+            """u8.ToArray());
+        check(receivers.Length == 2, "FMDX keeps distinct public HTTPS receivers and rejects locked, offline and unsafe entries.");
+        var chosen = receivers.Single(receiver => receiver.City == "Winchester");
+        var imported = FavouritePlaylist.Parse(FavouritePlaylist.Export([chosen.ToStation()])).Stations.Single();
+        check(FmdxReceiver.FromStation(imported) is { } restored && restored.Address == chosen.Address &&
+            restored.Name == chosen.Name && FmdxReceiver.FromStation(imported with { IsTrack = true }) == null,
+            "An FM favourite round-trips through a playlist as a receiver rather than a direct audio address.");
+        check(chosen.ToString() == "Hörne Receiver, Winchester, GB" &&
+            chosen.Address.AbsolutePath == "/receiver/" && chosen.Matches("horne gb") &&
+            chosen.Matches("United Kingdom") && !chosen.Matches("London"),
+            "FMDX receiver text, subpath and accent-insensitive search.");
+        check(FmdxTuner.TryFrequency("99.95", out var frequency) && FmdxTuner.TuneCommand(frequency) == "T99950" &&
+            !FmdxTuner.TryFrequency("99.9999", out _) && !FmdxTuner.TryFrequency("109.9", out _) &&
+            !FmdxTuner.TryFrequency("99.9\nwL0", out _),
+            "FMDX tuning uses a single bounded FM frequency in integer kilohertz.");
+        using var open = new HttpClient(new ReceiverPage(locked: false));
+        check(!await FmdxTuner.VerifyGuestControlsAsync(open, chosen, CancellationToken.None),
+            "An ordinary guest tune control does not imply support for forced mono.");
+        using var locked = new HttpClient(new ReceiverPage(locked: true));
+        var rejected = false;
+        try { await FmdxTuner.VerifyGuestControlsAsync(locked, chosen, CancellationToken.None); }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected, "FMDX tuning honours a receiver's visible lock.");
+        bool inactiveTuneRejected = false;
+        try { await FmdxTuner.TuneAsync(locked, chosen, 99.9m, () => false, CancellationToken.None); }
+        catch (InvalidDataException error) { inactiveTuneRejected = error.Message == FmdxTuner.PlayToTune; }
+        check(inactiveTuneRejected, "FMDX tuning rejects an inactive relay before checking the receiver.");
+
+        await CheckForcedMonoAsync(check, chosen);
+
+        int opened = 0;
+        byte[] audio = [0xff, 0xfb, 0x90, 0x64];
+        using var relay = new FmdxRelay(_ =>
+        {
+            Interlocked.Increment(ref opened);
+            byte[] frames = [0x82, 0x04, .. audio, 0x88, 0x02, 0x03, 0xe8];
+            return Task.FromResult<ReceiverAudioStream>(new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(frames),
+                isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero)));
+        }, () => throw new InvalidOperationException("The synthetic audio source should open."));
+        using var player = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
+        using var head = await player.SendAsync(new HttpRequestMessage(HttpMethod.Head, relay.Address));
+        using var invalid = await player.GetAsync(new Uri(relay.Address, "/other.mp3"));
+        check(head.Content.Headers.ContentType?.MediaType == "audio/mpeg" && invalid.StatusCode == HttpStatusCode.NotFound &&
+            Volatile.Read(ref opened) == 0, "Receiver relay authenticates the path and HEAD does not open audio.");
+        var downloaded = await player.GetByteArrayAsync(relay.Address);
+        check(downloaded.SequenceEqual(audio) && Volatile.Read(ref opened) == 1, "Receiver relay writes WebSocket binary data as HTTP audio.");
+        var launch = StreamPreview.ReceiverCommand(new StreamPreview.Player("foobar2000.exe", PlayerChoice.Foobar2000), relay);
+        check(relay.Address.IsLoopback && !launch.UseShellExecute &&
+            launch.ArgumentList.SequenceEqual(new[] { "/immediate", relay.Address.AbsoluteUri }),
+            "Foobar receives the temporary loopback stream through the standard argument list.");
+
+        int length = FmdxRelay.MetadataInterval + 16;
+        byte[] incoming = [0x82, 0x7e, (byte)(length >> 8), (byte)(length & 255),
+            .. new byte[length], 0x88, 0x02, 0x03, 0xe8];
+        var buffered = new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(incoming),
+            isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero));
+        await buffered.PrimeAsync(CancellationToken.None);
+        var playback = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+        using var titledRelay = new FmdxRelay(_ => throw new InvalidOperationException("A primed socket should be reused."),
+            () => throw new InvalidOperationException("The synthetic audio source should open."),
+            "Cheltenham FM", _ => Task.FromResult<string?>("Radio name — Current title"), buffered, playback.Enqueue);
+        check(!titledRelay.IsPlaying && playback.IsEmpty, "Buffering does not report playback before the player requests audio.");
+        using var wantsMetadata = new HttpRequestMessage(HttpMethod.Get, titledRelay.Address);
+        wantsMetadata.Headers.TryAddWithoutValidation("Icy-MetaData", "1");
+        using var named = await player.SendAsync(wantsMetadata);
+        var frames = await named.Content.ReadAsByteArrayAsync();
+        int start = FmdxRelay.MetadataInterval;
+        int titleLength = frames[start] * 16;
+        var title = System.Text.Encoding.UTF8.GetString(frames, start + 1, titleLength).TrimEnd('\0');
+        check(named.Headers.GetValues("icy-name").Single() == "Cheltenham FM" &&
+            named.Headers.GetValues("icy-metaint").Single() == FmdxRelay.MetadataInterval.ToString() &&
+            title == "StreamTitle='Radio name — Current title';" &&
+            frames.Length == start + 1 + titleLength + 16,
+            "FMDX delivers the primed audio, receiver name and negotiated ICY title without losing audio bytes.");
+        check(playback.SequenceEqual(new[] { true, false }) && !titledRelay.IsPlaying,
+            "FMDX enables tuning only between the first audio write and the end of delivery.");
+
+        await CheckHttpsUpgradeAsync(check);
+    }
+
+    private static async Task CheckOpenWebRxAsync(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var address = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/rx/");
+        Task server = ServeAsync();
+        using var searchClient = PublicNetwork.CreateClient();
+        var results = await new SearchSequence(searchClient).FindAsync(address.AbsoluteUri, SearchMethod.Passive, false, token);
+        var receiver = FmdxReceiver.FromStation(results.Result.Stations.Single());
+        check(receiver is { OpenWebRx: true, Local: true, HasSessionTuning: true } && receiver.Address == address,
+            "An explicit local OpenWebRX page is recognised as a receiver.");
+        using var audio = await FmdxAudio.OpenAsync(receiver!, token);
+        var tuning = (OpenWebRxAudio)audio;
+        check(tuning.Band == new KiwiBand(99.5m, 100.5m) && tuning.Frequency == 100m &&
+            tuning.Mode == KiwiMode.WFM && tuning.SupportedModes.Contains(KiwiMode.NFM),
+            "OpenWebRX uses the receiver's active band, frequency and mode.");
+        check(tuning.SignalDbm == -83 &&
+            tuning.Controls.Decoders is [{ Key: "rtty170", Usb: true, Lsb: false }],
+            "OpenWebRX reads signal strength and exposes only advertised, supported text decoders.");
+        byte[] output = new byte[4096];
+        int header = await audio.ReadAsync(output, token);
+        int frame = await audio.ReadAsync(output.AsMemory(header), token);
+        check(output.AsSpan(0, 4).SequenceEqual("fLaC"u8) && frame > 1024 && output[header] == 0xff &&
+            output.AsSpan(header + 7, 4).SequenceEqual(new byte[] { 0, 101, 0, 102 }),
+            "The receiver's compressed audio becomes a playable FLAC stream.");
+        await tuning.TuneAsync(100.1m, KiwiMode.NFM, token);
+        await tuning.SetBandwidthAsync(true, token);
+        check(tuning.Controls.Options.NarrowFilter && tuning.Frequency == 100.1m && tuning.Mode == KiwiMode.NFM,
+            "Narrowing immediately changes the filter while retaining the selected frequency and mode.");
+        try
+        {
+            await tuning.TuneAsync(100.6m, KiwiMode.AM, token);
+            check(false, "OpenWebRX rejects frequencies outside the active band.");
+        }
+        catch (InvalidDataException)
+        {
+            check(tuning.Frequency == 100.1m, "OpenWebRX rejects frequencies outside the active band.");
+        }
+        await tuning.TuneAsync(100.1m, KiwiMode.USB, token);
+        await tuning.ConfigureListeningAsync(-100, "rtty170", 1200, token);
+        for (int i = 0; i < 6 && tuning.Controls.ReadTranscript(-1).Text != "CQ TEST\n"; i++)
+            await audio.ReadAsync(output, token);
+        check(tuning.Controls.ReadTranscript(-1).Text == "CQ TEST\n",
+            "Receive plain text alongside audio, ignoring structured data and terminal control characters.");
+        await tuning.ConfigureListeningAsync(-100, null, 1200, token);
+        check(tuning.Controls.Options.NarrowFilter, "Applying other listening options preserves the live bandwidth selection.");
+        await tuning.SetBandwidthAsync(false, token);
+        check(tuning.Controls.Options is { NarrowFilter: false, SquelchDbm: -100, Decoder: null, ToneHz: 1200 },
+            "Restoring standard bandwidth preserves the applied listening settings.");
+        await server;
+
+        async Task ServeAsync()
+        {
+            const string html = """
+                <title>Fixture receiver</title><div id="openwebrx-frequency-container"></div>
+                <script src="compiled/receiver.js"></script>
+                """;
+            for (int request = 0; request < 3; request++)
+            {
+                using var peer = await listener.AcceptTcpClientAsync(token);
+                using var stream = peer.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                string? first = await reader.ReadLineAsync().WaitAsync(token);
+                string? key = null;
+                for (string? line; !string.IsNullOrEmpty(line = await reader.ReadLineAsync().WaitAsync(token));)
+                    if (line.StartsWith("Sec-WebSocket-Key: ", StringComparison.OrdinalIgnoreCase))
+                        key = line.Split(':', 2)[1].Trim();
+                if (request < 2)
+                {
+                    check(first == "GET /rx/ HTTP/1.1", "OpenWebRX preserves the receiver's subpath.");
+                    await WriteAsync($"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {html.Length}\r\nConnection: close\r\n\r\n" + html);
+                    continue;
+                }
+                check(first == "GET /rx/ws/ HTTP/1.1" && key != null, "OpenWebRX upgrades the receiver's own WebSocket.");
+                string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                await WriteAsync("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
+                    $"Sec-WebSocket-Accept: {accept}\r\n\r\n");
+                using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.Zero);
+                byte[] command = new byte[1024];
+                check((await ReceiveAsync()).StartsWith("SERVER DE CLIENT", StringComparison.Ordinal) &&
+                    (await ReceiveAsync()).Contains("\"type\":\"connectionproperties\"", StringComparison.Ordinal),
+                    "OpenWebRX starts an ordinary guest listening session.");
+                await SendAsync("CLIENT DE SERVER server=openwebrx");
+                await SendAsync("""{"type":"config","value":{"audio_compression":"adpcm"}}""");
+                await SendAsync("""{"type":"config","value":{"center_freq":100000000,"samp_rate":1000000,"start_mod":"wfm","start_offset_freq":0}}""");
+                await SendAsync("""
+                    {"type":"modes","value":[
+                        {"type":"digimode","modulation":"rtty170","underlying":["usb"]},
+                        {"type":"digimode","modulation":"ft8","underlying":["usb"]},
+                        {"type":"analog","modulation":"cwdecoder","underlying":["usb"]}
+                    ]}
+                    """);
+                await SendAsync("""{"type":"smeter","value":-82.7}""");
+                check((await ReceiveAsync()).Contains("\"mod\":\"wfm\"", StringComparison.Ordinal) &&
+                    (await ReceiveAsync()).Contains("\"action\":\"start\"", StringComparison.Ordinal),
+                    "OpenWebRX starts the active profile's audio without changing the SDR or its profile.");
+                byte[] packet = [4, .. "SYNC"u8.ToArray(), 0, 0, 100, 0, .. Enumerable.Repeat((byte)0x11, 1001)];
+                await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
+                string tune = await ReceiveAsync();
+                check(tune.Contains("\"type\":\"dspcontrol\"", StringComparison.Ordinal) &&
+                    tune.Contains("\"offset_freq\":100000", StringComparison.Ordinal) &&
+                    tune.Contains("\"mod\":\"nfm\"", StringComparison.Ordinal),
+                    "OpenWebRX tuning changes only the listening session's offset and demodulation.");
+                string narrow = await ReceiveAsync();
+                check(narrow.Contains("\"low_cut\":-3000", StringComparison.Ordinal) &&
+                    narrow.Contains("\"high_cut\":3000", StringComparison.Ordinal),
+                    "The live bandwidth toggle sends a narrower passband immediately.");
+                check((await ReceiveAsync()).Contains("\"mod\":\"usb\"", StringComparison.Ordinal),
+                    "OpenWebRX uses USB for the fixture's advertised RTTY decoder.");
+                string decoder = await ReceiveAsync();
+                check(decoder.Contains("\"secondary_mod\":\"rtty170\"", StringComparison.Ordinal) &&
+                    decoder.Contains("\"secondary_offset_freq\":1200", StringComparison.Ordinal),
+                    "OpenWebRX sends the advertised decoder ID and audio tone to the active session.");
+                await SendAsync("""{"type":"secondary_demod","value":{"mode":"FT8","message":"ignore"}}""");
+                await SendAsync("""{"type":"secondary_demod","value":"CQ \u001bTEST\n"}""");
+                await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
+                check((await ReceiveAsync()).Contains("\"secondary_mod\":false", StringComparison.Ordinal),
+                    "OpenWebRX turns the secondary decoder off while retaining audio.");
+                string standard = await ReceiveAsync();
+                check(standard.Contains("\"low_cut\":300", StringComparison.Ordinal) &&
+                    standard.Contains("\"high_cut\":2700", StringComparison.Ordinal) &&
+                    standard.Contains("\"squelch_level\":-100", StringComparison.Ordinal),
+                    "Restoring the standard passband retains the applied squelch level.");
+
+                async Task<string> ReceiveAsync() => Encoding.UTF8.GetString(command, 0,
+                    (await socket.ReceiveAsync(command.AsMemory(), token)).Count);
+                ValueTask SendAsync(string message) =>
+                    socket.SendAsync(Encoding.UTF8.GetBytes(message).AsMemory(), WebSocketMessageType.Text, true, token);
+                ValueTask WriteAsync(string message) => stream.WriteAsync(Encoding.ASCII.GetBytes(message).AsMemory(), token);
+            }
+        }
+    }
+
+    private static void CheckKiwi(Action<bool, string> check)
+    {
+        var receivers = KiwiCatalogue.Read("""
+            {"schema":1,"receivers":[
+                {"status":"active","url":"http://sdr.example.org:8073","name":"Test Kiwi","loc":"Lincoln, UK","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},
+                {"status":"active","url":"http://denied.example.org","name":"Denied","bands":[0,30000000],"ext_api":0,"offline":false,"flagged":false},
+                {"status":"active","url":"http://unknown.example.org","name":"Unknown","bands":[0,30000000],"offline":false,"flagged":false},
+                {"status":"active","url":"http://flagged.example.org","name":"Flagged","bands":[0,30000000],"ext_api":2,"offline":false,"flagged":true},
+                {"status":"active","url":"http://127.0.0.1:8073","name":"Local","bands":[0,30000000],"ext_api":2,"offline":false,"flagged":false},
+                {"status":"active","url":"http://offline.example.org","name":"Offline","bands":[0,30000000],"ext_api":2,"offline":true,"flagged":false}
+            ]}
+            """u8.ToArray());
+        var kiwi = receivers.Single();
+        FmdxReceiver fm = new("Test FM", "Lincoln", "GB", "United Kingdom", new Uri("https://fm.example.org/"));
+        var web = new FmdxReceiver("Test OpenWebRX", "", "", "", new Uri("https://web.example.org/"), OpenWebRx: true);
+        FmdxReceiver[] combined = [fm, kiwi, web];
+        check(FmReceiverView.Providers(combined).SequenceEqual(new[] { "FM-DX", "KiwiSDR", OpenWebRxPage.Provider }) &&
+            new FmReceiverView(null, null, FmReceiverOrder.Name, OpenWebRxPage.Provider)
+                .Apply(combined, "", _ => FmdxGuestAccess.Allowed).SequenceEqual(new[] { web }) &&
+            new FmReceiverView(null, null, FmReceiverOrder.Name, "KiwiSDR").Apply(combined, "Lincoln", _ => FmdxGuestAccess.Allowed)
+                .SequenceEqual(new[] { kiwi }) &&
+            new FmReceiverView("GB", null, FmReceiverOrder.Name, "FM-DX").Apply(combined, "Lincoln", _ => FmdxGuestAccess.Allowed)
+                .SequenceEqual(new[] { fm }), "Receiver type composes with the query and country filters.");
+        check(kiwi.Provider == "KiwiSDR" && kiwi.Matches("kiwisdr lincoln") && kiwi.Kiwi == new KiwiBand(0.001m, 30m),
+            "The catalogue offers only safe, available, API-permitted KiwiSDRs and exposes their name, location and band to the shared search.");
+        var labelled = KiwiCatalogue.Read("""
+            {"schema":1,"receivers":[
+                {"status":"active","url":"http://napier.example.org","name":"\\u26f0\\ufe0f Приём! \\ud83d\\udc11 | Napier, New Zealand \\ud83c\\uddf3\\ud83c\\uddff","loc":"Napier, New Zealand 🇳🇿","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},
+                {"status":"active","url":"http://another.example.org","name":"Café SDR | Headless","loc":"Napier","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},
+                {"status":"active","url":"http://literal.example.org","name":"Test \\u000a \\ud800","loc":"Napier","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false}
+            ]}
+            """u8.ToArray());
+        check(labelled[0].ToString() == "⛰️ Приём! 🐑, Napier, New Zealand 🇳🇿, KiwiSDR, 0.001 to 30 MHz" &&
+            labelled[0].Matches("приём napier"), "KiwiSDR decodes escaped receiver labels and shows the location once.");
+        check(labelled[1].Name == "Café SDR | Headless" && labelled[2].Name == """Test \u000a \ud800""",
+            "KiwiSDR preserves distinct title text and does not turn invalid Unicode escapes into controls.");
+        var saved = FavouritePlaylist.Parse(FavouritePlaylist.Export([kiwi.ToStation()])).Stations.Single();
+        check(FmdxReceiver.FromStation(saved)?.Address == kiwi.Address, "KiwiSDR favourites preserve receiver identity.");
+        var status = "status=active\noffline=no\next_api=2\nusers=1\nusers_max=4\nbands=150000-29000000";
+        var band = KiwiAudio.ReadStatus(status);
+        bool refused = false;
+        try { KiwiAudio.ReadStatus(status.Replace("ext_api=2", "ext_api=0")); }
+        catch (InvalidDataException) { refused = true; }
+        check(refused && band == new KiwiBand(0.150m, 29m) && KiwiCatalogue.TryFrequency("7.100012", band, out var mhz) &&
+            KiwiAudio.TuneCommand(mhz, KiwiMode.LSB) == "SET mod=lsb low_cut=-2700 high_cut=-300 freq=7100.012" &&
+            !KiwiCatalogue.TryFrequency("95.8", band, out _), "The live native policy and HF range gate tuning.");
+        Uri statusUrl = new("http://sdr.example.org/status");
+        check(KiwiAudio.TryStatusRedirect(statusUrl, new Uri("http://sdr.example.org:8073/status"), 307, out var next) &&
+            next.Port == 8073 && !KiwiAudio.TryStatusRedirect(statusUrl, new Uri("http://example.org:8073/status"), 307, out _) &&
+            !KiwiAudio.TryStatusRedirect(statusUrl, new Uri("http://sdr.example.org:8080/status"), 307, out _),
+            "KiwiSDR follows the standard same-host proxy redirect and rejects other hosts and unknown ports.");
+        byte[] streamInfo = KiwiFlac.StreamInfo(12000);
+        ulong streamSpec = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(streamInfo.AsSpan(18));
+        check(streamInfo.Length == 42 && streamInfo.AsSpan(0, 4).SequenceEqual("fLaC"u8) &&
+            streamSpec == (12000UL << 44 | 15UL << 36), "KiwiSDR announces 12 kHz, 16-bit mono FLAC with no fixed length.");
+        var flac = new KiwiFlac();
+        var pcm = new byte[KiwiFlac.BlockBytes];
+        pcm[0] = 0x12;
+        pcm[1] = 0x34;
+        byte[] audioFrame = new byte[KiwiFlac.MaximumFrameBytes];
+        int length = flac.WriteFrame(pcm, audioFrame);
+        check(length == pcm.Length + 9 && audioFrame.AsSpan(0, 5).SequenceEqual(new byte[] { 0xff, 0xf8, 0x90, 0x08, 0 }) &&
+            audioFrame[6] == 2 && audioFrame.AsSpan(7, pcm.Length).SequenceEqual(pcm),
+            "KiwiSDR FLAC frames carry the original big-endian PCM samples.");
+        for (int frame = 1; frame < 128; frame++) flac.WriteFrame(pcm, audioFrame);
+        length = flac.WriteFrame(pcm, audioFrame);
+        check(length == pcm.Length + 10 && audioFrame[4] == 0xc2 && audioFrame[5] == 0x80,
+            "KiwiSDR FLAC frames continue beyond the first 128 blocks.");
+    }
+
+    private static async Task CheckForcedMonoAsync(Action<bool, string> check, FmdxReceiver receiver)
+    {
+        using var handler = new ReceiverPage(locked: false, monoControl: true);
+        using var client = new HttpClient(handler, disposeHandler: false);
+        var sent = new List<string>();
+        Task Set(string command, CancellationToken token)
+        {
+            sent.Add(command);
+            handler.Mode = command == "B1" ? "true" : "0";
+            return Task.CompletedTask;
+        }
+        handler.Mode = "false";
+        bool before = (await FmdxTuner.ReadLiveStateAsync(client, receiver, CancellationToken.None))?.ForcedMono == false;
+        bool mono = await FmdxTuner.SetForcedMonoAsync(client, receiver, true, () => true, CancellationToken.None, Set);
+        bool again = await FmdxTuner.SetForcedMonoAsync(client, receiver, true, () => true, CancellationToken.None, Set);
+        bool stereo = await FmdxTuner.SetForcedMonoAsync(client, receiver, false, () => true, CancellationToken.None, Set);
+        check(before && mono && again && stereo && sent.SequenceEqual(["B1", "B0"]),
+            "Receiver mono acknowledges B1, skips a redundant command and returns to automatic stereo with B0.");
+
+        using var locked = new HttpClient(new ReceiverPage(locked: true, monoControl: true));
+        using var unsupported = new HttpClient(new ReceiverPage(locked: false));
+        sent.Clear();
+        check(await Refuses(locked, playing: true) && await Refuses(unsupported, playing: true) &&
+              await Refuses(client, playing: false),
+            "Locked, unsupported and inactive receivers never receive a mono command.");
+        handler.Mode = "null";
+        check(await Refuses(client, playing: true), "An unknown receiver mode is not guessed.");
+
+        handler.Mode = "false";
+        bool unconfirmed = await FmdxTuner.SetForcedMonoAsync(client, receiver, true, () => true, CancellationToken.None,
+            (command, _) => { sent.Add(command); return Task.CompletedTask; });
+        check(!unconfirmed && sent.SequenceEqual(["B1"]), "An unacknowledged mode change sends one command and reports failure.");
+
+        async Task<bool> Refuses(HttpClient source, bool playing)
+        {
+            try { await FmdxTuner.SetForcedMonoAsync(source, receiver, true, () => playing, CancellationToken.None, Set); }
+            catch (InvalidDataException) { return sent.Count == 0; }
+            return false;
+        }
+    }
+
+    private static async Task CheckHttpsUpgradeAsync(Action<bool, string> check)
+    {
+        using var key = RSA.Create(2048);
+        var certificateRequest = new CertificateRequest("CN=receiver.example.org", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var generated = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(10));
+        // Schannel needs an imported private key for a server certificate.
+        byte[] pkcs12 = generated.Export(X509ContentType.Pkcs12);
+#if NET9_0_OR_GREATER
+        using var certificate = X509CertificateLoader.LoadPkcs12(pkcs12, null, X509KeyStorageFlags.UserKeySet);
+#else
+        using var certificate = new X509Certificate2(pkcs12, (string?)null, X509KeyStorageFlags.UserKeySet);
+#endif
+        // The test socket stays on loopback and trusts only the certificate generated for this test.
+        const string origin = "https://receiver.example.org";
+        var endpoint = new Uri("wss://receiver.example.org/audio");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        foreach (bool correctAccept in new[] { true, false })
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var server = ServeUpgradeAsync(listener, certificate, origin, correctAccept, token);
+                using var client = new HttpClient(new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseProxy = false,
+                    SslOptions = new SslClientAuthenticationOptions
+                    {
+                        EnabledSslProtocols = SslProtocols.Tls12,
+                        RemoteCertificateValidationCallback = (_, actual, _, _) =>
+                            actual?.GetCertHashString() == certificate.Thumbprint
+                    },
+                    ConnectCallback = async (_, cancellation) =>
+                    {
+                        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                        try
+                        {
+                            await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint, cancellation);
+                            return new NetworkStream(socket, ownsSocket: true);
+                        }
+                        catch { socket.Dispose(); throw; }
+                    }
+                });
+                try
+                {
+                    using var connection = await FmdxConnection.UpgradeAsync(client, endpoint, origin, token);
+                    var payload = new byte[4];
+                    var frame = await connection.Socket.ReceiveAsync(payload.AsMemory(), token);
+                    check(correctAccept && frame.MessageType == WebSocketMessageType.Binary &&
+                        frame.Count == 4 && payload.SequenceEqual("test"u8.ToArray()),
+                        "The TLS 1.2 upgrade exposes binary frames from the real HTTP response stream.");
+                }
+                catch (WebSocketException error) when (!correctAccept && error.WebSocketErrorCode == WebSocketError.HeaderError)
+                {
+                    check(true, "An incorrect WebSocket accept header is rejected.");
+                }
+                catch (HttpRequestException) when (server.IsFaulted)
+                {
+                    await server;
+                    throw;
+                }
+                await server;
+            }
+            finally { listener.Stop(); }
+        }
+    }
+
+    private static async Task ServeUpgradeAsync(TcpListener listener, X509Certificate2 certificate, string origin,
+        bool correctAccept, CancellationToken token)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(token);
+        using var tls = new SslStream(connection.GetStream());
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate = certificate,
+            EnabledSslProtocols = SslProtocols.Tls12
+        }, token);
+        using var reader = new StreamReader(tls, Encoding.ASCII, leaveOpen: true);
+        string? request = await reader.ReadLineAsync().WaitAsync(token);
+        string? key = null;
+        bool originMatches = false;
+        for (string? line; !string.IsNullOrEmpty(line = await reader.ReadLineAsync().WaitAsync(token));)
+        {
+            if (line.StartsWith("Sec-WebSocket-Key: ", StringComparison.OrdinalIgnoreCase)) key = line.Split(':', 2)[1].Trim();
+            if (line == $"Origin: {origin}") originMatches = true;
+        }
+        if (request != "GET /audio HTTP/1.1" || key == null || !originMatches)
+            throw new InvalidDataException("The test receiver did not get the expected HTTP upgrade request.");
+        string accept = correctAccept
+            ? Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+            : Convert.ToBase64String(new byte[20]);
+        await tls.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n" +
+            $"Upgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), token);
+        if (correctAccept) await tls.WriteAsync(new byte[] { 0x82, 4, (byte)'t', (byte)'e', (byte)'s', (byte)'t' }, token);
+    }
+
+    private sealed class ReceiverPage(bool locked, bool monoControl = false) : HttpMessageHandler
+    {
+        internal string Mode { get; set; } = "false";
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = request.RequestUri!.AbsolutePath.EndsWith("/api", StringComparison.Ordinal) ?
+                    new StringContent($"{{\"freq\":99.9,\"stForced\":{Mode}}}", Encoding.UTF8, "application/json") :
+                    new StringContent("""
+                    <script src="js/3las/3las.js"></script>
+                    <button class="playbutton">Play</button>
+                    <input id="commandinput">
+                    """ + (locked ? """<div class="tuner-status">Locked</div>""" : "") +
+                    (monoControl ? """<span class="stereo-container" role="button">Mono</span>""" : ""),
+                    System.Text.Encoding.UTF8, "text/html")
+            });
+    }
+}

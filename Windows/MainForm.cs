@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows.Forms.Automation;
+using Onj.SignedUpdater;
 
 namespace StreamSift;
 
@@ -11,7 +12,8 @@ internal sealed partial class MainForm : AppearanceForm
     private readonly ComboBox url = new() { AccessibleName = "Web address, station or podcast", Dock = DockStyle.Fill,
         DropDownStyle = ComboBoxStyle.DropDown, MaxLength = 4096, MaxDropDownItems = SearchHistory.Capacity };
     private readonly ShortcutButton find = new() { Text = "Find streams and files", ShortcutText = "Ctrl+Enter", AutoSize = true, TabIndex = 1 };
-    private readonly ShortcutButton findDirectory = new() { Text = "Look up in radio directory", ShortcutText = "Ctrl+Shift+D", AutoSize = true };
+    private readonly ShortcutButton browseReceivers = new() { Text = "Radio Receivers", ShortcutText = "Ctrl+M", AutoSize = true };
+    private readonly ShortcutButton browseGenres = new() { Text = "Browse genres...", ShortcutText = "Ctrl+G", AutoSize = true };
     private readonly ShortcutButton cancel = new() { Text = "Cancel", ShortcutText = "Esc", AutoSize = true, Enabled = false, TabIndex = 2 };
     private readonly StreamList results = new()
     {
@@ -20,12 +22,15 @@ internal sealed partial class MainForm : AppearanceForm
     };
     private readonly DetailList details = new() { Dock = DockStyle.Fill, TabIndex = 4 };
     private readonly TextBox status = new() { AccessibleName = "Status", ReadOnly = true, Dock = DockStyle.Fill, TabIndex = 6 };
+    private readonly ShortcutButton tuneReceiver = new() { Text = "&Tune receiver...", AccessibleName = "Tune receiver",
+        ShortcutText = "Ctrl+T", AutoSize = true, Visible = false, Enabled = false, TabStop = false, TabIndex = 9 };
     private readonly Label streamsLabel = new() { Text = "Re&sults:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 1 };
     private readonly Label detailsLabel = new() { Text = "&Details:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 3 };
     private readonly Label statusLabel = new() { Text = "Stat&us:", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 5 };
     private readonly Dictionary<Control, string> help = new();
     private readonly ToolStripMenuItem copyCommand, saveCommand, openFolderCommand, foobarCommand, openPlayerCommand, previewCommand, preferencesCommand, updateCommand;
     private readonly ToolStripMenuItem browserCommand, directoryCommand, streamsCommand, detailsCommand, statusCommand, refreshCommand, choosePodcastCommand;
+    private readonly ToolStripMenuItem genresCommand;
     private readonly ToolStripMenuItem filterCommand, findResultCommand, nextResultCommand, previousResultCommand, openBrowserCommand;
     private readonly ToolStripMenuItem clearHistoryCommand;
     private readonly SearchSounds sounds = new();
@@ -42,7 +47,7 @@ internal sealed partial class MainForm : AppearanceForm
     private CancellationTokenSource? scan;
     private CancellationTokenSource? updateCheck;
     private CancellationTokenSource? startupUpdate;
-    private bool pendingUpdateNotice;
+    private UpdateOffer? pendingStartupOffer;
     private bool closing;
     private bool waitForScanOnClose;
     private bool closeAfterScan;
@@ -54,6 +59,7 @@ internal sealed partial class MainForm : AppearanceForm
         restoreLastResults = readHistory;
         favourites = new FavouriteStore(readHistory ? Preferences.UserDirectory : null);
         Text = Program.Name;
+        Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ClientSize = new(720, 480);
         MinimumSize = new(540, MinimumWindowHeight);
         StartPosition = FormStartPosition.CenterScreen;
@@ -63,51 +69,57 @@ internal sealed partial class MainForm : AppearanceForm
 
         var menus = new MenuStrip();
         var file = new ToolStripMenuItem("&File");
-        file.DropDownItems.Add(MenuCommand.Create("New search", ResetSearch, Keys.Control | Keys.N));
-        saveCommand = MenuCommand.Create("Save playlist...", Export, Keys.Control | Keys.S);
+        file.DropDownItems.Add(MenuCommand.Create("&New search", ResetSearch, Keys.Control | Keys.N));
+        saveCommand = MenuCommand.Create("&Save playlist...", Export, Keys.Control | Keys.S);
         file.DropDownItems.Add(saveCommand);
-        openFolderCommand = MenuCommand.Create("Open playlist folder", OpenPlaylistFolder, Keys.Control | Keys.Shift | Keys.O);
+        openFolderCommand = MenuCommand.Create("&Open playlist folder", OpenPlaylistFolder, Keys.Control | Keys.Shift | Keys.O);
         file.DropDownItems.Add(openFolderCommand);
         clearHistoryCommand = MenuCommand.Create("Clear search &history", ClearHistory);
         file.DropDownItems.Add(clearHistoryCommand);
         file.DropDownItems.Add(new ToolStripSeparator());
-        file.DropDownItems.Add(MenuCommand.Create("E&xit", Close));
+        file.DropDownItems.Add(MenuCommand.Create("E&xit", QuitApplication));
         var actions = new ToolStripMenuItem("&Actions");
-        browserCommand = MenuCommand.Create("Find with browser", () => _ = FindAsync(SearchMethod.Browser),
+        browserCommand = MenuCommand.Create("&Find with browser", () => _ = FindAsync(SearchMethod.Browser),
             Keys.Control | Keys.Shift | Keys.Enter);
-        directoryCommand = MenuCommand.Create("Look up in radio directory", () => _ = FindAsync(SearchMethod.Directory),
+        directoryCommand = MenuCommand.Create("&Look up in radio directory", () => _ = FindAsync(SearchMethod.Directory),
             Keys.Control | Keys.Shift | Keys.D);
-        refreshCommand = MenuCommand.Create("Refresh results", RefreshResults, Keys.F5);
-        choosePodcastCommand = MenuCommand.Create("Choose another podcast...", ChooseAnotherPodcast);
-        copyCommand = MenuCommand.Create("Copy address", Copy, display: "Ctrl+C");
-        foobarCommand = MenuCommand.Create("Add to Foobar2000", AddToFoobar, Keys.Control | Keys.Shift | Keys.F);
-        previewCommand = MenuCommand.Create(StreamList.PlayLabel, Preview, display: "Enter");
-        openBrowserCommand = MenuCommand.Create(StreamList.BrowserLabel, OpenInBrowser, display: "Alt+Enter");
-        openPlayerCommand = MenuCommand.Create("Save and open in default player", OpenInDefaultPlayer, display: "Shift+Enter");
-        streamsCommand = MenuCommand.Create("Go to Results", results.Select, Keys.Alt | Keys.S);
-        detailsCommand = MenuCommand.Create("Go to Details", details.Select, Keys.Alt | Keys.D);
-        statusCommand = MenuCommand.Create("Go to Status", status.Select, Keys.Alt | Keys.U);
-        filterCommand = MenuCommand.Create("Filter and sort...", ShowResultFilter, Keys.Control | Keys.L);
-        findResultCommand = MenuCommand.Create("Find in results...", () => ShowResultFind(), Keys.Control | Keys.F);
-        nextResultCommand = MenuCommand.Create("Find next", () => FindResult(false), Keys.F3);
-        previousResultCommand = MenuCommand.Create("Find previous", () => FindResult(true), Keys.Shift | Keys.F3);
-        randomCommand = MenuCommand.Create("Play Random", PlayRandom, Keys.Control | Keys.Shift | Keys.R);
-        actions.DropDownItems.AddRange([directoryCommand, browserCommand, refreshCommand, choosePodcastCommand, new ToolStripSeparator(),
+        genresCommand = MenuCommand.Create("Browse &genres...", BrowseGenres, Keys.Control | Keys.G);
+        refreshCommand = MenuCommand.Create("R&efresh results", RefreshResults, Keys.F5);
+        choosePodcastCommand = MenuCommand.Create("C&hoose another podcast...", ChooseAnotherPodcast);
+        copyCommand = MenuCommand.Create("&Copy address", Copy, display: "Ctrl+C");
+        foobarCommand = MenuCommand.Create("&Add to Foobar2000", AddToFoobar, Keys.Control | Keys.Shift | Keys.F);
+        previewCommand = MenuCommand.Create("Pla&y result", Preview, display: "Enter");
+        openBrowserCommand = MenuCommand.Create("&" + StreamList.BrowserLabel, OpenInBrowser, display: "Alt+Enter");
+        openPlayerCommand = MenuCommand.Create("Save and o&pen in default player", OpenInDefaultPlayer, display: "Shift+Enter");
+        streamsCommand = MenuCommand.Create("Go to Re&sults", results.Select, Keys.Alt | Keys.S);
+        detailsCommand = MenuCommand.Create("Go to &Details", details.Select, Keys.Alt | Keys.D);
+        statusCommand = MenuCommand.Create("Go to Stat&us", status.Select, Keys.Alt | Keys.U);
+        filterCommand = MenuCommand.Create("Filter a&nd sort...", ShowResultFilter, Keys.Control | Keys.L);
+        findResultCommand = MenuCommand.Create("Find &in results...", () => ShowResultFind(), Keys.Control | Keys.F);
+        nextResultCommand = MenuCommand.Create("Find ne&xt", () => FindResult(false), Keys.F3);
+        previousResultCommand = MenuCommand.Create("Find pre&vious", () => FindResult(true), Keys.Shift | Keys.F3);
+        randomCommand = MenuCommand.Create("Play &Random", PlayRandom, Keys.Control | Keys.Shift | Keys.R);
+        actions.DropDownItems.AddRange([directoryCommand, genresCommand, browserCommand, refreshCommand, choosePodcastCommand, new ToolStripSeparator(),
             previewCommand, randomCommand, openBrowserCommand, copyCommand, foobarCommand, openPlayerCommand, new ToolStripSeparator(),
             streamsCommand, detailsCommand, statusCommand, filterCommand, findResultCommand, nextResultCommand, previousResultCommand]);
+        actions.DropDownItems.Insert(2, new ToolStripMenuItem("Browse re&mote receivers...", null,
+            (_, _) => _ = BrowseFmReceiversAsync(), Keys.Control | Keys.M));
+        tuneFmCommand = MenuCommand.Create("&Tune receiver...", () => _ = TuneFmReceiverAsync(), Keys.Control | Keys.T);
+        tuneFmCommand.Enabled = false;
+        actions.DropDownItems.Insert(3, tuneFmCommand);
         var options = new ToolStripMenuItem("&Options");
-        preferencesCommand = MenuCommand.Create("Preferences...", ShowPreferences, Keys.Control | Keys.Oemcomma, "Ctrl+,");
+        preferencesCommand = MenuCommand.Create("&Preferences...", ShowPreferences, Keys.Control | Keys.Oemcomma, "Ctrl+,");
         showToolbarCommand = MenuCommand.Create("Show &Toolbar", ToggleToolbar);
         options.DropDownItems.AddRange([preferencesCommand, showToolbarCommand]);
         var support = new ToolStripMenuItem("&Help");
-        support.DropDownItems.Add(MenuCommand.Create("Context help", ShowHelp, display: "F1"));
+        support.DropDownItems.Add(MenuCommand.Create("&Context help", ShowHelp, display: "F1"));
         support.DropDownItems.Add(MenuCommand.Create("Open &manual", OpenManual));
-        updateCommand = MenuCommand.Create("Check for updates...", () => _ = CheckForUpdatesAsync(), Keys.Shift | Keys.F1);
+        updateCommand = MenuCommand.Create("Check for &updates...", () => _ = CheckForUpdatesAsync(), Keys.Shift | Keys.F1);
         support.DropDownItems.Add(updateCommand);
         var historyCommand = new ToolStripMenuItem("&Version history...");
         historyCommand.Click += async (_, _) => await ShowVersionHistoryAsync(historyCommand);
         support.DropDownItems.Add(historyCommand);
-        support.DropDownItems.Add(MenuCommand.Create("GitHub project", () => SafeAction(() => Open("https://github.com/OnjLouis/StreamSift")), Keys.Control | Keys.F1));
+        support.DropDownItems.Add(MenuCommand.Create("&GitHub project", () => SafeAction(() => Open("https://github.com/OnjLouis/StreamSift")), Keys.Control | Keys.F1));
         support.DropDownItems.Add(MenuCommand.Create("&Donate", () => SafeAction(() => Open("https://onj.me/donate"))));
         support.DropDownItems.Add(MenuCommand.Create("&About", () =>
         {
@@ -134,14 +146,15 @@ internal sealed partial class MainForm : AppearanceForm
         var urlLabel = new Label { Text = "&Web address, station or podcast:", Anchor = AnchorStyles.Left, AutoSize = true, TabIndex = 0 };
         url.TabIndex = 1;
         find.TabIndex = 0;
-        findDirectory.TabIndex = 1;
-        cancel.TabIndex = 2;
+        browseReceivers.TabIndex = 1;
+        browseGenres.TabIndex = 2;
+        cancel.TabIndex = 3;
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Fill, Margin = new(0), TabIndex = 2
         };
-        buttons.Controls.AddRange([find, findDirectory, cancel]);
+        buttons.Controls.AddRange([find, browseReceivers, browseGenres, cancel]);
         entry.Controls.Add(urlLabel, 0, 0);
         entry.Controls.Add(url, 1, 0);
         entry.Controls.Add(buttons, 0, 1);
@@ -160,12 +173,13 @@ internal sealed partial class MainForm : AppearanceForm
                 case StreamAction.SelectAll: SelectAllStreams(); break;
                 case StreamAction.OpenBrowser: OpenInBrowser(); break;
                 case StreamAction.Favourite: ToggleFavourite(); break;
+                case StreamAction.RemoveFavourites: RemoveSelectedFavourites(); break;
                 case StreamAction.Review when results.CurrentLine is string line: ReviewLine(results, line); break;
             }
         };
         details.Command += RunDetailAction;
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new(12) };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 8, Padding = new(12) };
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 70));
@@ -173,35 +187,50 @@ internal sealed partial class MainForm : AppearanceForm
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 30));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.Controls.Add(entry, 0, 0);
         grid.Controls.Add(streamsLabel, 0, 1);
-        grid.Controls.Add(results, 0, 2);
+        ConfigureFavouritePlaylists(grid);
+        grid.Controls.Add(results, 1, 2);
         grid.Controls.Add(detailsLabel, 0, 3);
         grid.Controls.Add(details, 0, 4);
         grid.Controls.Add(statusLabel, 0, 5);
         grid.Controls.Add(status, 0, 6);
+        grid.Controls.Add(tuneReceiver, 0, 7);
+        foreach (var control in new Control[] { entry, streamsLabel, detailsLabel, details, statusLabel, status, tuneReceiver })
+            grid.SetColumnSpan(control, 2);
         Controls.Add(grid);
         Controls.Add(toolbar);
         Controls.Add(menus);
 
-        help[url] = "Enter a public website, stream, file or folder address, station name, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
-        help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
-        help[findDirectory] = "Look up a station name, call sign or website in public radio directories and verify matching streams.";
+        help[url] = "Enter a public website, stream, file or folder address, station name, call sign, genre or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
+        help[find] = "Search a public address for streams and files, or find live radio by station name, call sign or genre.";
+        help[browseReceivers] = "Browse and play public FM-DX and KiwiSDR receivers.";
+        help[browseGenres] = "Browse or filter the alphabetical list of radio genres. Select a genre to find verified live stations.";
         help[cancel] = "Stop the current search. You can also press Escape.";
         help[results] = ContextGuide.Streams(0);
         help[details] = "Select a row in Details to read its available commands.";
         help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
+        help[tuneReceiver] = "Change the frequency of the receiver currently playing. You can also press Ctrl+T.";
         find.Click += async (_, _) => await FindAsync();
-        findDirectory.Click += async (_, _) => await FindAsync(SearchMethod.Directory);
+        browseReceivers.Click += async (_, _) => await BrowseFmReceiversAsync();
+        browseGenres.Click += (_, _) => BrowseGenres();
         cancel.Click += (_, _) => scan?.Cancel();
+        tuneReceiver.Click += async (_, _) => await TuneFmReceiverAsync();
         Shown += async (_, _) =>
         {
             if (restoreLastResults && LastResults.Load(Preferences.UserDirectory) is LastResults saved)
                 ApplyLastResults(saved);
             else url.Focus();
+            UpdateTrayIcon();
             CleanHandoffs();
+            StartFavouriteSync();
             await CheckAtStartupAsync();
         };
+        Activated += (_, _) => PresentStartupOffer();
+        Resize += (_, _) => UpdateTrayWindowState();
+        HandleCreated += (_, _) => UpdateTrayIcon();
+        HandleDestroyed += (_, _) => DisposeTrayIcon();
         FormClosing += (_, e) =>
         {
             if (updateCheck != null) { updateCheck.Cancel(); e.Cancel = true; return; }
@@ -217,7 +246,15 @@ internal sealed partial class MainForm : AppearanceForm
             scan?.Cancel();
             startupUpdate?.Cancel();
         };
-        Disposed += (_, _) => { sounds.Dispose(); client.Dispose(); handoffs.Dispose(); };
+        Disposed += (_, _) => { DisposeTrayIcon(); sounds.Dispose(); client.Dispose(); handoffs.Dispose(); favouriteSyncTimer.Dispose(); };
+        Disposed += (_, _) =>
+        {
+            fmdxLoad?.Cancel();
+            fmdxTune?.Cancel();
+            fmdxPlay?.Cancel();
+            pendingFmRelay?.Dispose();
+            fmdxRelay?.Dispose();
+        };
         RefreshHistory();
         UpdateSelection();
         SetStatus("Ready.");
@@ -281,6 +318,7 @@ internal sealed partial class MainForm : AppearanceForm
             }
             return true;
         }
+        if (favouritePlaylists.Focused && keyData is Keys.Left or Keys.Right) return true;
         if (keyData == Keys.Escape && EscapeMainWindow()) return true;
         if (keyData == Keys.F1) { ShowHelp(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -312,7 +350,9 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void RefreshResults()
     {
-        if (lastSearch is { } request)
+        if (showingFavourites && favourites.SharedFolder != null)
+            _ = SyncSharedFavourites(this, FavouriteSyncFeedback.Refresh);
+        else if (!showingFavourites && lastSearch is { } request)
             _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
@@ -329,6 +369,17 @@ internal sealed partial class MainForm : AppearanceForm
             _ = FindAsync(newInput: browse.Query, selectedPodcast: choice);
     }
 
+    private void BrowseGenres()
+    {
+        if (scan != null || updateCheck != null) return;
+        using var picker = ResultDialog.GenrePicker(url.Text, OpenManual, out var read);
+        var choice = picker.ShowDialog(this);
+        if (choice == DialogResult.OK)
+            _ = FindAsync(SearchMethod.Directory, newInput: read());
+        else if (choice == DialogResult.Yes)
+            _ = BrowseFmReceiversAsync();
+    }
+
     private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null,
         PodcastShow? selectedPodcast = null)
     {
@@ -337,20 +388,28 @@ internal sealed partial class MainForm : AppearanceForm
         bool openingPodcast = selectedPodcast != null;
         bool keepResults = refreshing || openingPodcast;
         var searchText = refreshInput ?? newInput ?? url.Text;
+        if (!refreshing && !openingPodcast && mode == SearchMethod.Passive &&
+            PublicNetwork.TryInput(searchText, out var fmdxAddress) &&
+            fmdxAddress.IdnHost is "fmdx.org" or "www.fmdx.org" or "servers.fmdx.org" or "kiwisdr.com" or "www.kiwisdr.com" or "rx.kiwisdr.com")
+        {
+            await BrowseFmReceiversAsync();
+            return;
+        }
         var requestedMethod = mode;
         bool nameInput = SearchSequence.CanSearchStation(searchText);
-        bool hasAddress = PublicNetwork.TryInput(searchText, out _) && !nameInput;
+        bool hasAddress = (PublicNetwork.TryInput(searchText, out _) || mode == SearchMethod.Passive &&
+            LocalMedia.TryInput(searchText, out _)) && !nameInput;
         bool stationSearch = nameInput && mode != SearchMethod.Browser;
         if (!hasAddress && !stationSearch)
         {
             SetStatus(mode == SearchMethod.Browser ? "Enter a public HTTP or HTTPS address." :
-                "Enter a public HTTP or HTTPS address, station name, call sign or podcast title.");
+                "Enter a public HTTP or HTTPS address, station name, call sign, genre or podcast title.");
             status.Focus();
             return;
         }
         if (stationSearch) mode = SearchMethod.Directory;
-        var fallback = !stationSearch && preferences.AutomaticFallback;
-        if (mode == SearchMethod.Browser && !fallback && !BrowserDiscovery.IsAvailable)
+        var fallback = selectedPodcast == null && mode == SearchMethod.Passive;
+        if (mode == SearchMethod.Browser && !BrowserDiscovery.IsAvailable)
         {
             SetStatus("Find with browser requires Chrome or Microsoft Edge.");
             status.Focus();
@@ -361,7 +420,8 @@ internal sealed partial class MainForm : AppearanceForm
         var operation = new CancellationTokenSource();
         scan = operation;
         waitForScanOnClose = fallback || mode != SearchMethod.Passive;
-        bool focusCancel = url.ContainsFocus || find.Focused || findDirectory.Focused || results.Focused || details.Focused;
+        bool focusCancel = newInput != null && !openingPodcast || url.ContainsFocus || find.Focused ||
+            browseReceivers.Focused || browseGenres.Focused || results.Focused || details.Focused;
         cancel.Enabled = true;
         if (focusCancel) cancel.Focus();
         if (refreshing || newInput != null) url.Text = searchText;
@@ -374,15 +434,28 @@ internal sealed partial class MainForm : AppearanceForm
         sounds.SearchStarted(operation.Token);
         url.Enabled = false;
         clearHistoryCommand.Enabled = false;
-        find.Enabled = findDirectory.Enabled = false;
+        find.Enabled = browseReceivers.Enabled = browseGenres.Enabled = false;
         browserCommand.Enabled = false;
-        directoryCommand.Enabled = false;
+        directoryCommand.Enabled = genresCommand.Enabled = false;
         IProgress<SearchMethod> progress = new Progress<SearchMethod>(method =>
         {
             if (scan == operation && !operation.IsCancellationRequested)
                 SetStatus("Trying another method. " + StartingSearch(method));
         });
         var focusResults = keepResults && visibleResults.Length != 0;
+        bool acceptingResults = true;
+        IProgress<Station>? preview = keepResults ? null : new Progress<Station>(station =>
+        {
+            if (!acceptingResults || closing || scan != operation || operation.IsCancellationRequested ||
+                showingFavourites || results.Focused || details.Focused || searchResults.Any(row => row.Url == station.Url)) return;
+            bool firstResult = searchResults.Length == 0;
+            searchResults = [.. searchResults, station];
+            if (firstResult) resultView = ResultView.ForSearch(false);
+            RenderResults(preserveSelection: true);
+            focusResults = visibleResults.Length > 0;
+            if (firstResult) SetStatus("Results are ready. Still searching...");
+        });
+        Action<Station>? verified = preview == null ? null : preview.Report;
         bool focusSearch = false;
         var historyNotSaved = false;
         try
@@ -393,9 +466,10 @@ internal sealed partial class MainForm : AppearanceForm
                 ? new SearchRun(await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token)),
                     SearchMethod.Podcast, 1, 0)
                 : await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
-                        includePodcasts: requestedMethod == SearchMethod.Passive, listPodcastShows: true) :
+                        includePodcasts: requestedMethod == SearchMethod.Passive, listPodcastShows: true, verified: verified) :
                     sequence.FindAsync(searchText, mode, fallback, operation.Token,
-                    (method, number) => { if (number > 1) progress.Report(method); }));
+                    (method, number) => { if (number > 1) progress.Report(method); }, verified));
+            acceptingResults = false;
             if (closing) return;
             operation.Token.ThrowIfCancellationRequested();
             var found = run.Result;
@@ -446,7 +520,7 @@ internal sealed partial class MainForm : AppearanceForm
             var previousFormat = resultView.Format;
             resultView = refreshing && sameResultType ? resultView.RetainAvailable(searchResults, fileIndexResults)
                 : ResultView.ForSearch(fileIndexResults, found.PreferListedOrder);
-            RenderResults(preserveSelection: refreshing);
+            RenderResults(preserveSelection: refreshing || focusResults);
             RememberLastResults();
             focusResults = visibleResults.Length != 0;
             var sourceLabel = found.Stations.Count == 0 && run.Attempts > 1 ? "Automatic search: " : run.Method switch
@@ -505,6 +579,7 @@ internal sealed partial class MainForm : AppearanceForm
         }
         finally
         {
+            acceptingResults = false;
             sounds.SearchStopped();
             scan = null;
             waitForScanOnClose = false;
@@ -512,12 +587,13 @@ internal sealed partial class MainForm : AppearanceForm
             if (!closing)
             {
                 // Remember the next focus inside this window even when the app is in the background.
-                var focus = IsSearchControl(ActiveControl) || url.ContainsFocus || cancel.Focused || find.Focused || findDirectory.Focused;
+                var focus = IsSearchControl(ActiveControl) || url.ContainsFocus || cancel.Focused || find.Focused ||
+                    browseReceivers.Focused || browseGenres.Focused;
                 url.Enabled = true;
                 clearHistoryCommand.Enabled = history.Length != 0;
-                find.Enabled = findDirectory.Enabled = true;
+                find.Enabled = browseReceivers.Enabled = browseGenres.Enabled = true;
                 browserCommand.Enabled = true;
-                directoryCommand.Enabled = true;
+                directoryCommand.Enabled = genresCommand.Enabled = true;
                 UpdateSelection();
                 if (focus || focusSearch)
                 {
@@ -526,13 +602,14 @@ internal sealed partial class MainForm : AppearanceForm
                     if (ContainsFocus) destination.Focus();
                 }
                 cancel.Enabled = false;
-                if (pendingUpdateNotice) SetStatus(status.Text);
                 if (closeAfterScan) BeginInvoke(new Action(Close));
+                else PresentStartupOffer();
             }
         }
     }
 
-    private bool IsSearchControl(Control? control) => control == url || control == cancel || control == find || control == findDirectory;
+    private bool IsSearchControl(Control? control) =>
+        control == url || control == cancel || control == find || control == browseReceivers || control == browseGenres;
 
     private void RefreshHistory()
     {
@@ -588,27 +665,30 @@ internal sealed partial class MainForm : AppearanceForm
         string.IsNullOrWhiteSpace(notes) ? fallback :
             new string(notes.Take(12000).Where(c => !char.IsControl(c) || c is '\r' or '\n' or '\t').ToArray()).ReplaceLineEndings("\r\n");
 
-    private async Task CheckForUpdatesAsync()
+    private async Task CheckForUpdatesAsync(bool automatic = false)
     {
-        if (updateCheck != null) return;
+        if (updateCheck != null || closing || IsDisposed) return;
+        if (automatic && (pendingStartupOffer == null || !preferences.CheckUpdatesAtStartup ||
+            !Enabled || ActiveForm != this || scan != null)) return;
         if (scan != null) { ShowText("Check for updates", "Finish or cancel the search before checking for updates."); return; }
         var key = AppUpdate.VerificationKey();
         if (key == null) { ShowText("Check for updates", "There is no public update channel for this build of StreamSift."); return; }
-        startupUpdate?.Cancel();
-        pendingUpdateNotice = false;
+        if (!automatic) startupUpdate?.Cancel();
+        var offer = pendingStartupOffer;
+        pendingStartupOffer = null;
         using var operation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         updateCheck = operation;
         updateCommand.Enabled = false;
-        find.Enabled = findDirectory.Enabled = false;
+        find.Enabled = browseReceivers.Enabled = browseGenres.Enabled = false;
         browserCommand.Enabled = false;
-        directoryCommand.Enabled = false;
+        directoryCommand.Enabled = genresCommand.Enabled = false;
         bool installing = false;
         try
         {
             var policy = AppUpdate.Policy(key);
             using var client = AppUpdate.Client();
             SetStatus("Checking for updates...");
-            var offer = await AppUpdate.CheckAsync(client, operation.Token);
+            offer ??= await AppUpdate.CheckAsync(client, operation.Token);
             if (offer == null)
             {
                 SetStatus("No newer update found.");
@@ -616,18 +696,22 @@ internal sealed partial class MainForm : AppearanceForm
                 return;
             }
             AppUpdate.CheckOfferAddresses(offer);
-            var notes = string.IsNullOrWhiteSpace(offer.Notes) ? "" : "\r\n\r\n" + FormatReleaseNotes(offer.Notes, "");
-            using var dialog = new TextDialog("Update available",
-                $"StreamSift {offer.Version.ToString(3)} is available. Install to close and reopen StreamSift." + notes,
-                primaryAction: "Install &update");
-            if (dialog.ShowDialog(this) != DialogResult.OK) { SetStatus("Update declined."); return; }
+            if (!automatic || !preferences.InstallUpdatesSilently)
+            {
+                var notes = string.IsNullOrWhiteSpace(offer.Notes) ? "" : "\r\n\r\n" + FormatReleaseNotes(offer.Notes, "");
+                using var dialog = new TextDialog("Update available",
+                    $"StreamSift {offer.Version.ToString(3)} is available. Install to close and reopen StreamSift." + notes,
+                    primaryAction: "Install &update", closeCaption: "Later");
+                if (dialog.ShowDialog(this) != DialogResult.OK) { SetStatus("Update postponed."); return; }
+            }
             SetStatus("Downloading and verifying the update...");
             await AppUpdate.StageAndStartAsync(client, offer, policy, operation.Token);
             installing = true;
         }
         catch (OperationCanceledException) { SetStatus("Update check ended without changes."); }
         catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or System.Security.Cryptography.CryptographicException or
-            System.ComponentModel.Win32Exception or InvalidOperationException or System.Xml.XmlException or System.Runtime.Serialization.SerializationException)
+            System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException or
+            System.Xml.XmlException or System.Runtime.Serialization.SerializationException)
         {
             SetStatus("Update could not finish.");
             ShowText("Check for updates", error.Message);
@@ -635,13 +719,13 @@ internal sealed partial class MainForm : AppearanceForm
         finally
         {
             updateCheck = null;
-            if (installing) Close();
+            if (installing) QuitApplication();
             else
             {
                 updateCommand.Enabled = true;
-                find.Enabled = findDirectory.Enabled = true;
+                find.Enabled = browseReceivers.Enabled = browseGenres.Enabled = true;
                 browserCommand.Enabled = true;
-                directoryCommand.Enabled = true;
+                directoryCommand.Enabled = genresCommand.Enabled = true;
             }
         }
     }
@@ -658,8 +742,8 @@ internal sealed partial class MainForm : AppearanceForm
             if (offer != null && !operation.IsCancellationRequested && !closing && preferences.CheckUpdatesAtStartup)
             {
                 AppUpdate.CheckOfferAddresses(offer);
-                pendingUpdateNotice = true;
-                if (scan == null) SetStatus(status.Text);
+                pendingStartupOffer = offer;
+                PresentStartupOffer();
             }
         }
         catch (Exception e) when (e is OperationCanceledException or HttpRequestException or IOException or
@@ -667,20 +751,29 @@ internal sealed partial class MainForm : AppearanceForm
         finally { startupUpdate = null; }
     }
 
+    private void PresentStartupOffer()
+    {
+        if (pendingStartupOffer != null && !closing)
+            BeginInvoke(new Action(() => _ = CheckForUpdatesAsync(automatic: true)));
+    }
+
     private void ShowPreferences()
     {
-        using var dialog = new PreferencesDialog(preferences, OpenManual);
+        using var dialog = new PreferencesDialog(preferences, OpenManual, () => PlaylistsAndFavouritesFolder,
+            ChangePlaylistsAndFavouritesFolder,
+            parent => SyncSharedFavourites(parent));
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         SafeAction(() =>
         {
             dialog.Value.Save(Preferences.UserDirectory);
             bool appearanceChanged = preferences.Appearance != dialog.Value.Appearance;
             preferences = dialog.Value;
+            UpdateTrayIcon();
             sounds.Enabled = preferences.SearchSounds;
             if (!preferences.CheckUpdatesAtStartup)
             {
                 startupUpdate?.Cancel();
-                pendingUpdateNotice = false;
+                pendingStartupOffer = null;
             }
             SetStatus(appearanceChanged ? "Preferences saved. Reopen StreamSift to apply its appearance." : "Preferences saved.");
         });
@@ -785,7 +878,9 @@ internal sealed partial class MainForm : AppearanceForm
         var selected = Selected;
         streamsLabel.Enabled = streamsCommand.Enabled = results.TabStop = results.Items.Count != 0;
         detailsLabel.Enabled = detailsCommand.Enabled = details.TabStop = selected != null;
-        refreshCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && lastSearch.HasValue;
+        refreshCommand.Text = showingFavourites ? "R&efresh Favourites" : "R&efresh results";
+        refreshCommand.Enabled = scan == null && updateCheck == null &&
+            (showingFavourites ? favourites.SharedFolder != null : lastSearch.HasValue);
         choosePodcastCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && podcastBrowse != null;
         filterCommand.Enabled = scan == null && ActiveResults.Length != 0;
         findResultCommand.Enabled = nextResultCommand.Enabled = previousResultCommand.Enabled = scan == null && visibleResults.Length != 0;
@@ -793,8 +888,8 @@ internal sealed partial class MainForm : AppearanceForm
         var tracks = results.TracksSelected;
         openBrowserCommand.Enabled = count == 1;
         previewCommand.Enabled = count == 1 || tracks;
-        previewCommand.Text = tracks ? count == 1 ? "Play track" : "Play selected tracks" : StreamList.PlayLabel;
-        copyCommand.Text = count > 1 ? "Copy addresses" : "Copy address";
+        previewCommand.Text = tracks ? count == 1 ? "Pla&y track" : "Pla&y selected tracks" : "Pla&y result";
+        copyCommand.Text = count > 1 ? "&Copy addresses" : "&Copy address";
         details.CanSearch = scan == null && updateCheck == null;
         details.ShowRows(DetailRow.Rows(selected, count));
         UpdateFavouritesCommands(count == 1 ? selected : null);
@@ -863,18 +958,12 @@ internal sealed partial class MainForm : AppearanceForm
         SetStatus("Ready.");
     }
 
-    private void SetStatus(string message)
+    private void SetStatus(string message, bool announce = true)
     {
-        if (pendingUpdateNotice && scan == null && updateCheck == null)
-        {
-            const string notice = "An update is available. Press Shift+F1 to review it.";
-            message = message == "Ready." ? notice : message + " " + notice;
-            pendingUpdateNotice = false;
-        }
         if (status.Text == message) return;
         status.Text = message;
         status.Select(0, 0);
-        if (ContainsFocus && !status.Focused && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+        if (announce && ContainsFocus && !status.Focused && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
             status.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
                 AutomationNotificationProcessing.MostRecent, message);
     }
@@ -897,11 +986,11 @@ internal sealed partial class MainForm : AppearanceForm
         if (stations.Length == 0) return;
         SafeAction(() =>
         {
-            Directory.CreateDirectory(preferences.ExportFolder);
+            Directory.CreateDirectory(PlaylistsAndFavouritesFolder);
             using var dialog = new SaveFileDialog
             {
                 Title = "Save playlist", Filter = "M3U playlist (*.m3u8)|*.m3u8",
-                AddExtension = true, DefaultExt = "m3u8", InitialDirectory = preferences.ExportFolder,
+                AddExtension = true, DefaultExt = "m3u8", InitialDirectory = PlaylistsAndFavouritesFolder,
                 FileName = PlaylistFile.SuggestedName(stations)
             };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -912,7 +1001,7 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void OpenPlaylistFolder() => SafeAction(() =>
     {
-        var folder = preferences.ExportFolder;
+        var folder = PlaylistsAndFavouritesFolder;
         Directory.CreateDirectory(folder);
         Open(folder);
     });
@@ -922,6 +1011,11 @@ internal sealed partial class MainForm : AppearanceForm
     private void Play(Station[] selection, bool random = false)
     {
         if (selection.Length == 0) return;
+        if (selection is [var station] && FmdxReceiver.FromStation(station) is { } receiver)
+        {
+            PlayFmReceiver(this, receiver, _ => { });
+            return;
+        }
         if (selection.Length > 1 && !selection.All(row => row.IsTrack))
         {
             SetStatus("Select one result to play it, or press Shift+Enter to save and open the selection.");
@@ -934,6 +1028,7 @@ internal sealed partial class MainForm : AppearanceForm
             {
                 PlayerChoice.Automatic => "No playlist player was found. Use Choose Player in Preferences or set a default app for .m3u8 files.",
                 PlayerChoice.Custom => "The custom player could not be found. Use Choose Player in Preferences.",
+                PlayerChoice.WindowsMediaPlayer => "Windows Media Player (Legacy) could not be found. Enable it in Windows Optional Features or choose another media player in Preferences.",
                 var choice => $"StreamSift could not find {StreamPreview.DisplayName(choice)}. Use Choose Player in Preferences to locate it, or select Automatic."
             };
             ShowText(StreamList.PlayLabel, message);
@@ -941,7 +1036,8 @@ internal sealed partial class MainForm : AppearanceForm
         }
         SafeAction(() =>
         {
-            var playlist = player.NeedsPlaylist || selection.Length > 1 ? FoobarHandoff.Stage(FoobarHandoff.Folder, selection) : null;
+            var playlist = player.NeedsPlaylist || selection.Length > 1
+                ? FoobarHandoff.Stage(FoobarHandoff.Folder, selection, player.UsesAsx) : null;
             try
             {
                 using var process = Process.Start(StreamPreview.Command(player, selection[0], playlist));
@@ -953,6 +1049,7 @@ internal sealed partial class MainForm : AppearanceForm
                 throw;
             }
             if (playlist != null) handoffs.Start();
+            StopFmReceiver();
             if (selection.Length == 1) lastPlayed = selection[0].Url;
             SetStatus(random ? $"Sent {selection[0].Name} to {player.Name}." :
                 selection.Length == 1 ? "Sent to " + player.Name + "." : $"Sent {selection.Length} tracks to {player.Name}.");
@@ -965,7 +1062,7 @@ internal sealed partial class MainForm : AppearanceForm
         if (stations.Length == 0) return;
         SafeAction(() =>
         {
-            var path = PlaylistFile.SaveNew(preferences.ExportFolder, stations);
+            var path = PlaylistFile.SaveNew(PlaylistsAndFavouritesFolder, stations);
             ReportSavedPlaylist(path, stations.Length);
             try { Open(path); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -1047,10 +1144,10 @@ internal sealed partial class MainForm : AppearanceForm
         if (focused?.CanFocus == true) focused.Focus();
     }
 
-    private void ShowText(string title, string body)
+    private void ShowText(string title, string body, IWin32Window? owner = null)
     {
         using var dialog = new TextDialog(title, body);
-        dialog.ShowDialog(this);
+        dialog.ShowDialog(owner ?? this);
     }
 
     private void ReviewLine(Control source, string line, bool wordWrap = false)
@@ -1063,18 +1160,154 @@ internal sealed partial class MainForm : AppearanceForm
     private void OpenManual() => SafeAction(() => Open(Path.Combine(AppContext.BaseDirectory, "Manual.html")));
     private static void Open(string path) { using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
 
-    private void SafeAction(Action work)
+    private void SafeAction(Action work, IWin32Window? owner = null)
     {
         try { work(); }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or
             System.Runtime.InteropServices.ExternalException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
-            ShowText("Action could not finish", e.Message);
+            ShowText("Action could not finish", e.Message, owner);
         }
     }
 
     internal int CheckControls()
     {
+        using (var typeAhead = new TypeAheadListBox())
+        {
+            typeAhead.Items.AddRange(["Canberra", "Cheltenham", "Cluj"]);
+            typeAhead.SelectByTyping('c', 0);
+            if (typeAhead.SelectedIndex != 0) return 1;
+            typeAhead.SelectByTyping('h', 200);
+            typeAhead.SelectByTyping('e', 400);
+            if (typeAhead.SelectedIndex != 1) return 1;
+            typeAhead.SelectByTyping('c', 1700);
+            typeAhead.SelectByTyping('l', 1900);
+            if (typeAhead.SelectedIndex != 2) return 1;
+        }
+        FmdxReceiver sample = new("Example receiver", "Example city", "GB", "United Kingdom", new Uri("https://dx.example.org/"));
+        int tuningStep = FmdxTuner.DefaultStepKHz;
+        var sentFrequencies = new List<decimal>();
+        using (var tuning = ResultDialog.TuneFmReceiver(sample, 92.9m, () => { }, tuningStep,
+            value => tuningStep = value, value =>
+            {
+                sentFrequencies.Add(value);
+                return Task.FromResult(("Tuned.", true));
+            }, setForcedMono: _ => Task.FromResult(("Forced mono.", true)), initialForcedMono: true))
+        {
+            var grid = tuning.Controls.OfType<TableLayoutPanel>().Single();
+            var step = grid.Controls.OfType<ComboBox>().SingleOrDefault();
+            var frequency = grid.Controls.OfType<NumericUpDown>().SingleOrDefault();
+            var mono = grid.Controls.OfType<CheckBox>().SingleOrDefault();
+            var audioStatus = grid.Controls.OfType<TextBox>().SingleOrDefault(field => field.Name == "AudioModeStatus");
+            var tunerStatus = grid.Controls.OfType<TextBox>().SingleOrDefault(field => field.Name == "TunerStatus");
+            var statusLabel = grid.Controls.OfType<Label>().SingleOrDefault(label => label.Text == "Stat&us:");
+            if (step == null || frequency == null || step.TabIndex >= frequency.TabIndex ||
+                mono == null || !mono.Checked || !mono.Enabled || mono.AutoCheck ||
+                mono.AccessibilityObject.Name != "Force mono" || mono.TabIndex <= frequency.TabIndex ||
+                audioStatus is not { ReadOnly: true, TabStop: true, Text: "Forced mono." } ||
+                tunerStatus is not { ReadOnly: true, TabStop: true } ||
+                tunerStatus.AccessibilityObject.Name != "Tuner status" ||
+                statusLabel == null || tunerStatus.TabIndex != statusLabel.TabIndex + 1 ||
+                tunerStatus.TabIndex != grid.Controls.Cast<Control>().Max(control => control.TabIndex) ||
+                tuning.CancelButton is not Control close || close.Parent == null || close.Parent.TabIndex >= audioStatus.TabIndex ||
+                step.AccessibilityObject.Name != "Frequency step" ||
+                frequency.AccessibilityObject.Name != "Frequency in megahertz" ||
+                frequency.Increment != 0.1m ||
+                tuning.AcceptButton is not Button { DialogResult: DialogResult.None } ||
+                tuning.CancelButton is not Button { Text: "Close", DialogResult: DialogResult.Cancel })
+            {
+                Console.Error.WriteLine("Receiver tuning must offer an accessible frequency spin and a preceding step selector.");
+                return 1;
+            }
+            frequency.UpButton();
+            if (frequency.Value != 93.0m) return 1;
+            frequency.DownButton();
+            if (frequency.Value != 92.9m) return 1;
+            step.SelectedIndex = step.FindStringExact("25 kHz");
+            frequency.UpButton();
+            if (frequency.Value != 92.925m || tuningStep != 25) return 1;
+            frequency.Text = 98.25m.ToString(System.Globalization.CultureInfo.CurrentCulture);
+            if (!sentFrequencies.SequenceEqual(new[] { 93.0m, 92.9m, 92.925m }))
+            {
+                Console.Error.WriteLine("Each spin action must tune immediately. Typing or selecting a step must wait for an explicit tune.");
+                return 1;
+            }
+        }
+        FmdxReceiver other = new("Other receiver", "Other city", "US", "United States", new Uri("https://other.example.org/"));
+        FmdxReceiver? playing = null;
+        using (var picker = ResultDialog.FmReceiverPicker([sample, other], () => { }, (_, _, _) => { },
+            (_, _, _) => Task.CompletedTask, receiver => receiver == playing, out Action refreshTuning,
+            initial: new("receiver", new(null, null, FmReceiverOrder.NameDescending), sample.Address)))
+        {
+            var grid = picker.Controls.OfType<TableLayoutPanel>().Single();
+            var filter = grid.Controls.OfType<TextBox>().Single();
+            var receiverList = grid.Controls.OfType<ListBox>().Single();
+            var playReceiver = (Button)picker.AcceptButton!;
+            var receiverButtons = playReceiver.Parent!;
+            var randomReceiver = receiverButtons.Controls.OfType<Button>().Single(button => button.Text == "Play ran&dom");
+            var cancelAction = (Button)picker.CancelButton!;
+            if (receiverButtons.GetNextControl(playReceiver, true) != randomReceiver ||
+                receiverButtons.GetNextControl(randomReceiver, true) != cancelAction ||
+                receiverButtons.Controls.GetChildIndex(randomReceiver) >= receiverButtons.Controls.GetChildIndex(cancelAction))
+            {
+                Console.Error.WriteLine("The receiver picker must place Play Random between Play and Cancel in both Tab order and layout.");
+                return 31;
+            }
+            if (filter.Text != "receiver" || receiverList.Items[0] as FmdxReceiver != other ||
+                receiverList.SelectedItem as FmdxReceiver != sample) return 1;
+            var mnemonicLabels = grid.Controls.OfType<Label>().Select(label => label.Text)
+                .Concat(playReceiver.Parent!.Controls.OfType<Button>().Select(button => button.Text));
+            if ("ABCDEFGHIJKLMNOPQRSTUVWXYZ".Any(key => mnemonicLabels.Count(label => Control.IsMnemonic(key, label)) > 1))
+            {
+                Console.Error.WriteLine("FM receiver picker access keys must be unique.");
+                return 1;
+            }
+            _ = filter.Handle;
+            _ = receiverList.Handle;
+            if (playReceiver.Text != "Play receiver")
+            {
+                Console.Error.WriteLine("Tune must be disabled before a receiver starts playing.");
+                return 1;
+            }
+            playing = sample;
+            refreshTuning();
+            if (playReceiver.Text != "Tune receiver")
+            {
+                Console.Error.WriteLine("Tune must become available when the selected receiver starts playing.");
+                return 1;
+            }
+            receiverList.SelectedItem = other;
+            if (playReceiver.Text != "Play receiver") return 1;
+            receiverList.SelectedItem = sample;
+            if (playReceiver.Text != "Tune receiver") return 1;
+            playing = null;
+            refreshTuning();
+            if (playReceiver.Text != "Play receiver") return 1;
+            filter.Text = "hidden result";
+            if (receiverList.Items.Count != 0 || playReceiver.Enabled)
+            {
+                Console.Error.WriteLine("The FM receiver picker must disable Play when the filter has no matches.");
+                return 1;
+            }
+            filter.Text = "United Kingdom";
+            if (receiverList.Items.Count != 1 || !playReceiver.Enabled || receiverList.SelectedItem as FmdxReceiver != sample ||
+                filter.AccessibilityObject.Name != "Filter radio receivers" ||
+                receiverList.AccessibilityObject.Name != "Radio receivers" ||
+                receiverList.AccessibilityObject.Role != AccessibleRole.List ||
+                playReceiver.Text != "Play receiver" || playReceiver.AccessibilityObject.KeyboardShortcut != "Enter" ||
+                playReceiver.DialogResult != DialogResult.None ||
+                picker.CancelButton is not Button { Text: "Cancel", DialogResult: DialogResult.Cancel } cancelReceiver ||
+                cancelReceiver.AccessibilityObject.KeyboardShortcut != "Esc" ||
+                playReceiver.Parent != cancelReceiver.Parent || playReceiver.TabIndex >= cancelReceiver.TabIndex ||
+                receiverList.TabIndex >= playReceiver.Parent!.TabIndex ||
+                !picker.HelpFor(filter).Contains("Down Arrow", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine($"FM receiver picker: {receiverList.Items.Count} matches, " +
+                    $"Play enabled: {playReceiver.Enabled}, filter name: '{filter.AccessibilityObject.Name}', " +
+                    $"list name: '{receiverList.AccessibilityObject.Name}', role: {receiverList.AccessibilityObject.Role}.");
+                return 1;
+            }
+        }
         var helpItems = MainMenuStrip!.Items.OfType<ToolStripMenuItem>().Single(menu => menu.Text == "&Help")
             .DropDownItems.OfType<ToolStripMenuItem>().ToArray();
         bool duplicateHelpMnemonic = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".Any(key =>
@@ -1096,16 +1329,18 @@ internal sealed partial class MainForm : AppearanceForm
         var page = url.Parent!;
         var panel = page.Parent!;
         var buttons = find.Parent!;
-        bool ok = buttons.Parent == page && findDirectory.Parent == buttons && cancel.Parent == buttons &&
+        bool ok = buttons.Parent == page && browseReceivers.Parent == buttons && browseGenres.Parent == buttons && cancel.Parent == buttons &&
             page.Controls.GetChildIndex(url) < page.Controls.GetChildIndex(buttons) &&
-            url.TabIndex < buttons.TabIndex && find.TabIndex < findDirectory.TabIndex && findDirectory.TabIndex < cancel.TabIndex &&
+            url.TabIndex < buttons.TabIndex && find.TabIndex < browseReceivers.TabIndex &&
+            browseReceivers.TabIndex < browseGenres.TabIndex && browseGenres.TabIndex < cancel.TabIndex &&
             page.TabIndex < results.TabIndex && results.TabIndex < details.TabIndex && details.TabIndex < status.TabIndex &&
             results.Parent == panel && details.Parent == panel && !details.MultiSelect && status.ReadOnly &&
             results.AccessibilityObject.Name == "Results" && url.AccessibilityObject.Name == "Web address, station or podcast" &&
             url.DropDownStyle == ComboBoxStyle.DropDown && url.MaxDropDownItems == SearchHistory.Capacity &&
             !clearHistoryCommand.Enabled && url.Items.Count == 0 &&
             find.AccessibilityObject.KeyboardShortcut == "Ctrl+Enter" && cancel.AccessibilityObject.KeyboardShortcut == "Esc" &&
-            findDirectory.AccessibilityObject.Name == "Look up in radio directory" && findDirectory.AccessibilityObject.KeyboardShortcut == "Ctrl+Shift+D" &&
+            browseReceivers.AccessibilityObject.Name == "Radio Receivers" && browseReceivers.AccessibilityObject.KeyboardShortcut == "Ctrl+M" &&
+            browseGenres.AccessibilityObject.Name == "Browse genres..." && browseGenres.AccessibilityObject.KeyboardShortcut == "Ctrl+G" &&
             IsSearchKey(Keys.Enter, true) && !IsSearchKey(Keys.Enter, false) &&
             IsSearchKey(Keys.Control | Keys.Enter, false) && StreamList.PreviewsStream(Keys.Enter) && !StreamList.OpensMenu(Keys.Enter) &&
             StreamList.OpensMenu(Keys.Apps) && StreamList.OpensMenu(Keys.Shift | Keys.F10) &&
@@ -1115,6 +1350,7 @@ internal sealed partial class MainForm : AppearanceForm
             preferencesCommand.ShortcutKeys == (Keys.Control | Keys.Oemcomma) &&
             browserCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.Enter) &&
             directoryCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.D) &&
+            genresCommand.ShortcutKeys == (Keys.Control | Keys.G) && genresCommand.OwnerItem?.Text == "&Actions" &&
             streamsCommand.ShortcutKeys == (Keys.Alt | Keys.S) && streamsCommand.ShortcutKeyDisplayString == "Alt+S" &&
             detailsCommand.ShortcutKeys == (Keys.Alt | Keys.D) && detailsCommand.ShortcutKeyDisplayString == "Alt+D" &&
             statusCommand.ShortcutKeys == (Keys.Alt | Keys.U) && statusCommand.ShortcutKeyDisplayString == "Alt+U" &&
@@ -1125,14 +1361,64 @@ internal sealed partial class MainForm : AppearanceForm
             openFolderCommand.Enabled && openFolderCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.O) &&
             foobarCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.F) &&
             StreamList.OpensDefaultPlayer(Keys.Shift | Keys.Enter) && !StreamList.OpensMenu(Keys.Shift | Keys.Enter) &&
-            !StreamList.PreviewsStream(Keys.Shift | Keys.Enter) && previewCommand.Text == "Play result" &&
+            !StreamList.PreviewsStream(Keys.Shift | Keys.Enter) && previewCommand.Text == "Pla&y result" &&
             previewCommand.ShortcutKeyDisplayString == "Enter";
-        using var preferencesFixture = new PreferencesDialog(new Preferences(MediaPlayer: PlayerChoice.Foobar2000), () => { });
+        using var preferencesFixture = new PreferencesDialog(new Preferences(MediaPlayer: PlayerChoice.Foobar2000), () => { },
+            () => PlaylistsAndFavouritesFolder, ChangePlaylistsAndFavouritesFolder, parent => SyncSharedFavourites(parent));
         ok &= preferencesFixture.CheckControls();
         using var customPreferences = new PreferencesDialog(new Preferences(MediaPlayer: PlayerChoice.Custom,
-            CustomPlayerPath: Path.Combine(AppContext.BaseDirectory, "Portable Player", "Player.exe")), () => { });
+            CustomPlayerPath: Path.Combine(AppContext.BaseDirectory, "Portable Player", "Player.exe")), () => { },
+            () => PlaylistsAndFavouritesFolder, ChangePlaylistsAndFavouritesFolder, parent => SyncSharedFavourites(parent));
         ok &= customPreferences.CheckControls();
         var origin = new Uri("https://example.com/");
+        using (var genres = ResultDialog.GenrePicker("  Afrobeats  ", OpenManual, out var readGenre))
+        {
+            var grid = (TableLayoutPanel)genres.Controls[0];
+            var list = grid.Controls.OfType<ListBox>().Single();
+            var filter = grid.Controls.OfType<TextBox>().Single();
+            var search = (Button)genres.AcceptButton!;
+            _ = list.Handle;
+            var original = readGenre();
+            var rejected = RadioGenres.Names.Where(name => !SearchSequence.CanSearchStation(name)).ToArray();
+            bool inlineSearch = search.Parent == grid && grid.GetRow(search) == grid.GetRow(filter) &&
+                grid.GetColumn(search) == grid.GetColumn(filter) + 1 &&
+                filter.TabIndex < search.TabIndex && search.TabIndex < list.TabIndex;
+            if (!inlineSearch) Console.Error.WriteLine("Genre Search must follow the filter on the same row and precede the list.");
+            bool searchHelp = genres.HelpFor(search).StartsWith("Search for live stations in the selected genre.", StringComparison.Ordinal) &&
+                genres.HelpFor(filter).StartsWith("Type part of a genre name.", StringComparison.Ordinal) &&
+                genres.HelpFor(list).StartsWith("Use the arrow keys or type the first few letters", StringComparison.Ordinal);
+            if (!searchHelp) Console.Error.WriteLine("Genre Search, the filter and the list need separate F1 help.");
+            bool genreControls = genres.Text == "Browse genres" && list.AccessibilityObject.Name == "Radio genres" &&
+                list.AccessibilityObject.Role == AccessibleRole.List && list.Items.Cast<string>().SequenceEqual(RadioGenres.Names) &&
+                filter.AccessibilityObject.Name == "Filter genres" && inlineSearch && searchHelp &&
+                list.TabIndex < grid.Controls.OfType<FlowLayoutPanel>().Single().TabIndex &&
+                genres.AcceptButton is ShortcutButton { Text: "Search", ShortcutText: "Enter", DialogResult: DialogResult.OK } &&
+                genres.CancelButton is ShortcutButton { Text: "Cancel", ShortcutText: "Esc", DialogResult: DialogResult.Cancel } &&
+                original == "Afrobeats" && rejected.Length == 0;
+            var footer = grid.Controls.OfType<FlowLayoutPanel>().Single();
+            var receiverButton = footer.Controls.OfType<Button>().FirstOrDefault(control => control.DialogResult == DialogResult.Yes);
+            bool receiverRoute = receiverButton is { Text: "Radio &receivers" } && genres.CancelButton is Control cancel &&
+                footer.Controls.GetChildIndex(receiverButton) < footer.Controls.GetChildIndex(cancel) &&
+                receiverButton.TabIndex < cancel.TabIndex;
+            if (!receiverRoute) Console.Error.WriteLine("Radio receivers must follow the genre list and precede Cancel.");
+            genreControls &= receiverRoute;
+            list.SelectedIndex = list.FindStringExact("Afrobeat");
+            genreControls &= readGenre() == "Afrobeat";
+            filter.Text = "AFROBEATS";
+            genreControls &= list.Items.Cast<string>().SequenceEqual(["Afrobeats"]) && readGenre() == "Afrobeats";
+            filter.Text = "forro";
+            genreControls &= list.Items.Cast<string>().SequenceEqual(["Forró"]) && readGenre() == "Forró";
+            filter.Text = "Drum & Bass";
+            genreControls &= list.Items.Cast<string>().SequenceEqual(["Drum and Bass"]);
+            filter.Text = "no matching genre";
+            genreControls &= list.Items.Count == 0 && genres.AcceptButton is Button { Enabled: false };
+            filter.Clear();
+            genreControls &= list.Items.Count == RadioGenres.Names.Count && genres.AcceptButton is Button { Enabled: true };
+            if (!genreControls) Console.Error.WriteLine($"Genre picker role {list.AccessibilityObject.Role}, " +
+                $"name '{list.AccessibilityObject.Name}', count {list.Items.Count}, initial '{original}', " +
+                $"selection '{readGenre()}', rejected genres [{string.Join(", ", rejected)}].");
+            ok &= genreControls;
+        }
         var radioFilter = new Station("Filter fixture", origin, "MP3", 192, origin, false);
         using var filterFixture = ResultDialog.Filter([radioFilter, radioFilter with { Format = "AAC", Listeners = 0 }],
             new ResultView("MP3"), () => { }, out var readFilter);
@@ -1140,8 +1426,8 @@ internal sealed partial class MainForm : AppearanceForm
         ok &= filterFields.Length == 2 && filterFields[0].AccessibilityObject.Name == "Format" &&
             filterFields[0].Items.Cast<string>().SequenceEqual(["All formats", "AAC", "MP3"]) &&
             filterFields[1].AccessibilityObject.Name == "Sort by" && filterFields[1].Items.Contains("Listeners, most first") &&
-            readFilter() == new ResultView("MP3") && filterFixture.AcceptButton is Button { Text: "&Apply" } &&
-            filterFixture.CancelButton is Button { Text: "&Cancel" };
+            readFilter() == new ResultView("MP3") && filterFixture.AcceptButton is ShortcutButton { Text: "Apply", ShortcutText: "Enter" } &&
+            filterFixture.CancelButton is ShortcutButton { Text: "Cancel", ShortcutText: "Esc" };
         using var uncounted = ResultDialog.Filter([radioFilter], default, () => { }, out _);
         ok &= !uncounted.Controls[0].Controls.OfType<ComboBox>().Last().Items.Contains("Listeners, most first");
         var dated = radioFilter with { IsTrack = true, DateModified = new DateTime(2020, 1, 1), FileSizeBytes = 100 };
@@ -1158,6 +1444,31 @@ internal sealed partial class MainForm : AppearanceForm
         var shortcuts = MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
             .SelectMany(item => item.DropDownItems.OfType<ToolStripMenuItem>())
             .Select(item => item.ShortcutKeys).Where(keys => keys != Keys.None).ToArray();
+        var fmMenuItems = genresCommand.OwnerItem is ToolStripMenuItem actionsMenu
+            ? actionsMenu.DropDownItems.OfType<ToolStripMenuItem>().ToArray()
+            : [];
+        var browseFm = fmMenuItems.Single(item => item.Text?.Replace("&", "", StringComparison.Ordinal) == "Browse remote receivers...");
+        bool fmMenuShortcut = browseFm.ShortcutKeys == (Keys.Control | Keys.M) &&
+            Control.IsMnemonic('M', browseFm.Text!) && fmMenuItems.Count(item => Control.IsMnemonic('M', item.Text ?? "")) == 1;
+        if (!fmMenuShortcut) Console.Error.WriteLine("Browse remote receivers needs a unique Actions mnemonic and Ctrl+M.");
+        ok &= fmMenuShortcut;
+        bool tuneInitiallyUnavailable = !tuneReceiver.Enabled && !tuneReceiver.TabStop && !tuneFmCommand.Enabled;
+        SetTuneAvailability(true);
+        bool tuneKeyboard = tuneReceiver.Enabled && tuneReceiver.TabStop && tuneFmCommand.Enabled &&
+            panel.GetNextControl(status, true) == tuneReceiver &&
+            tuneReceiver.AccessibilityObject.Name == "Tune receiver" &&
+            tuneReceiver.AccessibilityObject.KeyboardShortcut == "Ctrl+T" &&
+            tuneFmCommand.ShortcutKeys == (Keys.Control | Keys.T) && Control.IsMnemonic('T', tuneReceiver.Text);
+        if (!tuneKeyboard)
+            Console.Error.WriteLine($"Tune button enabled {tuneReceiver.Enabled}, menu enabled {tuneFmCommand.Enabled}, " +
+                $"tab {tuneReceiver.TabIndex} after status {status.TabIndex}, accessible name '{tuneReceiver.AccessibilityObject.Name}', " +
+                $"shortcut '{tuneReceiver.AccessibilityObject.KeyboardShortcut}', menu shortcut {tuneFmCommand.ShortcutKeys}.");
+        SetTuneAvailability(false);
+        if (!tuneInitiallyUnavailable || !tuneKeyboard || tuneReceiver.Enabled || tuneReceiver.TabStop || tuneFmCommand.Enabled)
+        {
+            Console.Error.WriteLine("Main-window Tune needs Ctrl+T, an accessible name, and a Tab stop after Status only during tunable playback.");
+            return 30;
+        }
         ok &= shortcuts.Length == shortcuts.Distinct().Count();
         ok &= importFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.I) &&
             exportFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.E) &&
@@ -1174,14 +1485,27 @@ internal sealed partial class MainForm : AppearanceForm
         ok &= showToolbarCommand.Checked != toolbarWasVisible && preferences.ShowToolbar == showToolbarCommand.Checked;
         showToolbarCommand.PerformClick();
         ok &= showToolbarCommand.Checked == toolbarWasVisible && preferences.ShowToolbar == toolbarWasVisible;
-        foreach (var list in MainMenuStrip!.Items.OfType<ToolStripMenuItem>()
-                     .Select(i => i.DropDownItems.OfType<ToolStripMenuItem>()).Append(MainMenuStrip.Items.OfType<ToolStripMenuItem>()))
+        bool CheckToolStripMenus(ToolStripItemCollection items, string menuName)
         {
-            var keys = list.Select(i => i.Text ?? "").Where(s => s.Contains('&')).Select(s => char.ToUpperInvariant(s[s.IndexOf('&') + 1])).ToArray();
-            ok &= keys.Length == keys.Distinct().Count();
-            ok &= list.Where(i => !string.IsNullOrEmpty(i.ShortcutKeyDisplayString)).All(i =>
-                !(i.AccessibilityObject.Name ?? "").Contains(i.ShortcutKeyDisplayString!) && !(i.Text ?? "").Contains('&'));
+            var entries = items.OfType<ToolStripMenuItem>().ToArray();
+            bool valid = UniqueMnemonics(entries.Select(item => item.Text ?? ""), menuName);
+            foreach (var item in entries)
+            {
+                if (!string.IsNullOrEmpty(item.ShortcutKeyDisplayString))
+                {
+                    string caption = (item.Text ?? "").Replace("&", "", StringComparison.Ordinal);
+                    if (!string.Equals(item.AccessibilityObject.Name, caption, StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine($"{menuName}: '{caption}' must expose its caption separately from its shortcut.");
+                        valid = false;
+                    }
+                }
+                if (item.HasDropDownItems) valid &= CheckToolStripMenus(item.DropDownItems, item.Text ?? "");
+            }
+            return valid;
         }
+        ok &= CheckToolStripMenus(MainMenuStrip.Items, "Menu bar") &&
+            CheckToolStripMenus(favouritePlaylists.ContextMenuStrip!.Items, "Favourite playlists context menu");
         var pageUrl = new Uri("https://example.com/");
         var a = new Station("Theme", new Uri(pageUrl, "fallback"), "MP3", 192, pageUrl, false);
         var b = a with { Url = new Uri(pageUrl, "themestream") };
@@ -1223,7 +1547,7 @@ internal sealed partial class MainForm : AppearanceForm
         secondRow.Selected = true;
         SelectAllStreams();
         ok &= results.SelectedItems.Count == 2 && SelectedStreams().SequenceEqual([a, b]) &&
-            saveCommand.Enabled && !previewCommand.Enabled && copyCommand.Text == "Copy addresses" &&
+            saveCommand.Enabled && !previewCommand.Enabled && copyCommand.Text == "&Copy addresses" &&
             details.Items.Cast<ListViewItem>().Any(item => item.Text == "Selection: Details for the first of 2 streams");
         secondRow.Focused = true;
         ok &= results.CurrentLine == secondRow.Text;
@@ -1287,19 +1611,38 @@ internal sealed partial class MainForm : AppearanceForm
                 review.Controls[0].Controls.OfType<TextBox>().Single() is { ReadOnly: true, WordWrap: false } text &&
                 text.Text == direct[0].Text && text.TabIndex == 0;
         }
-        static bool UniqueMnemonics(IEnumerable<(int Id, string Caption, bool Enabled)> menu)
+        static bool UniqueMnemonics(IEnumerable<string> captions, string menuName)
         {
-            var captions = menu.Select(item => item.Caption.Split('\t')[0]).ToArray();
-            return captions.All(caption => caption.Count(ch => ch == '&') == 1 && caption[^1] != '&') &&
-                captions.Select(caption => char.ToUpperInvariant(caption[caption.IndexOf('&') + 1]))
-                    .Distinct().Count() == captions.Length;
+            var used = new Dictionary<char, string>();
+            bool valid = true;
+            foreach (var caption in captions)
+            {
+                var keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".Where(key => Control.IsMnemonic(key, caption)).ToArray();
+                if (keys.Length != 1)
+                {
+                    Console.Error.WriteLine($"{menuName}: '{caption}' needs one mnemonic.");
+                    valid = false;
+                }
+                else if (!used.TryAdd(keys[0], caption))
+                {
+                    Console.Error.WriteLine($"{menuName}: '{used[keys[0]]}' and '{caption}' share {keys[0]}.");
+                    valid = false;
+                }
+            }
+            return valid;
         }
-        ok &= UniqueMnemonics(StreamList.MenuItems(true)) && UniqueMnemonics(StreamList.MenuItems(false)) &&
+        static bool CheckRowMenu(IEnumerable<(int Id, string Caption, bool Enabled)> menu, string name) =>
+            UniqueMnemonics(menu.Select(item => item.Caption.Split('\t')[0]), name);
+        ok &= CheckRowMenu(StreamList.MenuItems(true, favouriteCaption: "Add to &Favourites"), "Single result context menu") &&
+            CheckRowMenu(StreamList.MenuItems(true, tracks: true, favouriteCaption: "Remove from &Favourites",
+                canRemoveFavourites: true), "Single favourite context menu") &&
+            CheckRowMenu(StreamList.MenuItems(false, tracks: true, canRemoveFavourites: true), "Multiple favourites context menu") &&
+            CheckRowMenu(StreamList.MenuItems(false), "Multiple results context menu") &&
             rows.Concat(direct).Concat(rootRows).All(item =>
             {
                 var menu = DetailList.MenuItems(item, true);
                 var defaults = menu.Where(command => command.Caption.EndsWith("\tEnter", StringComparison.Ordinal)).ToArray();
-                return UniqueMnemonics(menu) && defaults.Length == (item.EnterAction == null ? 0 : 1) &&
+                return CheckRowMenu(menu, "Details context menu") && defaults.Length == (item.EnterAction == null ? 0 : 1) &&
                     (defaults.Length == 0 || defaults[0].Id == (int)item.EnterAction!.Value) &&
                     menu.Select(command => command.Id).Distinct().Count() == menu.Count;
             });
@@ -1397,7 +1740,7 @@ internal sealed partial class MainForm : AppearanceForm
             details.SelectedDetail?.Address == b.Url;
         ToggleFavourite();
         ok &= favourites.Items.Select(row => row.Url).SequenceEqual([b.Url]) &&
-            toggleFavouriteCommand.Text == "Remove from Favourites" && favouriteTool.Enabled &&
+            toggleFavouriteCommand.Text == "Remove from &Favourites" && favouriteTool.Enabled &&
             favouriteTool.Text == "Remove from Favourites" && favouriteTool.Owner == toolbar;
         // The control check runs before showing the window, when WinForms cannot select a visible control.
         Control? TabStopAfter(Control current, bool forward)
@@ -1413,12 +1756,47 @@ internal sealed partial class MainForm : AppearanceForm
             exportFavouritesCommand.Enabled && randomCommand.Enabled &&
             status.Text.EndsWith("Press Escape to return to search results.", StringComparison.Ordinal) &&
             showFavouritesCommand.ShortcutKeys == (Keys.Control | Keys.Shift | Keys.B);
+        favourites.SetSharedFolder(new(Path.GetTempPath(), null, Automatic: false));
+        UpdateSelection();
+        if (!refreshCommand.Enabled || refreshCommand.Text != "R&efresh Favourites") return 25;
+        ok &= CheckToolStripMenus(MainMenuStrip.Items, "Favourites view");
         var escapeMessage = new Message();
         if (!ProcessCmdKey(ref escapeMessage, Keys.Escape) || results.AccessibleName != "Results" ||
             Selected?.Url != b.Url || ActiveControl != results || EscapeMainWindow()) return 22;
         showFavouritesCommand.PerformClick();
         ToggleFavourite();
         ok &= favourites.Items.Length == 0 && !exportFavouritesCommand.Enabled && !randomCommand.Enabled;
+        favourites.Merge([a], "Playlist example");
+        favourites.Merge([a, b], "Another playlist");
+        RefreshFavourites();
+        string[] playlistLabels = ["All Favourites (2 favourites)", "Playlist example (1 favourite)",
+            "Another playlist (2 favourites)"];
+        if (!favouritePlaylists.Items.Cast<object>().Select(favouritePlaylists.GetItemText).SequenceEqual(playlistLabels))
+            return 26;
+        favouritePlaylists.SelectedIndex = 1;
+        if (!removeSelectedFavouritesCommand.Enabled || !results.CanRemoveFavourites) return 27;
+        if (!(favouritePlaylists.AccessibilityObject.Role == AccessibleRole.List &&
+            TabStopAfter(favouritePlaylists, forward: true) == results &&
+            Selected?.Url == a.Url &&
+            favouritePlaylists.ContextMenuStrip?.Items.OfType<ToolStripMenuItem>()
+                .Any(item => item.Text?.Replace("&", "").StartsWith("Delete Playlist", StringComparison.Ordinal) == true) == true &&
+            deleteFavouritePlaylistCommand.Enabled))
+        {
+            Console.Error.WriteLine($"Playlist list role {favouritePlaylists.AccessibilityObject.Role}, " +
+                $"next control {TabStopAfter(favouritePlaylists, forward: true)?.AccessibleName}, " +
+                $"selected expected result {Selected?.Url == a.Url}, delete enabled {deleteFavouritePlaylistCommand.Enabled}.");
+            return 23;
+        }
+        using (var confirmation = PlaylistDeletionConfirmation("Playlist example", 1))
+        {
+            ok &= confirmation.CancelButton is ShortcutButton { Text: "No", ShortcutText: "Esc", DialogResult: DialogResult.Cancel } &&
+                ReferenceEquals(confirmation.AcceptButton, confirmation.CancelButton);
+        }
+        ok &= favourites.RemoveGroup("Playlist example");
+        RefreshFavourites();
+        if (favouritePlaylists.SelectedIndex != 0 || deleteFavouritePlaylistCommand.Enabled ||
+            favourites.InGroup("Another playlist").Length != 2) return 24;
+        favouritePlaylists.SelectedIndex = 0;
         showFavouritesCommand.PerformClick();
         ok &= results.AccessibleName == "Results" && Selected?.Url == b.Url && refreshCommand.Enabled;
         var titled = b with { ScanTitle = "Example song" };
@@ -1427,6 +1805,7 @@ internal sealed partial class MainForm : AppearanceForm
         ResetSearch();
         ok &= url.Text.Length == 0 && results.Items.Count == 0 && !refreshCommand.Enabled;
         ok &= !results.TabStop && !details.TabStop && status.TabStop && !streamsCommand.Enabled && !detailsCommand.Enabled;
+        if (!CheckSharedFavouriteRefresh(b)) return 26;
         return ok ? 0 : 1;
     }
 }

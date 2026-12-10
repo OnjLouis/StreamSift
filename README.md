@@ -29,6 +29,20 @@ and demo pages.
 
 Read the [Windows manual](Manual.html) or [Mac manual](Mac/Manual.html).
 
+### Android
+
+StreamSift runs on 64-bit devices with Android 8.0 or later. It plays public audio in the app,
+supports TalkBack, and keeps recent searches, favourites and playback
+position on the device. Import or export favourites as an M3U8 playlist
+from the Favourites screen.
+
+For updates, open **Settings**, then **Check for Updates**. StreamSift
+verifies the download against signed release metadata and checks that the
+APK signer matches the installed app before handing it to Android. On the
+first update, Android may ask you to allow app
+installs from StreamSift. After granting permission, return to StreamSift
+and check again. Android asks for confirmation before replacing the app.
+
 ### Search
 
 Normal scans do not execute site JavaScript. The optional Find with Browser

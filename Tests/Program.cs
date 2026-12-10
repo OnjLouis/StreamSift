@@ -90,7 +90,20 @@ if (args.Length > 0)
     return;
 }
 
-int checks = 0;
+int checks = SharedFavouritesChecks.Run();
+Require(SearchSequence.CanSearchStation("#ThePlaylist") && SearchSequence.CanSearchStation("#StroongeCast") &&
+    SearchSequence.CanSearchStation("#The_Playlist") && !SearchSequence.CanSearchStation("#") &&
+    SearchSequence.StationText("#StroongeCast") == "StroongeCast" &&
+    SearchSequence.StationText("#The_Playlist") == "The Playlist" &&
+    SearchSequence.StationText("https://radio.example/live#tag") == "https://radio.example/live#tag",
+    "Hashtags become search terms without stripping URL fragments.");
+
+Require(LocalMedia.TryInput("http://100.64.17.5:8073/", out var localReceiver) &&
+    !PublicNetwork.TryInput(localReceiver.AbsoluteUri, out _) && LocalMedia.TryInput("https://radio.local/", out _) &&
+    !LocalMedia.TryInput("http://169.254.169.254/", out _) && !LocalMedia.TryInput("https://example.com/", out _) &&
+    !LocalMedia.TryInput("http://user:password@192.168.1.1/radio", out _),
+    "An explicit local URL uses the scoped path while public discovery still refuses private or metadata targets.");
+
 void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
@@ -114,7 +127,7 @@ foreach (var first in new[] { SearchMethod.Passive, SearchMethod.Browser, Search
     Require(order.SequenceEqual(expected) &&
         result.Method == order[2] && result.Attempts == 3 && result.FailedMethods == 0 &&
         result.Result.Stations.Count == 1 && result.Result.Requests == 8 && result.Result.Unreachable == 2 && result.Result.LimitReached,
-        "Opt-in fallback tries both other methods in order and preserves the verified source and counts.");
+        "Automatic fallback tries both other methods in order and preserves the verified source and counts.");
 }
 
 int fallbackCalls = 0;
@@ -124,6 +137,11 @@ Require(manual.Attempts == 1 && fallbackCalls == 1 && manual.Result.Stations.Cou
 var early = await SearchSequence.RunAsync(SearchMethod.Passive, true, (_, _) =>
     { fallbackCalls++; return Task.FromResult(fallbackHit); }, CancellationToken.None);
 Require(early.Attempts == 1 && fallbackCalls == 2, "A first-method hit stops fallback.");
+var mobileMethods = new List<SearchMethod>();
+var mobileFallback = await SearchSequence.RunAsync(SearchMethod.Passive, true, (_, _) => Task.FromResult(fallbackMiss),
+    CancellationToken.None, (method, _) => mobileMethods.Add(method), allowBrowser: false);
+Require(mobileFallback.Attempts == 2 && mobileMethods.SequenceEqual([SearchMethod.Passive, SearchMethod.Directory]),
+    "Website lookup on mobile tries the radio directory without starting a browser.");
 var directoryHit = await SearchSequence.RunAsync(SearchMethod.Passive, true, (mode, _) => mode switch
 {
     SearchMethod.Passive => Task.FromResult(fallbackMiss),
@@ -164,6 +182,15 @@ Require(PublicNetwork.TryInput("station.example/listen#player", out var bare) &&
 Require(PublicNetwork.IsPublic(IPAddress.Parse("1.1.1.1")), "Public IPv4.");
 Require(PublicNetwork.IsPublic(IPAddress.Parse("2606:4700:4700::1111")), "Public IPv6.");
 Require(!PublicNetwork.IsPublic(IPAddress.Parse("::ffff:10.0.0.3")), "Mapped private IPv4.");
+Require(PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::101:101")),
+    "DNS64 can translate a public IPv4 address on an IPv6-only network.");
+Require(!PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::a00:3")) &&
+    !PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::7f00:1")) &&
+    !PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b::a9fe:101")) &&
+    !PublicNetwork.IsPublicDnsAddress(IPAddress.Parse("64:ff9b:1::101:101")),
+    "DNS64 must reject private, loopback, link-local and locally scoped translation addresses.");
+Require(!PublicNetwork.TryUrl("https://[64:ff9b::101:101]/stream", null, out _),
+    "A NAT64 address literal is not a public media URL.");
 
 var mp3 = new byte[900];
 foreach (var i in new[] { 0, 417 }) new byte[] { 0xff, 0xfb, 0x90, 0x64 }.CopyTo(mp3, i);
@@ -190,6 +217,22 @@ using (var titleClient = new HttpClient(titleFixture))
         "An absent title does not hide a verified live stream.");
 }
 var engine = new Discovery(fixtureClient);
+
+const string receiverPage = "https://tuner.example/receiver/";
+const string fixedRadioPage = "https://tuner.example/fixed/";
+const string fixedRadioStream = "https://tuner.example/fixed/live.mp3";
+const string fmPlayerMarkup = "<title>Community FM receiver</title><button class='playbutton'>Play</button><script src='./js/3las.js'></script>";
+handler.Text(receiverPage, fmPlayerMarkup);
+handler.Text(fixedRadioPage, fmPlayerMarkup.Replace("./js/3las.js", "https://elsewhere.example/js/3las.js") +
+    $"<audio src='{fixedRadioStream}'></audio>");
+handler.Audio(fixedRadioStream, mp3);
+var directlyEnteredReceiver = await engine.FindAsync(new Uri(receiverPage), CancellationToken.None);
+var fixedRadio = await engine.FindAsync(new Uri(fixedRadioPage), CancellationToken.None);
+Require(directlyEnteredReceiver.Stations is [{ Name: "Community FM receiver", Format: "FM receiver" } receiver] &&
+    receiver.Url.AbsoluteUri == receiverPage && !receiver.LocalOnly,
+    "Direct FM-DX pages remain receivers so the player can tune them.");
+Require(fixedRadio.Stations is [{ Format: "MP3" } ordinaryStream] && ordinaryStream.Url.AbsoluteUri == fixedRadioStream,
+    "A normal stream with a third-party player script still uses normal audio playback.");
 
 const string compatibilityPage = "https://harbourwaves.example/";
 const string browserMount = "https://panel.example:2000/stream/harbourwaves";
@@ -500,6 +543,22 @@ var emptyIndex = await new SearchSequence(fixtureClient).FindAsync("https://file
 Require(emptyIndex.Result.EntryWasFileIndex && emptyIndex.Result.Stations.Count == 0 && emptyIndex.Attempts == 1,
     "An index with no supported files reports an empty track listing without other search methods.");
 
+const string mediaListing = "https://files.example/catalogue.html";
+handler.Text(mediaListing, "<title>Music and videos</title>" +
+    string.Concat(Enumerable.Range(1, 45).Select(i => $"<a href='songs/song{i}.mp3'>Song {i}</a>")) +
+    "<a href='videos/listen-live.mp4'>First video</a><a href='https://other.example/song.mp3'>External</a>" +
+    "<a href='songs/private.mp3?token=fixture'>Signed</a>");
+var linkedMedia = await engine.FindAsync(new Uri(mediaListing), CancellationToken.None);
+Require(linkedMedia is { EntryWasFileIndex: true, Requests: 1 } && linkedMedia.Stations.Count == 46 &&
+    linkedMedia.Stations[44].Name == "Song 45" && linkedMedia.Stations[45] is { Name: "First video", IsVideo: true, IsTrack: true },
+    "A large public media listing returns its same-origin audio and video files without probing every link.");
+
+const string largeTagFile = "https://files.example/large-tag.mp3";
+handler.LargeTagAudio(largeTagFile);
+var largeTagResult = await engine.FindAsync(new Uri(largeTagFile), CancellationToken.None);
+Require(largeTagResult.Stations is [{ Format: "MP3", IsTrack: true }] && largeTagResult.Requests == 2,
+    "A direct MP3 with a large ID3 tag is verified with a small range after the tag.");
+
 const string podcastPage = "https://podcast.example/show/";
 const string podcastFeed = podcastPage + "index.php?xml_feed=y";
 handler.Text(podcastPage, """
@@ -529,6 +588,24 @@ Require(directPodcast.PreferListedOrder && directPodcast.Stations.Select(track =
     "A direct RSS feed lists the same episode links as its podcast page.");
 Require(podcast.Stations.All(track => track.FoundOn.AbsoluteUri == podcastPage),
     "Episodes retain the public podcast page as their source.");
+
+const string longPodcastFeed = podcastPage + "archive.rss";
+const int episodeCount = 432;
+var firstEpisodeDate = new DateTimeOffset(2016, 1, 9, 9, 8, 7, TimeSpan.Zero);
+string datedEpisodes = string.Concat(Enumerable.Range(1, episodeCount).Reverse().Select(number =>
+    $"""<item><title>Episode {number}</title><pubDate>{firstEpisodeDate.AddDays(number - 1):r}</pubDate><enclosure url="episode-{number}.mp3" type="audio/mpeg"/></item>"""));
+handler.Text(longPodcastFeed, "<rss version='2.0'><channel>" + datedEpisodes +
+    """<item><title>Undated trailer</title><enclosure url="trailer.mp3" type="audio/mpeg"/></item></channel></rss>""", "application/rss+xml");
+var longPodcast = await engine.FindAsync(new Uri(longPodcastFeed), CancellationToken.None);
+var oldestFirst = new ResultView(Order: ResultOrder.DatePublishedAscending).Apply(longPodcast.Stations);
+var newestFirst = new ResultView(Order: ResultOrder.DatePublishedDescending).Apply(longPodcast.Stations);
+Require(!longPodcast.LimitReached && oldestFirst.Length == episodeCount + 1 &&
+    oldestFirst.Take(episodeCount).Select(row => row.DatePublished).SequenceEqual(
+        Enumerable.Range(0, episodeCount).Select(days => (DateTimeOffset?)firstEpisodeDate.AddDays(days))) &&
+    newestFirst.Take(episodeCount).SequenceEqual(oldestFirst.Take(episodeCount).Reverse()) &&
+    oldestFirst[^1].DatePublished == null && newestFirst[^1].DatePublished == null,
+    "The result sorter applies publication date in both directions on an entire long feed and leaves undated episodes last.");
+
 handler.Text(podcastPage + "atom", """
     <feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Field notes</title>
     <link rel="enclosure" href="recording.opus" length="800" type="audio/ogg"/>
@@ -853,6 +930,49 @@ Require(global.Stations is [{ Name: "Global fixture" }] &&
         "https://open.example/fixture-live"}),
     "Follow only the advertised Global Player live route and probe only its public streams.");
 
+const string swedishListing = "https://www.radio-sveriges.se/nrj";
+const string bauerStation = "https://radioplay.se/nrj";
+const string nrjMp3 = "https://live-bauerse-fm.sharp-stream.com/nrj-fixture-mp3?direct=true";
+handler.Text(swedishListing, """
+    <script type="application/json" id="radio-streams-json">[{"cipher":"fixture"}]</script>
+    <script type="application/ld+json">
+    {"@context":"https://schema.org","@graph":[
+      {"@type":"RadioStation","url":"https://www.radio-sveriges.se/nrj","name":"NRJ Sweden",
+       "sameAs":["https://radioplay.se.unrelated.example/nrj","https://radioplay.se/nrj"]}
+    ]}
+    </script>
+    """);
+handler.Text(bauerStation, """
+    <script id="__NEXT_DATA__" type="application/json">
+    {"page":"/[stationId]","props":{"initialState":{"station":{"data":{
+       "stationName":"NRJ","stationStreams":[
+         {"streamUrl":"https://live-bauerse-fm.sharp-stream.com/nrj-fixture-mp3?direct=true","streamType":"mp3","streamPremium":false},
+         {"streamUrl":"https://audio.example/premium.mp3","streamType":"mp3","streamPremium":true},
+         {"streamUrl":"https://audio.example/unclassified.mp3","streamType":"mp3"}
+       ]}},
+       "stationList":{"stationsById":{"other":{"stationStreams":[
+         {"streamUrl":"https://audio.example/unrelated.mp3","streamType":"mp3","streamPremium":false}
+       ]}}}
+    }}}
+    </script>
+    """);
+handler.Audio(nrjMp3, mp3);
+int beforeBauer = handler.Seen.Count;
+var bauer = await engine.FindAsync(new Uri(swedishListing), CancellationToken.None);
+Require(bauer.Stations is [{ Name: "NRJ Sweden", Format: "MP3" }] &&
+    bauer.Stations[0].Url.AbsoluteUri == nrjMp3 && bauer.Stations[0].FoundOn.AbsoluteUri == swedishListing &&
+    handler.Seen.Skip(beforeBauer).SequenceEqual([swedishListing, bauerStation, nrjMp3]),
+    "Find the advertised RadioPlay station, keeping only the selected station's explicitly public audio.");
+
+const string krclPage = "https://www.krcl.org/listen-live";
+const string krclStream = "https://stream.xmission.com/krcl-high";
+handler.Audio(krclStream, mp3);
+int beforeKrcl = handler.Seen.Count;
+var krcl = await engine.FindAsync(new Uri(krclPage), CancellationToken.None);
+Require(krcl.Stations is [{ Name: "KRCL" }] && krcl.Stations[0].FoundOn.AbsoluteUri == krclPage &&
+    handler.Seen.Skip(beforeKrcl).SequenceEqual([krclStream]),
+    "Resolve the KRCL listening page to the station's public HTTPS stream.");
+
 const string secureHome = "https://country-fixture.example/";
 const string securePlayer = "https://streamdb9web.securenetsystems.net/cirruscontent/TESTFM";
 const string secureStable = "https://ice42.securenetsystems.net/TESTFM";
@@ -1009,12 +1129,27 @@ try
         !PublicNetwork.TryUrl("https://listen.di.fm/trance?%6cisten_key=fixture", null, out _) &&
         PublicNetwork.TryUrl("https://elsewhere.example/live?token=public-selector", null, out _),
         "Keep known DI.FM subscriber routes out of verification without stripping public stream parameters.");
+    const string xiphExport = "https://dir.xiph.org/yp.xml";
+    const string xiphMount = "https://radio.example/xiph-only";
+    handler.Text(xiphExport, """
+        <directory>
+          <entry><server_name>Xiph only radio</server_name><listen_url>https://radio.example/xiph-only</listen_url></entry>
+          <entry><server_name>Xiph only radio</server_name><listen_url>http://127.0.0.1/private</listen_url></entry>
+          <entry><server_name>Xiph only radio</server_name><listen_url></listen_url></entry>
+          <entry><server_name>WTEST from Xiph</server_name><listen_url>https://radio.example/xiph-wtest</listen_url></entry>
+          <entry><server_name>Guitar Station</server_name><genre>Blues, Soul</genre><listen_url>https://radio.example/xiph-blues</listen_url></entry>
+          <entry><server_name>Unrelated radio</server_name><listen_url>https://radio.example/unrelated</listen_url></entry>
+        </directory>
+        """, "application/xml");
+    handler.Audio(xiphMount, mp3);
+    handler.Audio("https://radio.example/xiph-wtest", mp3);
+    handler.Audio("https://radio.example/xiph-blues", mp3);
     int beforeName = handler.Seen.Count;
     var byName = await lookup.FindByNameAsync("wtest", CancellationToken.None);
-    Require(byName.Stations.Select(station => station.Name).ToHashSet().SetEquals(["WTEST", "WTEST-FM Harbour"]) &&
+    Require(byName.Stations.Select(station => station.Name).ToHashSet().SetEquals(["WTEST", "WTEST-FM Harbour", "WTEST from Xiph"]) &&
         byName.Stations[0].FoundOn.IdnHost == "iprd-org.github.io" &&
-        handler.Seen.Skip(beforeName).SequenceEqual([iprdApi, "https://radio.example/wtest-extra", "https://radio.example/wtest-live"]),
-        "Search both catalogues locally, rank exact matches first, preserve the source and do not resend duplicate streams.");
+        handler.Seen.Skip(beforeName).SequenceEqual([xiphExport, iprdApi, "https://radio.example/wtest-extra", "https://radio.example/wtest-live", "https://radio.example/xiph-wtest"]),
+        "Search all three catalogues, rank exact matches first, preserve the source and do not resend duplicate streams.");
     int beforeWarmName = handler.Seen.Count;
     await lookup.FindByNameAsync("WTEST", CancellationToken.None);
     Require(!handler.Seen.Skip(beforeWarmName).Contains(iprdApi) &&
@@ -1024,23 +1159,42 @@ try
     var byFilename = await lookup.FindByNameAsync("W TEST.mp3", CancellationToken.None);
     Require(byFilename.Stations is [{ Name: "WTEST" }], "Match compact names with an optional audio filename suffix.");
 
-    const string xiphExport = "https://dir.xiph.org/yp.xml";
-    const string xiphMount = "https://radio.example/xiph-only";
-    handler.Text(xiphExport, """
-        <directory>
-          <entry><server_name>Xiph only radio</server_name><listen_url>https://radio.example/xiph-only</listen_url></entry>
-          <entry><server_name>Xiph only radio</server_name><listen_url>http://127.0.0.1/private</listen_url></entry>
-          <entry><server_name>Xiph only radio</server_name><listen_url></listen_url></entry>
-          <entry><server_name>Unrelated radio</server_name><listen_url>https://radio.example/unrelated</listen_url></entry>
-        </directory>
-        """, "application/xml");
-    handler.Audio(xiphMount, mp3);
+    const string jazzQuery = "https://de1.api.radio-browser.info/json/stations/search?tag=jazz&tagExact=true&hidebroken=true&order=votes&reverse=true&limit=24&is_https=true";
+    const string bluesQuery = "https://de1.api.radio-browser.info/json/stations/search?tag=blues&tagExact=true&hidebroken=true&order=votes&reverse=true&limit=24&is_https=true";
+    const string genreStation = "https://radio.example/blue-room-live";
+    handler.Text(jazzQuery, """
+        [
+          {"name":"The Blue Room","homepage":"https://radio.example/","url":"https://radio.example/blue-room-live"},
+          {"name":"Duplicate","homepage":"https://radio.example/","url":"https://radio.example/blue-room-live"},
+          {"name":"Private","homepage":"https://radio.example/","url":"http://127.0.0.1/private"}
+        ]
+        """, "application/json");
+    handler.Text(bluesQuery, "[]", "application/json");
+    handler.Audio(genreStation, mp3);
+    var genreSearch = new SearchSequence(fixtureClient, directoryCache.FullName);
+    Require(RadioGenres.Names.Count >= 150 && RadioGenres.Match("DnB")?.Tag == "drum and bass" &&
+        RadioGenres.Match("World Music")?.Tag == "world music" && RadioGenres.Match("Forro")?.Name == "Forró" &&
+        RadioGenres.Match("Afrobeat")?.Tag == "afrobeat" && RadioGenres.Match("Afrobeats")?.Tag == "afrobeats",
+        "Share the expanded genre list with the Watch and accept common spellings while keeping distinct genres separate.");
+    int beforeGenre = handler.Seen.Count;
+    var jazz = await genreSearch.FindStationAsync("  jAZZ  ", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true);
+    Require(jazz.Method == SearchMethod.Directory && jazz.Result.Stations is [{ Name: "The Blue Room", IsTrack: false }] &&
+        handler.Seen.Skip(beforeGenre).SequenceEqual([jazzQuery, genreStation]),
+        "A typed genre must find verified stations tagged Jazz even when Jazz is absent from their names.");
+    int beforeEmptyGenre = handler.Seen.Count;
+    var blues = await genreSearch.FindStationAsync("Blues", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true);
+    Require(blues.Method == SearchMethod.Directory && blues.Result.Stations is [{ Name: "Guitar Station" }] &&
+        handler.Seen.Skip(beforeEmptyGenre).SequenceEqual([bluesQuery, "https://radio.example/xiph-blues"]),
+        "Xiph genre tags supply a station when Radio Browser has no match, without starting a podcast lookup.");
+
     int beforeXiph = handler.Seen.Count;
     var xiph = await lookup.FindByNameAsync("Xiph only radio", CancellationToken.None);
     Require(xiph.Stations is [{ Name: "Xiph only radio", IsTrack: false }] &&
         xiph.Stations[0].FoundOn.AbsoluteUri == "https://dir.xiph.org/" &&
-        handler.Seen.Skip(beforeXiph).SequenceEqual([xiphExport, xiphMount]),
-        "Use the public Icecast catalogue only after the other catalogues miss, verifying only safe matching streams.");
+        handler.Seen.Skip(beforeXiph).SequenceEqual([xiphMount]),
+        "Verify safe matching streams from the public Icecast catalogue even when no primary directory matches.");
     int beforeWarmXiph = handler.Seen.Count;
     var warmXiph = await lookup.FindByNameAsync("xiph only radio", CancellationToken.None);
     Require(warmXiph.Stations.Count == 1 && handler.Seen.Skip(beforeWarmXiph).SequenceEqual([xiphMount]),
@@ -1107,6 +1261,59 @@ try
         handler.Seen.Skip(beforeTales).SequenceEqual([talesSearch, talesMainFeed]),
         "Choosing a show reads only its public feed and exposes its episodes as tracks.");
 
+    const string partialPodcastSearch = "https://api.podcastindex.org/search?term=world%20history&limit=12";
+    handler.Text(partialPodcastSearch, """
+        {"results":[
+          {"collectionName":"Empire: WORLD HISTORY","artistName":"Goalhanger","kind":"podcast","feedUrl":"https://podcast.example/empire.xml"},
+          {"collectionName":"Otherworld History","kind":"podcast","feedUrl":"https://podcast.example/otherworld.xml"},
+          {"collectionName":"World History Archive","kind":"podcast","feedUrl":"https://podcast.example/archive.xml"},
+          {"collectionName":"The History of the World","kind":"podcast","feedUrl":"https://podcast.example/reordered.xml"},
+          {"collectionName":"The World Historyish Show","kind":"podcast","feedUrl":"https://podcast.example/historyish.xml"},
+          {"collectionName":"Tales of World—History Today","kind":"podcast","feedUrl":"https://podcast.example/today.xml"}
+        ]}
+        """, "application/json");
+    int beforePartialPodcast = handler.Seen.Count;
+    var partialPodcast = await names.FindStationAsync("world history", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true, listPodcastShows: true);
+    Require(partialPodcast.Method == SearchMethod.Podcast &&
+        partialPodcast.Result.PodcastShows is [{ Title: "World History Archive" },
+            { Title: "Empire: WORLD HISTORY", Publisher: "Goalhanger" }, { Title: "Tales of World—History Today" }] &&
+        handler.Seen.Skip(beforePartialPodcast).SequenceEqual([partialPodcastSearch]),
+        "Match whole podcast title phrases anywhere, ordering title prefixes ahead of interior matches.");
+
+    const string shortCrime = "https://api.podcastindex.org/search?term=True%20Crim&limit=12";
+    const string appleShortCrime = "https://itunes.apple.com/search?term=True%20Crim&entity=podcast&limit=12";
+    handler.Text(shortCrime, """{"results":[]}""", "application/json");
+    handler.Text(appleShortCrime, """
+        {"results":[
+          {"collectionName":"True Crime Garage","kind":"podcast","feedUrl":"https://podcast.example/garage.xml"},
+          {"collectionName":"Casefile True Crime","kind":"podcast","feedUrl":"https://podcast.example/casefile.xml"},
+          {"collectionName":"True Criminal Justice Reform","kind":"podcast","feedUrl":"https://podcast.example/unrelated-title.xml"},
+          {"collectionName":"True Crime Private","kind":"podcast","feedUrl":"https://127.0.0.1/feed.xml"}
+        ]}
+        """, "application/json");
+    int beforeShortCrime = handler.Seen.Count;
+    var shortCrimeResult = await names.FindStationAsync("True Crim", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true, listPodcastShows: true);
+    Require(shortCrimeResult.Result.PodcastShows is [{ Title: "True Crime Garage" }, { Title: "Casefile True Crime" }] &&
+        handler.Seen.Skip(beforeShortCrime).SequenceEqual([shortCrime, appleShortCrime]),
+        "A four-letter partial word can find public podcast feeds through the fallback directory.");
+
+    const string misspelling = "https://api.podcastindex.org/search?term=True%20Criem&limit=12";
+    const string appleMisspelling = "https://itunes.apple.com/search?term=True%20Criem&entity=podcast&limit=12";
+    handler.Text(misspelling, """{"results":[]}""", "application/json");
+    handler.Text(appleMisspelling, """
+        {"results":[
+          {"collectionName":"True Crime Garage","kind":"podcast","feedUrl":"https://podcast.example/garage.xml"},
+          {"collectionName":"Casefile True Crime","kind":"podcast","feedUrl":"https://podcast.example/casefile.xml"},
+          {"collectionName":"Drew Crime","kind":"podcast","feedUrl":"https://podcast.example/two-errors.xml"}
+        ]}
+        """, "application/json");
+    var spellingResult = await names.FindStationAsync("True Criem", CancellationToken.None,
+        preferHttpsPlayback: true, includePodcasts: true, listPodcastShows: true);
+    Require(spellingResult.Result.PodcastShows is [{ Title: "True Crime Garage" }, { Title: "Casefile True Crime" }],
+        "Allow one adjacent transposition in a podcast phrase and keep unrelated titles out.");
+
     int beforeRadioOnly = handler.Seen.Count;
     var radioOnly = await names.FindStationAsync("Stroonge Cast", CancellationToken.None);
     Require(radioOnly.Method == SearchMethod.Directory && radioOnly.Result.Stations.Count == 0 &&
@@ -1134,7 +1341,7 @@ try
         !SearchSequence.CanSearchStation("https://127.0.0.1/path"),
         "Recognize a podcast title with ordinary punctuation without turning a private address into a name search.");
 
-    var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v1.json.gz");
+    var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v2.json.gz");
     var previousXiph = File.ReadAllBytes(xiphCache);
     File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));
     handler.Text(xiphExport, """
@@ -1320,6 +1527,19 @@ var namedListing = await engine.FindAsync(new Uri(namesRoot), CancellationToken.
 Require(namedListing.Stations.Select(s => s.Name).SequenceEqual(["Capital London", "Capital North East", "Capital North Wales"]),
     "Server listing results sort by displayed station name, not mount order.");
 
+var buttonListingPage = new Uri("https://radio-buttons.example/stations");
+var buttonListing = Extraction.Read("""
+    <title>Area stations</title>
+    <button data-stream="https://audio.example/north.m3u" data-label="North Radio">Play</button>
+    <button data-stream-url="https://audio.example/south" data-label="South &amp; Coast">Play</button>
+    """, "text/html", buttonListingPage, new Link(buttonListingPage, buttonListingPage, LinkKind.Player),
+    buttonListingPage, CancellationToken.None);
+Require(buttonListing.Links.Single(link => link.Url.AbsolutePath == "/north.m3u") is
+        { Kind: LinkKind.Playlist, Name: "North Radio" } &&
+    buttonListing.Links.Single(link => link.Url.AbsolutePath == "/south") is
+        { Kind: LinkKind.Audio, Name: "South & Coast" },
+    "Keep the station names published on individual radio play buttons.");
+
 const string globalTls = "https://media-ssl.musicradio.com/";
 const string globalAdvertised = "https://media-ice.musicradio.com";
 string GlobalCard(string path, string? title = null) =>
@@ -1463,6 +1683,8 @@ sealed class Fixture : HttpMessageHandler
     public List<string> Seen { get; } = [];
     public Dictionary<string, string> Forms { get; } = [];
     public Action? OnRequest { get; set; }
+    private string? largeTagAudio;
+    public void LargeTagAudio(string uri) => largeTagAudio = uri;
     public void Text(string uri, string text, string type = "text/html") => fixtures[uri] = () =>
         new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, type) };
     public void Audio(string uri, byte[] bytes, string? name = null, string? br = null,
@@ -1498,9 +1720,31 @@ sealed class Fixture : HttpMessageHandler
         Seen.Add(path);
         if (request.Method == HttpMethod.Post && request.Content != null)
             Forms[path] = await request.Content.ReadAsStringAsync(token);
-        var response = fixtures.TryGetValue(path, out var create) ? create() : new(HttpStatusCode.NotFound);
+        var response = path == largeTagAudio ? LargeTagResponse(request) :
+            fixtures.TryGetValue(path, out var create) ? create() : new(HttpStatusCode.NotFound);
         response.RequestMessage = request;
         return response;
+    }
+
+    private static HttpResponseMessage LargeTagResponse(HttpRequestMessage request)
+    {
+        const int offset = 1048586, size = offset + 4096;
+        byte[] bytes = new byte[4096];
+        var range = request.Headers.Range?.Ranges.Single();
+        if (range == null)
+        {
+            "ID3"u8.CopyTo(bytes);
+            bytes[3] = 4;
+            bytes[7] = 64; // 1 MiB of tag content.
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes)
+                { Headers = { ContentLength = size, ContentType = new("audio/mpeg") } } };
+        }
+        if (range.From != offset || range.To != size - 1) return new(HttpStatusCode.RequestedRangeNotSatisfiable);
+        byte[] frame = [0xff, 0xfb, 0x90, 0x64];
+        frame.CopyTo(bytes, 0);
+        frame.CopyTo(bytes, 417);
+        return new(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(bytes)
+            { Headers = { ContentType = new("audio/mpeg"), ContentRange = new(offset, size - 1, size) } } };
     }
 
     private sealed class NetworkBody(byte[] data) : MemoryStream(data)

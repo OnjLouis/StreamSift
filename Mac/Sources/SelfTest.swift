@@ -6,6 +6,23 @@ func selfTest() throws {
         if !passed() { throw UpdateFailure.invalid(label) }
     }
 
+    try require(RadioGenreCatalog.names.count >= 150 && Set(RadioGenreCatalog.names).count == RadioGenreCatalog.names.count &&
+                RadioGenreCatalog.filtered(" afroBEATS ") == ["Afrobeats"] && RadioGenreCatalog.filtered("forro") == ["Forró"] &&
+                RadioGenreCatalog.filtered("dub").contains("Dubstep") && RadioGenreCatalog.filtered("unknown genre").isEmpty,
+                "The desktop picker filters the full bundled genre catalogue")
+
+    let savedReceiver = Station(name: "Saved FM", url: "https://Radio.Example:443/subpath", format: FMReceiver.mediaFormat,
+                                bitrate: nil, foundOn: "https://radio.example/")
+    let receiver = FMReceiver(name: "Public FM", city: "", country: "", countryName: "",
+                              address: URL(string: "https://radio.example/subpath/")!)
+    let fallbackReceiver = FMReceiver(name: "Previous selection", city: "", country: "", countryName: "",
+                                      address: URL(string: "https://other.example/")!)
+    let savedAddress = FMReceiver.from(savedReceiver)?.address
+    try require(savedAddress == receiver.address &&
+                FMReceiver.preferredIndex(in: [fallbackReceiver, receiver], playing: savedAddress, fallback: fallbackReceiver.address) == 1 &&
+                FMReceiver.preferredIndex(in: [fallbackReceiver], playing: savedAddress, fallback: fallbackReceiver.address) == 0,
+                "The FM picker reveals a playing favourite by its canonical address within the current filter")
+
     guard let failureData = SearchCompletionCue.failureData else { throw UpdateFailure.invalid("Missing failure cue") }
     try require(failureData.count == 18462 && NSSound(data: failureData) != nil, "Failure cue decodes as a sound")
     try require(SearchCompletionCue.select(verifiedStreams: 0, enabled: true, cancelled: false) == .failure &&
@@ -21,16 +38,16 @@ func selfTest() throws {
     let defaults = UserDefaults(suiteName: store)!
     defer { defaults.removePersistentDomain(forName: store) }
     var prefs = Preferences(reading: defaults)
-    try require(prefs.appearance == .system && prefs.sounds && prefs.startupUpdates && !prefs.automaticFallback && prefs.mediaPlayer == .automatic &&
+    try require(prefs.appearance == .system && prefs.sounds && prefs.startupUpdates && prefs.mediaPlayer == .automatic &&
                 prefs.folder == Preferences.defaultFolder, "Initial settings")
     try require(AppearanceChoice.system.appKitAppearance == nil && AppearanceChoice.light.appKitAppearance?.name == .aqua &&
                 AppearanceChoice.dark.appKitAppearance?.name == .darkAqua, "System, Light and Dark map to native appearances")
     defaults.set("unknown", forKey: "Appearance")
     try require(Preferences(reading: defaults).appearance == .system, "An unknown appearance follows the system")
     defaults.set(false, forKey: "CheckUpdatesAtStartup")
-    try require(!Preferences(reading: defaults).startupUpdates, "An explicit startup update opt-out stays off")
+    try require(!Preferences(reading: defaults).startupUpdates && !Preferences(reading: defaults).installUpdatesSilently,
+                "A startup update opt-out stays off and older settings do not opt in to silent updates")
     defaults.set(true, forKey: "CheckUpdatesAtStartup")
-    try require(!Preferences(reading: defaults).automaticFallback, "Older settings leave fallback off")
     let savedPlayerPath = root.appendingPathComponent("Portable Player.app").path
     defaults.set("custom", forKey: "MediaPlayer")
     defaults.set(savedPlayerPath, forKey: "CustomPlayerPath")
@@ -43,12 +60,40 @@ func selfTest() throws {
                 "The player list includes Custom only after a path is chosen")
     prefs.sounds = false
     prefs.startupUpdates = true
-    prefs.automaticFallback = true
+    prefs.installUpdatesSilently = true
     prefs.mediaPlayer = .vlc
     prefs.appearance = .dark
     prefs.customFolder = root.path
     prefs.save(to: defaults)
     try require(prefs == Preferences(reading: defaults), "Settings round trip")
+    try MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        let settings = PreferencesWindow(current: prefs, currentFolder: root, manual: {},
+            changeFolder: { _, _, _ in }, syncFavourites: { _ in }, apply: { _ in })
+        let window = settings.window
+        guard let tabs = window.initialFirstResponder as? SettingsTabs else {
+            throw UpdateFailure.invalid("Settings start on the tab control")
+        }
+        func key(_ code: Int, _ character: String, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code))!
+        }
+        try require(window.makeFirstResponder(tabs), "The settings tab control takes keyboard focus")
+        let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+        window.sendEvent(key(kVK_RightArrow, right))
+        try require(tabs.selectedTabViewItem?.identifier as? String == "Playlists and Favourites",
+                    "Right arrow selects Playlists and Favourites")
+        window.sendEvent(key(kVK_Tab, "\t"))
+        try require(window.focusedView?.accessibilityLabel() == "Choose Playlists and Favourites Folder",
+                    "Tab enters Playlists and Favourites on the folder chooser")
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        try require(window.focusedView === tabs, "Shift+Tab returns to the tabs")
+        window.sendEvent(key(kVK_RightArrow, right))
+        try require(tabs.selectedTabViewItem?.identifier as? String == "Updates",
+                    "The tab strip retains arrow navigation after returning to it")
+        try FMTuningSheet.checkKeyboardNavigation(receiver: receiver)
+    }
     var history = SearchHistory(reading: defaults)
     try require(history.entries.isEmpty, "No default history")
     let failed = history.remember("radio.example/no-stream", verifiedStreams: 0, in: defaults)
@@ -93,11 +138,59 @@ func selfTest() throws {
     let favouritesPlaylist = root.appendingPathComponent("Favourites.m3u8")
     try Favourites.exportPlaylist(savedFavourites, to: favouritesPlaylist)
     let favouriteImport = try Favourites.importPlaylist(favouritesPlaylist)
-    try require(favouriteImport.skipped == 0 && favouriteImport.stations.map(\.name) == savedFavourites.map(\.name) &&
+    try require(favouriteImport.skipped == 0 && favouriteImport.isStreamSiftExport &&
+                favouriteImport.stations.map(\.name) == savedFavourites.map(\.name) &&
                 favouriteImport.stations.map(\.url) == savedFavourites.map(\.url) &&
                 favouriteImport.stations.map(\.format) == ["MP3", "MP2"] &&
                 favouriteImport.stations.map { $0.isTrack == true } == [false, true],
                 "Native scanner preserves names, URLs, formats and kinds across M3U8 transfer")
+    let pls = root.appendingPathComponent("Radio Mix.pls")
+    try "[playlist]\nFile1=\(savedRadio.url)\nTitle1=Radio Example\nLength1=-1\nFile2=\(savedTrack.url)\nLength2=42\n".write(to: pls, atomically: true, encoding: .utf8)
+    let radioMix = try Favourites.importPlaylist(pls)
+    let legacy = Favourites.readGroups(from: defaults)
+    let memberships = [FavouriteGroup(key: "", stations: [savedRadio, savedTrack]),
+                       FavouriteGroup(key: "Imported", stations: [savedRadio, savedTrack])]
+    let removed = Favourites.removing([savedRadio.url, savedTrack.url], from: memberships, key: "")
+    try require(removed == [memberships[1]], "Bulk removal keeps copies in the other playlist")
+    try require(Favourites.removing([savedRadio.url, savedTrack.url], from: memberships, key: nil).isEmpty,
+                "Bulk removal from All Favourites applies to every playlist")
+    let added = Favourites.adding(radioMix.stations, to: legacy, key: Favourites.playlistKey(for: pls))
+    try require(!radioMix.isStreamSiftExport && radioMix.stations.first?.name == "Radio Example" &&
+                radioMix.stations.last?.isTrack == true && legacy.first?.key == "" &&
+                added.added == 2 && added.groups.last?.name == "Radio Mix",
+                "PLS imports keep group membership, titles, track type and migrated favourites")
+    try Favourites.saveGroups(added.groups, to: defaults)
+    let afterDeletion = Favourites.readGroups(from: defaults).filter { $0.key != "Radio Mix" }
+    try Favourites.saveGroups(afterDeletion, to: defaults)
+    try require(Favourites.readGroups(from: defaults).flatMap(\.stations) == savedFavourites,
+                "Removing a playlist preserves matching entries from another group")
+    let shared = root.appendingPathComponent("Shared")
+    try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
+    let remoteGroups = [FavouriteGroup(key: "Radio Mix", stations: [savedRadio, savedTrack])]
+    let remote = try Favourites.sync(shared, groups: remoteGroups, checkpoint: nil, merge: false)
+    let offline = Station(name: "HTTP Example", url: "http://radio.example/live", format: "MP3", bitrate: nil,
+                          foundOn: "http://radio.example/")
+    let macGroups = [FavouriteGroup(key: "", stations: [offline])]
+    let joined = try Favourites.sync(shared, groups: macGroups, checkpoint: nil, merge: false)
+    try require(joined.checkpoint == remote.checkpoint && joined.groups?.map(\.key) == ["", "Radio Mix"] &&
+                joined.groups?.flatMap(\.stations).map(\.url) == [offline.url, savedRadio.url, savedTrack.url],
+                "Shared sync reads the other device's groups and preserves Mac-only HTTP favourites")
+    let nextRemote = [FavouriteGroup(key: "Radio Mix", stations: [savedTrack])]
+    _ = try Favourites.sync(shared, groups: nextRemote, checkpoint: remote.checkpoint, merge: false)
+    let updated = try Favourites.sync(shared, groups: joined.groups ?? [], checkpoint: joined.checkpoint, merge: false)
+    try require(updated.groups?.flatMap(\.stations).map(\.url) == [offline.url, savedTrack.url],
+                "Shared sync applies remote deletions without removing Mac-only favourites")
+    let renamed = Station(name: "Local Name", url: savedTrack.url, format: savedTrack.format, bitrate: nil,
+                          foundOn: savedTrack.foundOn, isTrack: true)
+    let localEdit = [FavouriteGroup(key: "Radio Mix", stations: [renamed])]
+    _ = try Favourites.sync(shared, groups: remoteGroups, checkpoint: updated.checkpoint, merge: false)
+    do {
+        _ = try Favourites.sync(shared, groups: localEdit, checkpoint: updated.checkpoint, merge: false)
+        try require(false, "Divergent copies must require confirmation")
+    } catch SharedFavouritesError.conflict {}
+    let merged = try Favourites.sync(shared, groups: localEdit, checkpoint: updated.checkpoint, merge: true)
+    try require(merged.groups?.flatMap(\.stations).map(\.name) == [renamed.name, savedRadio.name],
+                "An explicit shared merge keeps the Mac name and includes favourites from the other device")
     let addressed = Station(name: "Example", url: "https://radio.example:9020/stream?token=fixture",
                             format: "MP3", bitrate: 128, foundOn: "https://radio.example/list", listeners: 0)
     let detail = DetailRow.rows(for: addressed, selectedCount: 2)
@@ -393,6 +486,13 @@ func selfTest() throws {
                 "Read split fallback progress without losing the final scanner reply")
     _ = output.receive(Data("\n".utf8))
     try require(output.invalid, "Reject an unexpected third progress line")
+    var progressive = ScannerOutput(fallback: true, progressive: true)
+    var preview: [Station] = []
+    let progressiveRow = #"{"name":"First row","url":"https://radio.example/one","format":"MP3","foundOn":"https://radio.example/"}"#
+    _ = progressive.receive(Data("ro".utf8)) { preview.append($0) }
+    let next = progressive.receive(Data(("w:" + progressiveRow + "\n--directory-json\n" + response).utf8)) { preview.append($0) }
+    try require(preview.map(\.name) == ["First row"] && next == [.directory] && !progressive.invalid &&
+                progressive.payload == Data(response.utf8), "Read a verified row before the final scanner reply")
     let fallbackReply = #"{"stations":[],"requests":3,"unreachable":0,"limitReached":false,"method":"--directory-json","attempts":3,"failedMethods":1}"#
     let result = try JSONDecoder().decode(SearchResult.self, from: Data(fallbackReply.utf8))
     try require(result.method == .directory && result.summary.hasSuffix("Tried 3 methods. Methods that could not finish: 1."),

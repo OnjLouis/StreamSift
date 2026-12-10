@@ -5,9 +5,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.3.8</Version>
+    <Version>1.4.18</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>StreamSift</Product>
+    <ApplicationIcon>Assets/StreamSift.ico</ApplicationIcon>
     <Company>OnjLouis</Company>
     <StreamSiftUpdatePublicKey Condition="'$(StreamSiftUpdatePublicKey)' == ''">Assets/UpdatePublicKey.xml</StreamSiftUpdatePublicKey>
   </PropertyGroup>

@@ -1,0 +1,252 @@
+using System.Globalization;
+using System.Buffers.Binary;
+using System.Net.WebSockets;
+using System.Text;
+
+namespace StreamSift;
+
+internal enum KiwiMode { AM, LSB, USB, CW, NFM, WFM }
+
+internal interface ISessionReceiverTuning
+{
+    KiwiBand Band { get; }
+    decimal Frequency { get; }
+    KiwiMode Mode { get; }
+    IReadOnlyList<KiwiMode> SupportedModes { get; }
+    int? SignalDbm { get; }
+    Task TuneAsync(decimal frequency, KiwiMode mode, CancellationToken token);
+}
+
+internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : ReceiverAudioStream, ISessionReceiverTuning
+{
+    internal static readonly IReadOnlyList<KiwiMode> Modes = [KiwiMode.AM, KiwiMode.LSB, KiwiMode.USB, KiwiMode.CW];
+    private const int SoundHeaderBytes = 10;
+    private const int SignalOffset = 8, SignalBias = 127;
+    private const byte UnsupportedSoundFlags = 0x08 | 0x10; // Stereo/IQ or compressed audio.
+    private const byte LittleEndianSound = 0x80;
+    private readonly SemaphoreSlim sends = new(1);
+    private readonly byte[] frame = new byte[64 * 1024];
+    private readonly KiwiFlac flac = new();
+    private readonly byte[] pcm = new byte[KiwiFlac.BlockBytes];
+    private readonly byte[] encoded = new byte[KiwiFlac.MaximumFrameBytes];
+    private int position, end, encodedPosition, encodedEnd, sampleRate;
+    private bool authenticated, configured;
+    private long nextKeepAlive;
+    private volatile int frequencyHz = (int)(band.Start * 1000000m);
+    private volatile KiwiMode mode;
+    private volatile int signalDbm = int.MinValue;
+    internal bool NarrowBandwidth { get; private set; }
+    internal decimal Frequency => frequencyHz / 1000000m;
+    internal KiwiBand Band => band;
+    internal KiwiMode Mode => mode;
+    KiwiBand ISessionReceiverTuning.Band => Band;
+    decimal ISessionReceiverTuning.Frequency => Frequency;
+    KiwiMode ISessionReceiverTuning.Mode => Mode;
+    IReadOnlyList<KiwiMode> ISessionReceiverTuning.SupportedModes => Modes;
+    public int? SignalDbm => signalDbm == int.MinValue ? null : signalDbm;
+    Task ISessionReceiverTuning.TuneAsync(decimal frequency, KiwiMode selectedMode, CancellationToken token) =>
+        TuneAsync(frequency, selectedMode, token);
+    protected override int PrerollBytes => 4096;
+
+    internal static async Task<ReceiverAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
+    {
+        if (receiver.Kiwi == null || !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out var address))
+            throw new InvalidDataException("This is not a public KiwiSDR address.");
+        using var client = PublicNetwork.CreateClient();
+        var statusAddress = new Uri(address, "status");
+        using var response = await RequestAsync(statusAddress).ConfigureAwait(false);
+        byte[] status;
+        if (TryStatusRedirect(statusAddress, response.Headers.Location, (int)response.StatusCode, out var redirected))
+        {
+            using var follow = await RequestAsync(redirected).ConfigureAwait(false);
+            status = await FmdxCatalogue.ReadDocumentAsync(follow, "text/plain", token).ConfigureAwait(false);
+            address = new Uri(redirected, "/");
+        }
+        else status = await FmdxCatalogue.ReadDocumentAsync(response, "text/plain", token).ConfigureAwait(false);
+        KiwiBand currentBand = ReadStatus(Encoding.UTF8.GetString(status));
+        var socket = new UriBuilder(new Uri(address, $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}/SND"))
+        {
+            Scheme = address.Scheme == "https" ? "wss" : "ws", Port = address.Port
+        }.Uri;
+        var transport = await FmdxConnection.UpgradeAsync(PublicNetwork.CreateClient(), socket, null, token,
+            allowPlaintext: address.Scheme == "http").ConfigureAwait(false);
+        var audio = new KiwiAudio(transport, currentBand);
+        try
+        {
+            await audio.SendAsync("SET auth t=kiwi p=#", token).ConfigureAwait(false);
+            await audio.SendAsync("SET ident_user=StreamSift", token).ConfigureAwait(false);
+            await audio.SendAsync("SET compression=0", token).ConfigureAwait(false);
+            if (!await audio.NextAudioAsync(token).ConfigureAwait(false)) throw new EndOfStreamException();
+            var header = KiwiFlac.StreamInfo(audio.sampleRate);
+            header.CopyTo(audio.encoded, 0);
+            audio.encodedEnd = header.Length;
+            return audio;
+        }
+        catch { audio.Dispose(); throw; }
+
+        async Task<HttpResponseMessage> RequestAsync(Uri target)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, target);
+            request.Headers.UserAgent.ParseAdd("StreamSift");
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        }
+    }
+
+    internal static bool TryStatusRedirect(Uri original, Uri? location, int status, out Uri target)
+    {
+        target = null!;
+        return status is 301 or 302 or 307 or 308 && location != null &&
+            PublicNetwork.TryUrl(location.OriginalString, original, out target) && target.IdnHost == original.IdnHost &&
+            target.AbsolutePath == "/status" && target.Query.Length == 0 &&
+            (target.Scheme == original.Scheme && (target.Port == original.Port || target.Port == 8073) ||
+             original.Scheme == "http" && target.Scheme == "https" && target.Port == 443);
+    }
+
+    internal static KiwiBand ReadStatus(string text)
+    {
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in text.Split('\n'))
+        {
+            int equals = line.IndexOf('=');
+            if (equals > 0) fields.TryAdd(line[..equals], line[(equals + 1)..].Trim());
+        }
+        if (fields.GetValueOrDefault("status") != "active" || fields.GetValueOrDefault("offline") != "no" ||
+            !int.TryParse(fields.GetValueOrDefault("ext_api"), out int api) || api <= 0)
+            throw new InvalidDataException("This KiwiSDR does not currently offer public app playback.");
+        if (int.TryParse(fields.GetValueOrDefault("users"), out int users) &&
+            int.TryParse(fields.GetValueOrDefault("users_max"), out int available) && users >= available)
+            throw new InvalidDataException("This KiwiSDR is full. Try another receiver.");
+        if (!decimal.TryParse(fields.GetValueOrDefault("freq_offset", "0"), NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out decimal offsetValue) || offsetValue != 0 ||
+            fields.GetValueOrDefault("bands")?.Split('-') is not [var lo, var hi] ||
+            !int.TryParse(lo, out int low) || !int.TryParse(hi, out int high) || KiwiBand.FromHertz(low, high) is not { } range)
+            throw new InvalidDataException("This KiwiSDR's frequency range is unsupported.");
+        return range;
+    }
+
+    internal static string TuneCommand(decimal mhz, KiwiMode mode, bool narrowBandwidth = false)
+    {
+        var (name, low, high) = mode switch
+        {
+            KiwiMode.LSB => ("lsb", -2700, -300),
+            KiwiMode.USB => ("usb", 300, 2700),
+            KiwiMode.CW => ("cw", 400, 1000),
+            _ => ("am", -3500, 3500)
+        };
+        if (narrowBandwidth)
+        {
+            int margin = (high - low) / 8;
+            low += margin;
+            high -= margin;
+        }
+        return FormattableString.Invariant($"SET mod={name} low_cut={low} high_cut={high} freq={mhz * 1000:0.000}");
+    }
+
+    internal Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token) =>
+        SendTuningAsync(mhz, selectedMode, null, token);
+
+    internal Task SetBandwidthAsync(bool narrow, CancellationToken token) =>
+        SendTuningAsync(null, null, narrow, token);
+
+    private async Task SendTuningAsync(decimal? frequency, KiwiMode? selectedMode, bool? narrow, CancellationToken token)
+    {
+        await sends.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            decimal mhz = frequency ?? Frequency;
+            KiwiMode nextMode = selectedMode ?? Mode;
+            bool useNarrow = narrow ?? NarrowBandwidth;
+            if (!band.Contains(mhz)) throw new InvalidDataException($"Enter a frequency from {band}.");
+            await WriteAsync(TuneCommand(mhz, nextMode, useNarrow), token).ConfigureAwait(false);
+            frequencyHz = (int)(mhz * 1000000m);
+            mode = nextMode;
+            NarrowBandwidth = useNarrow;
+        }
+        finally { sends.Release(); }
+    }
+
+    protected override async ValueTask<int> ReadAudioAsync(Memory<byte> output, CancellationToken token)
+    {
+        if (encodedPosition == encodedEnd)
+        {
+            int filled = 0;
+            while (filled < pcm.Length)
+            {
+                if (position == end && !await NextAudioAsync(token).ConfigureAwait(false)) return 0;
+                int count = Math.Min(pcm.Length - filled, end - position);
+                frame.AsMemory(position, count).CopyTo(pcm.AsMemory(filled));
+                filled += count;
+                position += count;
+            }
+            encodedEnd = flac.WriteFrame(pcm, encoded);
+            encodedPosition = 0;
+        }
+        int bytes = Math.Min(output.Length, encodedEnd - encodedPosition);
+        encoded.AsMemory(encodedPosition, bytes).CopyTo(output);
+        encodedPosition += bytes;
+        return bytes;
+    }
+
+    private async Task<bool> NextAudioAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            if (configured && Environment.TickCount64 >= nextKeepAlive)
+            {
+                await SendAsync("SET keepalive", token).ConfigureAwait(false);
+                nextKeepAlive = Environment.TickCount64 + 4000;
+            }
+            int length = 0;
+            ValueWebSocketReceiveResult reply;
+            do
+            {
+                if (length == frame.Length) throw new InvalidDataException("KiwiSDR sent an oversized message.");
+                reply = await connection.Socket.ReceiveAsync(frame.AsMemory(length), token).ConfigureAwait(false);
+                if (reply.MessageType == WebSocketMessageType.Close) return false;
+                length += reply.Count;
+            } while (!reply.EndOfMessage);
+            if (length >= 4 && frame.AsSpan(0, 3).SequenceEqual("MSG"u8))
+                await ApplyMessageAsync(Encoding.UTF8.GetString(frame, 4, length - 4), token).ConfigureAwait(false);
+            if (!configured || length <= SoundHeaderBytes || !frame.AsSpan(0, 3).SequenceEqual("SND"u8) ||
+                (frame[3] & UnsupportedSoundFlags) != 0 || (length - SoundHeaderBytes) % 2 != 0) continue;
+            signalDbm = (int)Math.Round(BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(SignalOffset)) / 10d - SignalBias);
+            if ((frame[3] & LittleEndianSound) != 0)
+                for (int i = SoundHeaderBytes; i < length; i += 2) (frame[i], frame[i + 1]) = (frame[i + 1], frame[i]);
+            position = SoundHeaderBytes;
+            end = length;
+            return true;
+        }
+    }
+
+    private async Task ApplyMessageAsync(string message, CancellationToken token)
+    {
+        foreach (var field in message.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (field.Split('=', 2) is not [var key, var value]) continue;
+            if (key is "too_busy" or "down" or "redirect" or "inactivity_timeout" or "kiwi_tlimit" || key == "badp" && value != "0")
+                throw new InvalidDataException("The KiwiSDR declined this listening session. Try another receiver.");
+            if (key == "badp") authenticated = true;
+            if (key == "audio_rate" && int.TryParse(value, out int rate) && rate is >= 8000 and <= 48000 && !configured)
+            {
+                sampleRate = rate;
+                await SendAsync($"SET AR OK in={rate} out=48000", token).ConfigureAwait(false);
+            }
+        }
+        if (configured || !authenticated || sampleRate == 0) return;
+        await SendAsync("SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50", token).ConfigureAwait(false);
+        await TuneAsync(Frequency, Mode, token).ConfigureAwait(false);
+        configured = true;
+    }
+
+    private async Task SendAsync(string command, CancellationToken token)
+    {
+        await sends.WaitAsync(token).ConfigureAwait(false);
+        try { await WriteAsync(command, token).ConfigureAwait(false); }
+        finally { sends.Release(); }
+    }
+
+    private ValueTask WriteAsync(string command, CancellationToken token) =>
+        connection.Socket.SendAsync(Encoding.ASCII.GetBytes(command).AsMemory(), WebSocketMessageType.Text, true, token);
+
+    public override void Dispose() => connection.Dispose();
+}

@@ -7,13 +7,16 @@ public sealed record SearchRun(SearchResult Result, SearchMethod Method, int Att
 public sealed class SearchSequence(HttpClient client, string? cacheDirectory = null)
 {
     private static readonly SearchMethod[] FallbackOrder = [SearchMethod.Passive, SearchMethod.Directory, SearchMethod.Browser];
+    private static readonly TimeSpan RadioHeadStart = TimeSpan.FromMilliseconds(350);
 
     public Task<SearchRun> FindAsync(string input, SearchMethod first, bool fallback, CancellationToken cancel,
-        Action<SearchMethod, int>? starting = null)
+        Action<SearchMethod, int>? starting = null, Action<Station>? verified = null, bool allowBrowser = true)
     {
+        if (first == SearchMethod.Passive && LocalMedia.TryInput(input, out var local))
+            return LocalMedia.FindAsync(local, cancel);
         if (!PublicNetwork.TryInput(input, out var address)) throw new ArgumentException("Invalid public address.");
         var plain = ImplicitHttpAlternative(input, address);
-        return RunAsync(first, fallback, (method, token) => RunMethod(address, plain, method, token), cancel, starting);
+        return RunAsync(first, fallback, (method, token) => RunMethod(address, plain, method, token, verified), cancel, starting, allowBrowser);
     }
 
     internal static Uri? ImplicitHttpAlternative(string input, Uri address)
@@ -43,6 +46,9 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
     internal static string StationText(string input)
     {
         input = input.Trim();
+        if (input.Length > 1 && input[0] == '#' && char.IsLetterOrDigit(input[1]) &&
+            input.Skip(1).All(c => char.IsLetterOrDigit(c) || c == '_'))
+            return input[1..].Replace('_', ' ').TrimEnd();
         // A bare filename is a station-name hint, not a website or a codec filter.
         int dot = input.IndexOf('.');
         if (dot > 0 && input[dot..].ToLowerInvariant() is ".mp3" or ".aac" or ".flac" or ".ogg" or ".opus" &&
@@ -52,9 +58,16 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
 
     public async Task<SearchRun> FindStationAsync(string name, CancellationToken cancel,
         IEnumerable<string>? recentSearches = null, bool preferHttpsPlayback = false, bool includePodcasts = false,
-        bool listPodcastShows = false)
+        bool listPodcastShows = false, Action<Station>? verified = null)
     {
         if (!CanSearchStation(name)) throw new ArgumentException("Invalid station name.");
+        var directory = new DirectoryDiscovery(client, cacheDirectory);
+        if (RadioGenres.Match(StationText(name)) is { } genre)
+        {
+            var genreResults = await directory
+                .FindByGenreAsync(genre.Name, genre.Tag, cancel, preferHttpsPlayback, verified).ConfigureAwait(false);
+            return new SearchRun(genreResults, SearchMethod.Directory, 1, 0);
+        }
         SearchResult? fromWebsite = null;
         if (FindRecentSite(StationText(name), recentSearches) is Uri site)
         {
@@ -62,40 +75,110 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
             deadline.CancelAfter(TimeSpan.FromSeconds(12));
             try
             {
-                fromWebsite = await new Discovery(client).FindAsync(site, deadline.Token).ConfigureAwait(false);
+                fromWebsite = await new Discovery(client).FindAsync(site, deadline.Token, verified: verified).ConfigureAwait(false);
                 if (fromWebsite.Stations.Count > 0) return new SearchRun(fromWebsite, SearchMethod.Passive, 1, 0);
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { }
         }
-        int failedMethods = 0;
-        SearchResult radio;
+        var run = includePodcasts
+            ? await RunNamedSourcesAsync((report, token) => directory.FindByNameAsync(name, token, preferHttpsPlayback, report),
+                token => new PodcastDirectory(client).FindAsync(StationText(name), preferHttpsPlayback, listPodcastShows, token),
+                preferHttpsPlayback, verified, cancel).ConfigureAwait(false)
+            : new SearchRun(await directory.FindByNameAsync(name, cancel, preferHttpsPlayback, verified).ConfigureAwait(false),
+                SearchMethod.Directory, 1, 0);
+        return fromWebsite == null ? run : run with
+        {
+            Result = WithSearchCounts(run.Result, fromWebsite),
+            Attempts = run.Attempts + 1
+        };
+    }
+
+    internal static async Task<SearchRun> RunNamedSourcesAsync(
+        Func<Action<Station>, CancellationToken, Task<SearchResult>> scanRadio,
+        Func<CancellationToken, Task<SearchResult>> scanPodcasts, bool httpsOnly, Action<Station>? verified,
+        CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        using var radioStop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        using var podcastStop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        int winner = 0;
+        const int Radio = 1, Podcast = 2;
+        int failed = 0, attemptedPodcast = 0;
+        var radio = FindRadio();
+        var podcast = FindPodcasts();
         try
         {
-            radio = await new DirectoryDiscovery(client, cacheDirectory).FindByNameAsync(name, cancel, preferHttpsPlayback).ConfigureAwait(false);
+            if (await Task.WhenAny(radio, podcast).ConfigureAwait(false) == podcast &&
+                (await podcast.ConfigureAwait(false)).ExactPodcastMatch &&
+                Interlocked.CompareExchange(ref winner, Podcast, 0) == 0)
+            {
+                radioStop.Cancel();
+                return new SearchRun(await podcast.ConfigureAwait(false), SearchMethod.Podcast, 2, failed);
+            }
+            var foundRadio = await radio.ConfigureAwait(false);
+            if (foundRadio.Stations.Any(IsPlayableRadio))
+            {
+                podcastStop.Cancel();
+                return new SearchRun(podcast.IsCompletedSuccessfully ? WithSearchCounts(foundRadio, podcast.Result) : foundRadio,
+                    SearchMethod.Directory, 1 + Volatile.Read(ref attemptedPodcast), failed);
+            }
+            var foundPodcast = await podcast.ConfigureAwait(false);
+            bool hasPodcasts = HasPodcasts(foundPodcast);
+            return new SearchRun(hasPodcasts ? WithSearchCounts(foundPodcast, foundRadio) :
+                WithSearchCounts(foundRadio with { ListingNotice = foundPodcast.ListingNotice }, foundPodcast),
+                hasPodcasts ? SearchMethod.Podcast : SearchMethod.Directory, 2, failed);
         }
-        catch (HttpRequestException) when (includePodcasts && !cancel.IsCancellationRequested)
+        finally
         {
-            radio = new SearchResult([], 0, 1, false);
-            failedMethods = 1;
+            radioStop.Cancel();
+            podcastStop.Cancel();
+            // Finish unwinding both searches before the caller disposes their shared HTTP client.
+            try { await Task.WhenAll(radio, podcast).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            cancel.ThrowIfCancellationRequested();
         }
-        var attempts = fromWebsite != null ? 2 : 1;
-        radio = radio with { Requests = radio.Requests + (fromWebsite?.Requests ?? 0),
-            Unreachable = radio.Unreachable + (fromWebsite?.Unreachable ?? 0),
-            LimitReached = radio.LimitReached || (fromWebsite?.LimitReached ?? false) };
-        if (!includePodcasts || radio.Stations.Any(station => !preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps))
-            return new SearchRun(radio, SearchMethod.Directory, attempts, failedMethods);
 
-        cancel.ThrowIfCancellationRequested();
-        var podcast = await new PodcastDirectory(client).FindAsync(StationText(name), preferHttpsPlayback, listPodcastShows, cancel).ConfigureAwait(false);
-        bool foundPodcast = podcast.Stations.Count != 0 || podcast.PodcastShows.Count != 0;
-        var result = foundPodcast ? podcast : radio with { ListingNotice = podcast.ListingNotice };
-        return new SearchRun(result with
+        bool IsPlayableRadio(Station station) => !station.IsTrack && !station.IsVideo &&
+            (!httpsOnly || station.Url.Scheme == Uri.UriSchemeHttps);
+
+        async Task<SearchResult> FindRadio()
         {
-            Requests = podcast.Requests + radio.Requests,
-            Unreachable = podcast.Unreachable + radio.Unreachable,
-            LimitReached = podcast.LimitReached || radio.LimitReached
-        }, foundPodcast ? SearchMethod.Podcast : SearchMethod.Directory, attempts + 1, failedMethods);
+            try
+            {
+                return await scanRadio(station =>
+                {
+                    if (IsPlayableRadio(station) && !radioStop.IsCancellationRequested &&
+                        Interlocked.CompareExchange(ref winner, Radio, 0) != Podcast)
+                        verified?.Invoke(station);
+                }, radioStop.Token).ConfigureAwait(false);
+            }
+            catch (HttpRequestException) when (!radioStop.IsCancellationRequested)
+            {
+                failed = 1;
+                return new([], 0, 1, false);
+            }
+        }
+
+        async Task<SearchResult> FindPodcasts()
+        {
+            // Let a quick cached radio match resolve without an extra network lookup.
+            await Task.WhenAny(radio, Task.Delay(RadioHeadStart, podcastStop.Token)).ConfigureAwait(false);
+            podcastStop.Token.ThrowIfCancellationRequested();
+            if (radio.IsCompletedSuccessfully && radio.Result.Stations.Any(IsPlayableRadio))
+                return new([], 0, 0, false);
+            Volatile.Write(ref attemptedPodcast, 1);
+            return await scanPodcasts(podcastStop.Token).ConfigureAwait(false);
+        }
+
+        static bool HasPodcasts(SearchResult result) => result.Stations.Count != 0 || result.PodcastShows.Count != 0;
     }
+
+    private static SearchResult WithSearchCounts(SearchResult result, SearchResult other) => result with
+    {
+        Requests = result.Requests + other.Requests,
+        Unreachable = result.Unreachable + other.Unreachable,
+        LimitReached = result.LimitReached || other.LimitReached
+    };
 
     public async Task<SearchResult> FindPodcastEpisodesAsync(Uri feed, CancellationToken cancel, bool preferHttpsPlayback = false)
     {
@@ -125,22 +208,29 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
         return null;
     }
 
+    internal static string StationWords(string name) =>
+        string.Join(' ', new string(name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
     internal static string CompactStationKey(string name) => new(name.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
-    private Task<SearchResult> RunMethod(Uri address, Uri? plain, SearchMethod method, CancellationToken token) => method switch
+    private Task<SearchResult> RunMethod(Uri address, Uri? plain, SearchMethod method, CancellationToken token,
+        Action<Station>? verified) => method switch
     {
-        SearchMethod.Passive => new Discovery(client).FindInferredAsync(address, plain, token),
+        SearchMethod.Passive => new Discovery(client).FindInferredAsync(address, plain, token, verified),
         SearchMethod.Browser when BrowserDiscovery.IsAvailable => new BrowserDiscovery(client).FindAsync(address, token),
         SearchMethod.Browser => throw new InvalidOperationException("Browser search requires Chrome or Microsoft Edge."),
-        SearchMethod.Directory => new DirectoryDiscovery(client, cacheDirectory).FindAsync(address, token),
+        SearchMethod.Directory => new DirectoryDiscovery(client, cacheDirectory).FindAsync(address, token, verified: verified),
         _ => throw new ArgumentOutOfRangeException(nameof(method))
     };
 
     internal static async Task<SearchRun> RunAsync(SearchMethod first, bool fallback,
         Func<SearchMethod, CancellationToken, Task<SearchResult>> scan, CancellationToken cancel,
-        Action<SearchMethod, int>? starting = null)
+        Action<SearchMethod, int>? starting = null, bool allowBrowser = true)
     {
-        IEnumerable<SearchMethod> methods = fallback ? new[] { first }.Concat(FallbackOrder.Where(method => method != first)) : [first];
+        IEnumerable<SearchMethod> methods = fallback
+            ? new[] { first }.Concat(FallbackOrder.Where(method => method != first && (allowBrowser || method != SearchMethod.Browser)))
+            : [first];
         int attempts = 0, failed = 0, requests = 0, unavailable = 0;
         bool limitReached = false;
         SearchMethod last = first;

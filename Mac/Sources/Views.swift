@@ -48,6 +48,7 @@ class KeyboardWindow: NSWindow {
     var project: (() -> Void)?
     var cancel: (() -> Bool)?
     var findResult: ((Bool) -> Bool)?
+    var refresh: (() -> Void)?
     var keyOrder: (() -> [NSView])?
 
     override func sendEvent(_ event: NSEvent) {
@@ -59,6 +60,7 @@ class KeyboardWindow: NSWindow {
             case (kVK_F1, .command), (kVK_F1, .control): if let project { project(); return }
             case (kVK_Escape, []): if cancel?() == true { return }
             case (kVK_F3, []), (kVK_F3, .shift): if findResult?(flags == .shift) == true { return }
+            case (kVK_F5, []): if let refresh { refresh(); return }
             case (kVK_Tab, []), (kVK_Tab, .shift):
                 if let controls = keyOrder?(), !controls.isEmpty {
                     let reverse = flags == .shift
@@ -144,6 +146,33 @@ enum FileResultColumn: String, CaseIterable {
     }
 }
 
+final class FavouritePlaylistTable: NSTableView {
+    var deletePlaylist: (() -> Void)?
+    var actionMenu: (() -> NSMenu)?
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        if flags.isEmpty && [kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode)) {
+            deletePlaylist?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let index = row(at: convert(event.locationInWindow, from: nil))
+        if index >= 0 { selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false) }
+        return actionMenu?()
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard selectedRow >= 0, let menu = actionMenu?() else { return false }
+        let cell = rect(ofRow: selectedRow)
+        menu.popUp(positioning: nil, at: NSPoint(x: cell.minX + 4, y: cell.maxY), in: self)
+        return true
+    }
+}
+
 final class StreamTable: NSTableView {
     var copyAddress: (() -> Void)?
     var openPlayer: (() -> Void)?
@@ -152,6 +181,7 @@ final class StreamTable: NSTableView {
     var reviewLine: (() -> Void)?
     var actionMenu: (() -> NSMenu?)?
     var didSelectAll: (() -> Void)?
+    var removeFavourites: (() -> Bool)?
     var hasStreams = false
     private(set) var showsFileColumns = false
 
@@ -192,6 +222,9 @@ final class StreamTable: NSTableView {
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        if flags.isEmpty, selectedRow >= 0,
+           [kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode)),
+           removeFavourites?() == true { return }
         if flags.isEmpty, event.keyCode == kVK_F4, selectedRow >= 0 {
             reviewLine?()
             return
@@ -289,23 +322,32 @@ final class StreamTable: NSTableView {
     private let tabs = SettingsTabs()
     private let appearance = NSPopUpButton()
     private let sounds = NSButton(checkboxWithTitle: "Search sounds", target: nil, action: nil)
-    private let fallback = NSButton(checkboxWithTitle: "Automatically try other search methods", target: nil, action: nil)
+    private let closeToMenuBar = NSButton(checkboxWithTitle: "Keep running in the menu bar when closed", target: nil, action: nil)
     private let mediaPlayer = NSPopUpButton()
     private let choosePlayer = NSButton(title: "Choose Player...", target: nil, action: nil)
     private var customPlayerPath: String?
     private let updates = NSButton(checkboxWithTitle: "Check for updates at startup", target: nil, action: nil)
+    private let silentUpdates = NSButton(checkboxWithTitle: "Install updates silently", target: nil, action: nil)
     private let folder = NSTextField()
+    private let current: Preferences
+    private let changeFolder: (NSWindow, Bool, @escaping (URL) -> Void) -> Void
+    private let syncFavourites: (NSWindow) -> Void
     private let apply: (Preferences) -> Void
     private let manual: () -> Void
     private let soundsHint = "Play sounds when a search starts, succeeds or fails."
-    private let fallbackHint = "If the chosen method finds no playable stream or cannot finish, try the other methods. This can start a temporary browser and check the public directory. Escape cancels the whole search."
-    private let folderHint = "Choose where Shift+Return saves playlists. Command+S starts its Save dialog in the same folder."
+    private let folderHint = "Choose a shared folder for saved playlists and automatic favourites sync."
     private let playerHint = "Choose what plays a result when you press Return. Automatic uses your default playlist app when available. Use Choose Player to find an application manually."
-    private let updateHint = "Check for a newer signed release when StreamSift opens. Updates are installed only after you choose Install Update."
+    private let updateHint = "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless silent installation is enabled. Press Shift+F1 to check whenever you want."
+    private let silentUpdateHint = "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks."
 
-    init(current: Preferences, manual: @escaping () -> Void, apply: @escaping (Preferences) -> Void) {
+    init(current: Preferences, currentFolder: URL, manual: @escaping () -> Void,
+         changeFolder: @escaping (NSWindow, Bool, @escaping (URL) -> Void) -> Void, syncFavourites: @escaping (NSWindow) -> Void,
+         apply: @escaping (Preferences) -> Void) {
+        self.current = current
         self.manual = manual
         self.apply = apply
+        self.changeFolder = changeFolder
+        self.syncFavourites = syncFavourites
         window = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 250),
                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
@@ -320,20 +362,27 @@ final class StreamTable: NSTableView {
         appearance.selectItem(withTitle: current.appearance.title)
         label("Appearance", for: appearance, hint: "System follows your Mac's appearance. Light and Dark use that appearance in StreamSift.")
         sounds.state = current.sounds ? .on : .off
-        fallback.state = current.automaticFallback ? .on : .off
+        closeToMenuBar.state = current.closeToMenuBar ? .on : .off
+        label("Keep running in the menu bar when closed", for: closeToMenuBar,
+              hint: "Press Command-W in the main window to send StreamSift to the menu bar while playback continues. Use Open StreamSift in the menu bar to return. Command-Q quits the app.")
         customPlayerPath = current.customPlayerPath
         let choices = MediaPlayerChoice.choices(customPath: customPlayerPath)
         mediaPlayer.addItems(withTitles: choices.map(playerLabel))
         mediaPlayer.selectItem(at: choices.firstIndex(of: current.mediaPlayer) ?? 0)
         updates.state = current.startupUpdates ? .on : .off
-        folder.stringValue = current.folder.path
+        updates.target = self
+        updates.action = #selector(updateStartupOptions)
+        silentUpdates.state = current.installUpdatesSilently ? .on : .off
+        updateStartupOptions()
+        folder.stringValue = currentFolder.path
         folder.isBezeled = true
-        folder.isEditable = true
+        folder.isEditable = false
+        folder.isSelectable = true
         folder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label("Search sounds", for: sounds, hint: soundsHint)
-        label("Automatically try other search methods", for: fallback, hint: fallbackHint)
         label("Check for updates at startup", for: updates, hint: updateHint)
-        label("Playlist folder", for: folder, hint: folderHint)
+        label("Install updates silently", for: silentUpdates, hint: silentUpdateHint)
+        label("Playlists and Favourites Folder", for: folder, hint: folderHint)
         label("Media player", for: mediaPlayer, hint: playerHint)
         choosePlayer.target = self
         choosePlayer.action = #selector(browsePlayer)
@@ -342,27 +391,34 @@ final class StreamTable: NSTableView {
         playerLabel.setAccessibilityServesAsTitleForUIElements([mediaPlayer])
         let playerRow = NSStackView(views: [playerLabel, mediaPlayer, choosePlayer])
         playerRow.alignment = .centerY
-        let browse = NSButton(title: "Browse...", target: self, action: #selector(browseFolder))
+        let browse = NSButton(title: "Choose Playlists and Favourites Folder...", target: self, action: #selector(browseFolder))
         let reset = NSButton(title: "Use Default Folder", target: self, action: #selector(defaultFolder))
-        label("Browse", for: browse, hint: "Choose the playlist folder in Finder.")
-        label("Use Default Folder", for: reset, hint: "Use the StreamSift folder inside Music.")
-        let folderLabel = NSTextField(labelWithString: "Playlist folder:")
+        label("Choose Playlists and Favourites Folder", for: browse, hint: folderHint)
+        label("Use Default Folder", for: reset, hint: "Use the StreamSift folder inside Music and turn off automatic favourites sync.")
+        let folderLabel = NSTextField(labelWithString: "Folder:")
         folderLabel.setAccessibilityServesAsTitleForUIElements([folder])
-        let row = NSStackView(views: [folderLabel, folder, browse])
+        let row = NSStackView(views: [folderLabel, folder])
+        let sync = NSButton(title: "Sync Favourites Now", target: self, action: #selector(startSync))
+        label("Sync Favourites Now", for: sync, hint: "Exchange changes with other devices using the shared folder.")
         let appearanceLabel = NSTextField(labelWithString: "Appearance:")
         appearanceLabel.setAccessibilityServesAsTitleForUIElements([appearance])
         let appearanceRow = NSStackView(views: [appearanceLabel, appearance])
         appearanceRow.alignment = .centerY
-        let general = NSStackView(views: [sounds, fallback, playerRow, row, reset, appearanceRow])
+        let general = NSStackView(views: [sounds, playerRow, appearanceRow, closeToMenuBar])
         general.orientation = .vertical
         general.alignment = .leading
         general.edgeInsets = NSEdgeInsets(top: 15, left: 15, bottom: 15, right: 15)
-        row.widthAnchor.constraint(equalTo: general.widthAnchor, constant: -30).isActive = true
-        let updateStack = NSStackView(views: [updates])
+        let playlists = NSStackView(views: [row, browse, reset, sync])
+        playlists.orientation = .vertical
+        playlists.alignment = .leading
+        playlists.edgeInsets = general.edgeInsets
+        row.widthAnchor.constraint(equalTo: playlists.widthAnchor, constant: -30).isActive = true
+        let updateNote = NSTextField(wrappingLabelWithString: "Available updates open a dialog. Silent installs reopen StreamSift automatically.")
+        let updateStack = NSStackView(views: [updates, silentUpdates, updateNote])
         updateStack.orientation = .vertical
         updateStack.alignment = .leading
         updateStack.edgeInsets = general.edgeInsets
-        for (name, content) in [("General", general), ("Updates", updateStack)] {
+        for (name, content) in [("General", general), ("Playlists and Favourites", playlists), ("Updates", updateStack)] {
             let tab = NSTabViewItem(identifier: name)
             tab.label = name
             tab.view = content
@@ -378,13 +434,15 @@ final class StreamTable: NSTableView {
         content.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
         tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -28).isActive = true
         window.contentView = content
-        window.keyOrder = { [weak self, weak browse, weak reset, weak ok, weak cancel] in
+        window.keyOrder = { [weak self, weak browse, weak reset, weak sync, weak ok, weak cancel] in
             guard let self, let ok, let cancel else { return [] }
             switch tabs.selectedTabViewItem?.identifier as? String {
-            case "Updates": return [tabs, updates, cancel, ok]
-            default:
-                let controls: [NSView?] = [tabs, sounds, fallback, mediaPlayer, choosePlayer, folder, browse, reset, appearance, cancel, ok]
+            case "Updates": return [tabs, updates] + (silentUpdates.isEnabled ? [silentUpdates] : []) + [cancel, ok]
+            case "Playlists and Favourites":
+                let controls: [NSView?] = [tabs, browse, reset, sync, cancel, ok]
                 return controls.compactMap { $0 }
+            default:
+                return [tabs, sounds, mediaPlayer, choosePlayer, appearance, closeToMenuBar, cancel, ok]
             }
         }
         window.initialFirstResponder = tabs
@@ -423,35 +481,27 @@ final class StreamTable: NSTableView {
     }
 
     @objc private func browseFolder() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose Playlist Folder"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.directoryURL = URL(fileURLWithPath: folder.stringValue)
-        panel.beginSheetModal(for: window) { [weak self] response in
-            if response == .OK, let url = panel.url { self?.folder.stringValue = url.path }
-        }
+        changeFolder(window, false) { [weak self] in self?.folder.stringValue = $0.path }
     }
 
-    @objc private func defaultFolder() { folder.stringValue = Preferences.defaultFolder.path }
+    @objc private func defaultFolder() {
+        changeFolder(window, true) { [weak self] in self?.folder.stringValue = $0.path }
+    }
+
+    @objc private func startSync() { syncFavourites(window) }
+
+    @objc private func updateStartupOptions() { silentUpdates.isEnabled = updates.state == .on }
 
     @objc private func accept() {
         let choices = MediaPlayerChoice.choices(customPath: customPlayerPath)
         let selected = choices.indices.contains(mediaPlayer.indexOfSelectedItem)
             ? choices[mediaPlayer.indexOfSelectedItem] : .automatic
-        let path = folder.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = Preferences.validFolder(path)
-        guard path.isEmpty || normalized != nil || URL(fileURLWithPath: path).standardizedFileURL.path == Preferences.defaultFolder.path else {
-            HelpPanel(title: "Playlist Folder", text: "Enter a full folder path or choose Browse.", manual: manual).present(on: window)
-            return
-        }
-        var chosen = Preferences()
+        var chosen = current
         chosen.appearance = AppearanceChoice(rawValue: appearance.selectedItem?.representedObject as? String ?? "") ?? .system
         chosen.sounds = sounds.state == .on
-        chosen.automaticFallback = fallback.state == .on
+        chosen.closeToMenuBar = closeToMenuBar.state == .on
         chosen.startupUpdates = updates.state == .on
-        chosen.customFolder = normalized
+        chosen.installUpdatesSilently = silentUpdates.state == .on
         chosen.mediaPlayer = selected
         chosen.customPlayerPath = customPlayerPath
         apply(chosen)

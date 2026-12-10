@@ -1,0 +1,130 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace StreamSift;
+
+internal sealed record KiwiBand(decimal Minimum, decimal Maximum)
+{
+    internal decimal Start => Math.Clamp(5m, Minimum, Maximum);
+    internal bool Contains(decimal mhz) => mhz >= Minimum && mhz <= Maximum;
+    public override string ToString() => $"{Minimum:0.######} to {Maximum:0.######} MHz";
+
+    internal static KiwiBand? FromHertz(int low, int high) => low >= 0 && high > low && high <= 30000000
+        ? new(Math.Max(0.001m, low / 1000000m), high / 1000000m) : null;
+}
+
+internal sealed class KiwiCatalogue
+{
+    private const int MaximumLabelLength = 180;
+    private const int UnicodeEscapeLength = 6;
+    private static readonly Uri Directory = new("https://cdn.aethersdr.com/kiwi.json");
+    private FmdxReceiver[]? cached;
+    private DateTimeOffset expires;
+
+    internal async Task<FmdxReceiver[]> GetAsync(HttpClient client, CancellationToken token)
+    {
+        if (cached != null && DateTimeOffset.UtcNow < expires) return cached;
+        using var request = new HttpRequestMessage(HttpMethod.Get, Directory);
+        request.Headers.UserAgent.ParseAdd("StreamSift");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        var bytes = await FmdxCatalogue.ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
+        cached = Read(bytes);
+        expires = DateTimeOffset.UtcNow.AddMinutes(30);
+        return cached;
+    }
+
+    internal static FmdxReceiver[] Read(ReadOnlyMemory<byte> bytes)
+    {
+        using var json = JsonDocument.Parse(bytes);
+        var root = json.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || Number(root, "schema") != 1 ||
+            !root.TryGetProperty("receivers", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("KiwiSDR returned an unrecognised receiver list.");
+
+        var receivers = new Dictionary<Uri, FmdxReceiver>();
+        foreach (var row in rows.EnumerateArray().Take(2048))
+        {
+            if (row.ValueKind != JsonValueKind.Object || Number(row, "ext_api") <= 0 ||
+                !False(row, "offline") || !False(row, "flagged") || Text(row, "status", 20) != "active" ||
+                !TryAddress(Text(row, "url", 2048), out var address) ||
+                !row.TryGetProperty("bands", out var range) || range.ValueKind != JsonValueKind.Array ||
+                range.GetArrayLength() != 2 || Int(range[0]) is not int low || Int(range[1]) is not int high ||
+                KiwiBand.FromHertz(low, high) is not { } band || Number(row, "freq_offset", 0) != 0)
+                continue;
+            string name = Label(row, "name"), location = Label(row, "loc");
+            if (name.Length == 0) continue;
+            int separator = name.LastIndexOf('|');
+            if (separator > 0 && location.Length != 0 &&
+                name.AsSpan(separator + 1).Trim().Equals(location, StringComparison.OrdinalIgnoreCase))
+                name = name[..separator].TrimEnd();
+            receivers.TryAdd(address, new(name, location, "", "", address, band));
+        }
+        return receivers.Values.ToArray();
+    }
+
+    internal static bool TryAddress(string text, out Uri address) =>
+        PublicNetwork.TryUrl(text, null, out address) && address.AbsolutePath == "/" && address.Query.Length == 0;
+
+    private static int? Int(JsonElement value) => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number)
+        ? number : null;
+
+    private static int Number(JsonElement item, string key, int missing = -1) =>
+        item.TryGetProperty(key, out var value) ? Int(value) ?? -1 : missing;
+
+    private static bool False(JsonElement item, string key) =>
+        item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.False;
+
+    private static string Text(JsonElement item, string key, int max) =>
+        item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String &&
+        value.GetString() is { } text && text.Length <= max && !text.Any(char.IsControl) ? text.Trim() : "";
+
+    private static string Label(JsonElement item, string key)
+    {
+        var text = Text(item, key, MaximumLabelLength * UnicodeEscapeLength);
+        // Some directory labels contain literal JSON escapes after the first decode.
+        text = Regex.Replace(text, @"(?:\\u[0-9a-fA-F]{4})+", match =>
+        {
+            try
+            {
+                using var json = JsonDocument.Parse($"\"{match.Value}\"");
+                var decoded = json.RootElement.GetString();
+                if (decoded != null && !decoded.Any(char.IsControl)) return decoded;
+            }
+            catch (InvalidOperationException) { }
+            return match.Value;
+        }).Trim();
+        return text.Length <= MaximumLabelLength ? text : "";
+    }
+
+    internal static bool TryFrequency(string text, KiwiBand band, out decimal mhz) =>
+        (decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out mhz) ||
+         decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out mhz)) &&
+        decimal.Round(mhz, 6) == mhz && band.Contains(mhz);
+}
+
+internal sealed class ReceiverCatalogue
+{
+    private readonly FmdxCatalogue fmdx = new();
+    private readonly KiwiCatalogue kiwi = new();
+
+    internal async Task<(FmdxReceiver[] Rows, string Status)> GetAsync(HttpClient client, CancellationToken token)
+    {
+        var fm = Load(fmdx.GetAsync(client, token));
+        var sdr = Load(kiwi.GetAsync(client, token));
+        await Task.WhenAll(fm, sdr).ConfigureAwait(false);
+        var fmRows = await fm.ConfigureAwait(false);
+        var kiwiRows = await sdr.ConfigureAwait(false);
+        string status = $"{fmRows?.Length ?? 0} FM-DX and {kiwiRows?.Length ?? 0} KiwiSDR receivers.";
+        if (fmRows == null) status += " FM-DX directory unavailable.";
+        if (kiwiRows == null) status += " KiwiSDR directory unavailable.";
+        return ([.. fmRows ?? [], .. kiwiRows ?? []], status);
+
+        static async Task<FmdxReceiver[]?> Load(Task<FmdxReceiver[]> source)
+        {
+            try { return await source.ConfigureAwait(false); }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException or
+                IOException or InvalidDataException or JsonException) { return null; }
+        }
+    }
+}

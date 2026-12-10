@@ -5,6 +5,8 @@ namespace StreamSift;
 
 public static class PublicNetwork
 {
+    private static readonly byte[] WellKnownNat64Prefix = IPAddress.Parse("64:ff9b::").GetAddressBytes()[..12];
+
     public static bool TryUrl(string text, Uri? parent, out Uri uri)
     {
         uri = null!;
@@ -68,31 +70,64 @@ public static class PublicNetwork
             !(b[0] == 0x3f && b[1] == 0xff);
     }
 
+    internal static bool IsPublicDnsAddress(IPAddress address)
+    {
+        // A DNS64 answer can route a public IPv4 destination through the RFC 6052 prefix.
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            Span<byte> bytes = stackalloc byte[16];
+            if (address.TryWriteBytes(bytes, out _) && bytes.StartsWith(WellKnownNat64Prefix))
+                return IsPublic(new IPAddress(bytes[WellKnownNat64Prefix.Length..]));
+        }
+
+        return IsPublic(address);
+    }
+
     public static HttpClient CreateClient() => CreateClient(readStreamTitles: false);
+
+    public static HttpClient CreateLocalClient(Uri origin)
+    {
+        if (!LocalMedia.TryInput(origin.AbsoluteUri, out var local))
+            throw new ArgumentException("Expected an explicit local address.", nameof(origin));
+        var handler = CreateHandler();
+        handler.ConnectCallback = (context, token) =>
+            !context.DnsEndPoint.Host.Equals(local.IdnHost.Trim('[', ']'), StringComparison.OrdinalIgnoreCase) ||
+            context.DnsEndPoint.Port != local.Port || context.InitialRequestMessage.RequestUri is not Uri requested ||
+            !LocalMedia.SameOrigin(local, requested)
+                ? ValueTask.FromException<Stream>(new HttpRequestException("The request leaves the selected local server."))
+                : ConnectChecked(context, LocalMedia.IsLocalAddress, token);
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+    }
 
     public static HttpClient CreateClient(bool readStreamTitles)
     {
-        var client = new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(5),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            MaxResponseHeadersLength = 32,
-            MaxResponseDrainSize = 0,
-#if NET6_0
-            SslOptions = new System.Net.Security.SslClientAuthenticationOptions
-            {
-                EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12
-            },
-#endif
-            ConnectCallback = Connect
-        }) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new HttpClient(CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
         if (readStreamTitles) client.DefaultRequestHeaders.TryAddWithoutValidation(IcyScanTitle.RequestHeader, "1");
         return client;
     }
+
+#if NET7_0_OR_GREATER
+    public static HttpMessageInvoker CreateWebSocketInvoker() => new(CreateHandler());
+#endif
+
+    private static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseProxy = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(5),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        MaxResponseHeadersLength = 32,
+        MaxResponseDrainSize = 0,
+#if NET6_0
+        SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+        {
+            EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12
+        },
+#endif
+        ConnectCallback = Connect
+    };
 
     internal static async Task<bool> ArePublicMediaHostsAsync(string[] hosts, CancellationToken token)
     {
@@ -101,18 +136,22 @@ public static class PublicNetwork
             foreach (string host in hosts)
             {
                 var addresses = await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
-                if (addresses.Length == 0 || addresses.Any(address => !IsPublic(address))) return false;
+                if (addresses.Length == 0 || addresses.Any(address => !IsPublicDnsAddress(address))) return false;
             }
             return true;
         }
         catch (SocketException) { return false; }
     }
 
-    private static async ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken token)
+    private static ValueTask<Stream> Connect(SocketsHttpConnectionContext context, CancellationToken token) =>
+        ConnectChecked(context, IsPublicDnsAddress, token);
+
+    private static async ValueTask<Stream> ConnectChecked(SocketsHttpConnectionContext context,
+        Func<IPAddress, bool> allowed, CancellationToken token)
     {
         var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-        if (addresses.Length == 0 || addresses.Any(ip => !IsPublic(ip)))
-            throw new HttpRequestException("The hostname does not resolve exclusively to public addresses.");
+        if (addresses.Length == 0 || addresses.Any(ip => !allowed(ip)))
+            throw new HttpRequestException("The hostname resolves outside the permitted address range.");
         // Connect to the checked address, not the name, so a DNS change cannot redirect this request.
         foreach (var address in addresses.Distinct().Take(6))
         {
@@ -125,6 +164,6 @@ public static class PublicNetwork
             catch (SocketException) { socket.Dispose(); }
             catch { socket.Dispose(); throw; }
         }
-        throw new HttpRequestException("No public address was reachable.");
+        throw new HttpRequestException("No permitted address was reachable.");
     }
 }

@@ -2,6 +2,51 @@ using System.ComponentModel;
 
 namespace StreamSift;
 
+internal sealed class TypeAheadListBox : ListBox
+{
+    private const long TypingPauseMilliseconds = 1200;
+    private const int MaximumPrefixLength = 120;
+    private string prefix = "";
+    private long lastTyped;
+
+    protected override void OnKeyPress(KeyPressEventArgs e)
+    {
+        if (SelectByTyping(e.KeyChar, Environment.TickCount64)) e.Handled = true;
+        base.OnKeyPress(e);
+    }
+
+    protected override void OnLeave(EventArgs e)
+    {
+        prefix = "";
+        base.OnLeave(e);
+    }
+
+    internal bool SelectByTyping(char key, long now)
+    {
+        if (char.IsControl(key) && key != '\b') return false;
+        if (now - lastTyped > TypingPauseMilliseconds) prefix = "";
+        lastTyped = now;
+        if (key == '\b')
+        {
+            if (prefix.Length > 0) prefix = prefix[..^1];
+        }
+        else if (prefix.Length < MaximumPrefixLength)
+            prefix += key;
+
+        if (prefix.Length == 0) return true;
+        var compare = System.Globalization.CultureInfo.CurrentCulture.CompareInfo;
+        const System.Globalization.CompareOptions options = System.Globalization.CompareOptions.IgnoreCase |
+            System.Globalization.CompareOptions.IgnoreNonSpace;
+        for (int index = 0; index < Items.Count; index++)
+        {
+            if (!compare.IsPrefix(GetItemText(Items[index]) ?? "", prefix, options)) continue;
+            SelectedIndex = index;
+            break;
+        }
+        return true;
+    }
+}
+
 // Native Serials' shortcut and focused-help conventions, adapted to the scanner.
 internal sealed class ShortcutButton : Button
 {
@@ -38,7 +83,7 @@ internal sealed class TextDialog : AppearanceForm
     private readonly Action? reviewHelpManual;
 
     internal TextDialog(string title, string message, Action? openLink = null, string? primaryAction = null,
-        bool wordWrap = true, Action? reviewHelpManual = null, string linkCaption = "Open &Manual")
+        bool wordWrap = true, Action? reviewHelpManual = null, string linkCaption = "Open &Manual", string closeCaption = "Close")
     {
         this.reviewHelpManual = reviewHelpManual;
         Text = title;
@@ -54,7 +99,7 @@ internal sealed class TextDialog : AppearanceForm
             Multiline = true, WordWrap = wordWrap, ScrollBars = wordWrap ? ScrollBars.Vertical : ScrollBars.Both,
             Dock = DockStyle.Fill, TabIndex = 0
         };
-        close = new Button { Text = "&Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        close = new ShortcutButton { Text = closeCaption, ShortcutText = "Esc", AutoSize = true, DialogResult = DialogResult.Cancel };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, TabIndex = 1 };
         if (primaryAction != null)
             buttons.Controls.Add(new Button { Text = primaryAction, AutoSize = true, DialogResult = DialogResult.OK, TabIndex = 0 });
@@ -72,6 +117,7 @@ internal sealed class TextDialog : AppearanceForm
         grid.Controls.Add(body, 0, 0);
         grid.Controls.Add(buttons, 0, 1);
         Controls.Add(grid);
+        AcceptButton = close;
         CancelButton = close;
         Shown += (_, _) => { body.Select(0, 0); body.Focus(); };
     }

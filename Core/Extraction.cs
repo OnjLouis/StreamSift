@@ -30,7 +30,7 @@ internal static class Extraction
     private const string TritonRedirect = "/api/livestream-redirect/";
     private static readonly XNamespace TritonSchema = "http://provisioning.streamtheworld.com/player/livestream-1.9";
     internal sealed record Extracted(bool LiveHls, string[]? VideoCdnHosts, bool IsDirectory, List<Link> Links,
-        ServerListing? Server, FileIndex? FileIndex, bool IsArticle);
+        ServerListing? Server, FileIndex? FileIndex, bool IsArticle, Station? Receiver);
 
     internal static Uri? OfficialCatalogue(Uri page)
     {
@@ -44,6 +44,10 @@ internal static class Extraction
         if (TuneIn.Source(page) is Link tuneIn) return tuneIn;
         if (IHeart.LiveStationId(page) is string iheart)
             return new Link(IHeart.StationRecord(iheart), page, LinkKind.DedicatedPlayer);
+        if (page.IsDefaultPort && page.IdnHost is "krcl.org" or "www.krcl.org" &&
+            page.AbsolutePath.TrimEnd('/') is "" or "/listen-live")
+            return new Link(new Uri("https://stream.xmission.com/krcl-high"), page, LinkKind.Audio,
+                "KRCL", true, NameOrigin.Directory);
         if (page.IdnHost != "radio.garden" || !page.IsDefaultPort) return null;
         string[] path = page.AbsolutePath.Trim('/').Split('/');
         if (path is not ["listen", { Length: > 0 } slug, { Length: 8 } id] ||
@@ -63,6 +67,7 @@ internal static class Extraction
         bool directory = false, article = false;
         ServerListing? server = null;
         FileIndex? fileIndex = null;
+        Station? receiver = null;
         try
         {
             if (source.TuneInId != null && TuneIn.IsService(page))
@@ -99,7 +104,7 @@ internal static class Extraction
                 Html(trim);
         }
         catch (Exception e) when (e is RegexMatchTimeoutException or XmlException or JsonException) { }
-        return new(hls, videoCdnHosts, directory, links, server, fileIndex, article);
+        return new(hls, videoCdnHosts, directory, links, server, fileIndex, article, receiver);
 
         void Add(string? value, LinkKind kind, string? name = null, bool hint = false, Uri? relative = null,
             NameOrigin nameOrigin = NameOrigin.Inferred, Uri? wrapper = null, bool keepAddress = false, int? listeners = null,
@@ -155,7 +160,21 @@ internal static class Extraction
         void Html(string body)
         {
             var document = new HtmlParser().ParseDocument(body);
+            if (discoverPageMedia && page.Scheme == Uri.UriSchemeHttps &&
+                mime is "text/html" or "application/xhtml+xml" &&
+                (receiver = FmDxPage.Read(document, page) ?? OpenWebRxPage.Read(document, page)) != null) return;
             if (allowFileIndex && (fileIndex = FileIndex.Read(document, page, token)) != null) return;
+            if (discoverPageMedia && TryRadioSverigesStation(document)) return;
+            if (IsRadioPlayStationPage(page) && document.QuerySelector("script#__NEXT_DATA__") is IElement radioPlay)
+            {
+                using var state = JsonDocument.Parse(radioPlay.TextContent);
+                var route = Property(state.RootElement, "page");
+                if (route.ValueKind == JsonValueKind.String && route.ValueEquals("/[stationId]"))
+                {
+                    ReadRadioPlayStation(state.RootElement);
+                    return;
+                }
+            }
             if (discoverPageMedia)
             {
                 if (SoundsOfChanges.IsPage(page))
@@ -353,6 +372,7 @@ internal static class Extraction
                         linkTitle.StartsWith("Direct stream", StringComparison.OrdinalIgnoreCase);
                     if (directLink && linkTitle.Contains("subscription", StringComparison.OrdinalIgnoreCase)) continue;
                     bool audioType = type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+                    bool videoFile = HasExtension(uri, ".mp4", ".m4v", ".webm");
                     bool pageAudio = discoverPageMedia && source.TuneInId == null && element.LocalName == "a" &&
                         (audioType || FileIndex.AudioFormat(uri.AbsolutePath) != null);
                     var mediaName = pageAudio && article && label != null &&
@@ -360,7 +380,7 @@ internal static class Extraction
                         ? title ?? label : label;
                     Candidate(raw, mediaName, audioType ||
                         property.StartsWith("og:audio", StringComparison.OrdinalIgnoreCase) || publishedStream || directLink, baseUrl,
-                        type is "video/mp4" or "video/webm" ||
+                        type is "video/mp4" or "video/webm" || discoverPageMedia && element.LocalName == "a" && videoFile ||
                         property is "og:video:url" or "og:video:secure_url" && (Playlist(uri) || HasExtension(uri, ".mp4", ".webm")),
                         pageAudio: pageAudio);
                     if (element.LocalName is "a" or "iframe" && (IsGlobalPlayer(uri) || IsGlobalRadioplayer(uri)))
@@ -370,7 +390,7 @@ internal static class Extraction
                     if (element.LocalName == "iframe" && ListenerLink(uri.AbsolutePath + " " + element.GetAttribute("title")) &&
                         !HostIs(uri, "youtube.com") && !HostIs(uri, "spotify.com")) Add(raw, LinkKind.Player, label, relative: baseUrl);
                     if (element.LocalName == "a" && (PrimaryListeningPage(uri) || ListenerLink(descriptor) || ListenerHelp(uri, label)) &&
-                        !LikelyAudio(uri) && !Playlist(uri)) AddPlayer(raw, uri, label, baseUrl);
+                        !LikelyAudio(uri) && !Playlist(uri) && !videoFile) AddPlayer(raw, uri, label, baseUrl);
                     if (element.LocalName == "script" && IsSiteScript(uri))
                     {
                         var filename = uri.AbsolutePath[(uri.AbsolutePath.LastIndexOf('/') + 1)..];
@@ -391,6 +411,7 @@ internal static class Extraction
                         attribute.Name.Contains("audio", StringComparison.OrdinalIgnoreCase);
                     if (audio || attribute.Name is "data-src" or "data-url")
                     {
+                        var name = audio ? StationName(element.GetAttribute("data-label")) ?? title : title;
                         bool playerSource = audio || element.LocalName is "audio" or "source" ||
                             PlayerContainer(element.GetAttribute("class")) || PlayerContainer(element.Id);
                         if (playerSource)
@@ -398,11 +419,11 @@ internal static class Extraction
                             var sources = AudioSourceSeparator.Split(attribute.Value, 9);
                             if (sources.Length > 1)
                             {
-                                foreach (var address in sources.Take(8)) Candidate(address, title, true, baseUrl);
+                                foreach (var address in sources.Take(8)) Candidate(address, name, true, baseUrl);
                                 continue;
                             }
                         }
-                        Candidate(attribute.Value, title, audio, baseUrl);
+                        Candidate(attribute.Value, name, audio, baseUrl);
                     }
                 }
             }
@@ -410,6 +431,67 @@ internal static class Extraction
                 ScanText(script.TextContent, title, playlistBase: baseUrl);
             // Some station sites print the direct address as text instead of a link.
             ScanText(document.Body?.TextContent ?? "", title, playerCode: false);
+            if (allowFileIndex && !article &&
+                links.All(link => link.Kind == LinkKind.Video || link.Kind == LinkKind.Audio && link.PageAudio))
+                fileIndex = FileIndex.ReadLinkedMedia(document, page, baseUrl, token);
+        }
+
+        bool TryRadioSverigesStation(IDocument document)
+        {
+            if (page.Scheme != "https" || !page.IsDefaultPort ||
+                page.IdnHost is not ("radio-sveriges.se" or "www.radio-sveriges.se")) return false;
+            foreach (var config in document.QuerySelectorAll("script[type='application/ld+json']").Take(4))
+            {
+                try
+                {
+                    using var state = JsonDocument.Parse(config.TextContent);
+                    var graph = Property(state.RootElement, "@graph");
+                    if (graph.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var entry in graph.EnumerateArray().Take(16))
+                    {
+                        if (Property(entry, "@type") is not { ValueKind: JsonValueKind.String } type ||
+                            !type.ValueEquals("RadioStation") ||
+                            Property(entry, "url") is not { ValueKind: JsonValueKind.String } address ||
+                            !PublicNetwork.TryUrl(address.GetString()!, null, out var declared) ||
+                            !SameSite(declared, page) || declared.AbsolutePath.TrimEnd('/') != page.AbsolutePath.TrimEnd('/') ||
+                            Property(entry, "sameAs") is not { ValueKind: JsonValueKind.Array } references)
+                            continue;
+                        foreach (var reference in references.EnumerateArray().Take(8))
+                        {
+                            if (reference.ValueKind != JsonValueKind.String ||
+                                !PublicNetwork.TryUrl(reference.GetString()!, null, out var station) || !IsRadioPlayStationPage(station))
+                                continue;
+                            var name = Property(entry, "name");
+                            Add(station.AbsoluteUri, LinkKind.DedicatedPlayer,
+                                name.ValueKind == JsonValueKind.String ? StationName(name.GetString()) : null);
+                            return true;
+                        }
+                    }
+                }
+                catch (JsonException) { }
+            }
+            return false;
+        }
+
+        void ReadRadioPlayStation(JsonElement state)
+        {
+            // The player also preloads streams for unrelated stations. Use only the current station.
+            var initial = Property(Property(state, "props"), "initialState");
+            var station = Property(Property(initial, "station"), "data");
+            var streams = Property(station, "stationStreams");
+            if (streams.ValueKind != JsonValueKind.Array) return;
+            var title = Property(station, "stationName");
+            var name = source.Name ?? (title.ValueKind == JsonValueKind.String ? StationName(title.GetString()) : null);
+            foreach (var stream in streams.EnumerateArray().Take(12))
+            {
+                token.ThrowIfCancellationRequested();
+                if (Property(stream, "streamPremium").ValueKind != JsonValueKind.False ||
+                    Property(stream, "streamUrl") is not { ValueKind: JsonValueKind.String } address ||
+                    !PublicNetwork.TryUrl(address.GetString()!, null, out var media) || media.Scheme != "https" ||
+                    !media.IsDefaultPort || !seen.Add(media.AbsoluteUri)) continue;
+                links.Add(new Link(media, source.FoundOn, Playlist(media) ? LinkKind.Playlist : LinkKind.Audio,
+                    name, true, NameOrigin.Directory));
+            }
         }
 
         void TritonMounts(string body)
@@ -587,20 +669,8 @@ internal static class Extraction
 
         void Pls(string body)
         {
-            var entries = new Dictionary<int, (string? Url, string? Name)>();
-            foreach (var line in body.Split('\n'))
-            {
-                var pair = line.Trim().Split('=', 2);
-                if (pair.Length != 2) continue;
-                string key = pair[0].Trim();
-                bool file = key.StartsWith("File", StringComparison.OrdinalIgnoreCase);
-                bool title = key.StartsWith("Title", StringComparison.OrdinalIgnoreCase);
-                if (!(file || title) || !int.TryParse(key[(file ? 4 : 5)..], out var n) || n is < 1 or > 1000) continue;
-                entries.TryGetValue(n, out var row);
-                entries[n] = file ? (pair[1], row.Name) : (row.Url, pair[1]);
-            }
-            foreach (var pair in entries.OrderBy(p => p.Key))
-                Add(pair.Value.Url, LinkKind.Audio, StationName(pair.Value.Name), true, nameOrigin: NameOrigin.Playlist);
+            foreach (var entry in PlsEntries(body))
+                Add(entry.Url, LinkKind.Audio, StationName(entry.Name), true, nameOrigin: NameOrigin.Playlist);
             directory = links.Count > 24;
         }
 
@@ -652,6 +722,8 @@ internal static class Extraction
     }
     private static bool SameOrigin(Uri a, Uri b) => a.Scheme == b.Scheme && a.Port == b.Port && a.IdnHost == b.IdnHost;
     private static bool IsSwedishRadioSite(Uri uri) => uri.IdnHost is "sverigesradio.se" or "www.sverigesradio.se";
+    private static bool IsRadioPlayStationPage(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort &&
+        uri.IdnHost is "radioplay.se" or "www.radioplay.se" && ProviderIdentifier(uri.AbsolutePath.Trim('/'));
     private static bool IsGlobalPlayer(Uri uri) => uri.IsDefaultPort && uri.IdnHost is "globalplayer.com" or "www.globalplayer.com" &&
         uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries) is ["live", _, ..];
     private static bool IsGlobalRadioplayer(Uri uri) => uri.IsDefaultPort && uri.IdnHost == "radioplayer.musicradio.com" &&
@@ -712,6 +784,32 @@ internal static class Extraction
     private static string? Attr(string line, string name) =>
         HlsAttributes.Matches(line[(line.IndexOf(':') + 1)..]).Cast<Match>()
             .FirstOrDefault(m => m.Groups[1].Value == name)?.Groups[2].Value.Trim('"');
+
+    internal static IEnumerable<(string Url, string? Name, bool IsTrack)> PlsEntries(string body)
+    {
+        var entries = new Dictionary<int, (string? Url, string? Name, bool IsTrack)>();
+        using var reader = new StringReader(body);
+        while (reader.ReadLine() is { } line)
+        {
+            var pair = line.Trim().Split('=', 2);
+            if (pair.Length != 2) continue;
+            string key = pair[0].Trim();
+            int numberStart = key.StartsWith("File", StringComparison.OrdinalIgnoreCase) ? 4 :
+                key.StartsWith("Title", StringComparison.OrdinalIgnoreCase) ? 5 :
+                key.StartsWith("Length", StringComparison.OrdinalIgnoreCase) ? 6 : 0;
+            if (numberStart == 0 || !int.TryParse(key.AsSpan(numberStart), out int index) || index is < 1 or > 1000) continue;
+            entries.TryGetValue(index, out var row);
+            switch (numberStart)
+            {
+                case 4: row.Url = pair[1]; break;
+                case 5: row.Name = pair[1]; break;
+                case 6: row.IsTrack = int.TryParse(pair[1], out int seconds) && seconds >= 0; break;
+            }
+            entries[index] = row;
+        }
+        foreach (var row in entries.OrderBy(pair => pair.Key).Select(pair => pair.Value))
+            if (row.Url != null) yield return (row.Url, row.Name, row.IsTrack);
+    }
 
     internal static bool LooksLikeText(byte[] bytes) =>
         bytes.Length > 0 && !bytes.Take(256).Any(x => x < 32 && x is not (9 or 10 or 13));

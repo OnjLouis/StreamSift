@@ -10,6 +10,7 @@
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="RadioGenres.json" LogicalName="StreamSift.RadioGenres.json" />
     <InternalsVisibleTo Include="Tests" />
     <PackageReference Include="AngleSharp" Version="1.10.5" />
   </ItemGroup>

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace StreamSift;
 
-internal enum PlayerChoice { Automatic, Vlc, Foobar2000, FastPlay, Custom }
+internal enum PlayerChoice { Automatic, Vlc, Foobar2000, FastPlay, Custom, WindowsMediaPlayer }
 
 internal static class StreamPreview
 {
@@ -13,6 +13,7 @@ internal static class StreamPreview
         internal string Name => ShellPlaylist ? "your default playlist player" :
             Kind == PlayerChoice.Custom ? Path.GetFileNameWithoutExtension(Executable) : DisplayName(Kind);
         internal bool NeedsPlaylist => ShellPlaylist || Kind is PlayerChoice.FastPlay or PlayerChoice.Custom;
+        internal bool UsesAsx => Kind == PlayerChoice.WindowsMediaPlayer;
     }
 
     internal static string DisplayName(PlayerChoice choice) => choice switch
@@ -20,6 +21,7 @@ internal static class StreamPreview
         PlayerChoice.Vlc => "VLC",
         PlayerChoice.Foobar2000 => "Foobar2000",
         PlayerChoice.FastPlay => "FastPlay",
+        PlayerChoice.WindowsMediaPlayer => "Windows Media Player (Legacy)",
         PlayerChoice.Custom => "Custom",
         _ => "Automatic"
     };
@@ -48,6 +50,13 @@ internal static class StreamPreview
 
     internal static Player? ResolvePlayer(PlayerChoice choice, string? association, IEnumerable<string> roots)
     {
+        if (choice == PlayerChoice.WindowsMediaPlayer)
+        {
+            var executable = roots.Select(root => Path.Combine(root, "Windows Media Player", "wmplayer.exe"))
+                .FirstOrDefault(path => Path.IsPathFullyQualified(path) && File.Exists(path));
+            return executable == null ? null : new Player(executable, choice);
+        }
+
         bool Matches(PlayerChoice kind) => choice == PlayerChoice.Automatic || choice == kind;
         Player? preferred = association != null && Path.IsPathFullyQualified(association) && File.Exists(association) &&
             !Path.GetFileName(association).Equals("StreamSift.exe", StringComparison.OrdinalIgnoreCase)
@@ -84,21 +93,33 @@ internal static class StreamPreview
 
     internal static ProcessStartInfo Command(Player player, Station station, string? preparedPlaylist = null)
     {
-        if (!PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out var address))
+        if (!LocalMedia.TryPlaybackAddress(station, out var address))
             throw new InvalidDataException("The stream does not have a public HTTP or HTTPS address.");
         if (player.NeedsPlaylist || preparedPlaylist != null)
         {
             if (preparedPlaylist == null || !Path.IsPathFullyQualified(preparedPlaylist) ||
-                !Path.GetExtension(preparedPlaylist).Equals(".m3u8", StringComparison.OrdinalIgnoreCase))
+                !Path.GetExtension(preparedPlaylist).Equals(player.UsesAsx ? FoobarHandoff.AsxExtension : ".m3u8",
+                    StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("A temporary playlist is required for this player.");
             if (player.ShellPlaylist) return new ProcessStartInfo(preparedPlaylist) { UseShellExecute = true };
         }
+        return Launch(player, preparedPlaylist ?? address.AbsoluteUri);
+    }
+
+    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay)
+    {
+        if (player.ShellPlaylist) throw new InvalidDataException("Choose a media player in Preferences.");
+        return Launch(player, relay.Address.AbsoluteUri);
+    }
+
+    private static ProcessStartInfo Launch(Player player, string input)
+    {
         var start = new ProcessStartInfo(player.Executable) { UseShellExecute = false };
         if (player.Kind == PlayerChoice.Custom) start.WorkingDirectory = Path.GetDirectoryName(player.Executable)!;
         if (player.Kind == PlayerChoice.Foobar2000 ||
             player.Kind == PlayerChoice.Custom && Supported(player.Executable)?.Kind == PlayerChoice.Foobar2000)
             start.ArgumentList.Add("/immediate");
-        start.ArgumentList.Add(preparedPlaylist ?? address.AbsoluteUri);
+        start.ArgumentList.Add(input);
         return start;
     }
 
@@ -107,83 +128,41 @@ internal static class StreamPreview
         StringBuilder output, ref uint characters);
 }
 
-internal static class PlaylistFile
-{
-    private static readonly UTF8Encoding Utf8 = new(false);
-
-    internal static string SuggestedName(string value)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var name = string.Concat(value.Take(96).Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c)).Trim(' ', '.');
-        if (name.Length == 0) return "Stream";
-        var first = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-        if (first is "CON" or "PRN" or "AUX" or "NUL" ||
-            first.Length == 4 && (first.StartsWith("COM", StringComparison.Ordinal) || first.StartsWith("LPT", StringComparison.Ordinal)) &&
-            first[3] is >= '0' and <= '9' or '\u00b9' or '\u00b2' or '\u00b3')
-            return "_" + name;
-        return name;
-    }
-
-    internal static string SuggestedName(IReadOnlyList<Station> stations) =>
-        stations.Count == 1 ? SuggestedName(stations[0].Name) : "Streams";
-
-    internal static string Text(IReadOnlyList<Station> stations)
-    {
-        if (stations.Count == 0) throw new InvalidDataException("Select at least one stream.");
-        var playlist = new StringBuilder("#EXTM3U\r\n");
-        foreach (var station in stations)
-        {
-            if (!PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out var address))
-                throw new InvalidDataException("A stream does not have a public HTTP or HTTPS address.");
-            string title = string.Concat(station.Name.Take(160).Select(c => char.IsControl(c) ? ' ' : c)).Trim();
-            playlist.Append("#EXTINF:-1,").Append(title).Append("\r\n").Append(address.AbsoluteUri).Append("\r\n");
-        }
-        return playlist.ToString();
-    }
-
-    internal static void Write(string path, IReadOnlyList<Station> stations, bool replace)
-    {
-        var payload = Text(stations);
-        using var file = new FileStream(path, replace ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-        try { using var writer = new StreamWriter(file, Utf8, leaveOpen: true); writer.Write(payload); }
-        catch
-        {
-            // A failed new export must not leave an empty or partial file.
-            file.Dispose();
-            if (!replace) try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            throw;
-        }
-    }
-
-    internal static string SaveNew(string folder, IReadOnlyList<Station> stations)
-    {
-        Directory.CreateDirectory(folder);
-        var stem = SuggestedName(stations);
-        for (int i = 1; i <= 100; i++)
-        {
-            var path = Path.Combine(folder, i == 1 ? stem + ".m3u8" : $"{stem} ({i}).m3u8");
-            try { Write(path, stations, replace: false); return path; }
-            catch (IOException) when (File.Exists(path)) { }
-        }
-        throw new IOException("There are too many playlists with that name in the selected folder.");
-    }
-}
-
 internal static class FoobarHandoff
 {
+    internal const string AsxExtension = ".asx";
     private static readonly TimeSpan Retention = TimeSpan.FromMinutes(2);
     private const int MaxPending = 24;
     internal static string Folder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Name, "FoobarHandoffs");
 
-    internal static string Stage(string folder, IReadOnlyList<Station> stations)
+    internal static string Stage(string folder, IReadOnlyList<Station> stations, bool useAsx = false)
     {
         if (Prune(folder, DateTime.UtcNow) >= MaxPending)
             throw new IOException("Too many playlists were sent recently. Try again in two minutes.");
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, "handoff-" + Guid.NewGuid().ToString("N") + ".m3u8");
-        PlaylistFile.Write(path, stations, replace: false);
+        var path = Path.Combine(folder, "handoff-" + Guid.NewGuid().ToString("N") + (useAsx ? AsxExtension : ".m3u8"));
+        if (useAsx) WriteAsx(path, stations);
+        else PlaylistFile.Write(path, stations, replace: false);
         return path;
+    }
+
+    private static void WriteAsx(string path, IReadOnlyList<Station> stations)
+    {
+        var contents = new StringBuilder().AppendLine("<ASX VERSION=\"3.0\">");
+        foreach (var station in stations)
+        {
+            if (!LocalMedia.TryPlaybackAddress(station, out var address))
+                throw new InvalidDataException("The stream does not have a public HTTP or HTTPS address.");
+            // Windows Media Player uses ASX query separators literally, including XML entity text.
+            var url = address.GetComponents(UriComponents.AbsoluteUri, UriFormat.UriEscaped)
+                .Replace("\"", "%22").Replace("<", "%3C").Replace(">", "%3E");
+            contents.Append("  <ENTRY><REF HREF=\"").Append(url).AppendLine("\" /></ENTRY>");
+        }
+        contents.AppendLine("</ASX>");
+        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        using var writer = new StreamWriter(output, new UTF8Encoding(false));
+        writer.Write(contents.ToString());
     }
 
     internal static ProcessStartInfo Command(string executable, string playlistPath)
@@ -201,12 +180,13 @@ internal static class FoobarHandoff
                 throw new IOException("The temporary playlist folder is redirected.");
         if (!Directory.Exists(folder)) return 0;
         int remaining = 0;
-        foreach (var path in Directory.EnumerateFiles(folder, "handoff-*.m3u8").Take(MaxPending * 3))
+        foreach (var path in Directory.EnumerateFiles(folder, "handoff-*")
+                     .Where(path => Path.GetExtension(path) is ".m3u8" or AsxExtension).Take(MaxPending * 3))
         {
             var name = Path.GetFileNameWithoutExtension(path);
             if (name.Length != 40 || !Guid.TryParseExact(name[8..], "N", out _)) continue;
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
-            // Foobar's command-line relay can exit before the existing instance reads the file.
+            // A player's command-line relay can exit before the existing instance reads the file.
             if (File.GetLastWriteTimeUtc(path) <= now - Retention)
             {
                 try { File.Delete(path); continue; }
