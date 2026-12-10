@@ -34,7 +34,57 @@ internal sealed partial class MainWindow
         var narrow = Gtk.CheckButton.NewWithMnemonic("_Narrow bandwidth");
         Accessibility.SetLabel(narrow, "Narrow bandwidth");
         narrow.SetTooltipText("Changes bandwidth immediately. OpenWebRX keeps the full filter while a decoder is active.");
-        dialog.Content.Append(narrow);
+        if (session is KiwiAudio kiwiSession)
+        {
+            int limit = kiwiSession.CutoffLimitHz;
+            var initial = kiwiSession.Passband;
+            var presets = Gtk.DropDown.NewFromStrings(kiwiSession.AmPresets().Prepend("Custom").ToArray());
+            var low = Gtk.SpinButton.NewWithRange(-limit, limit, 1);
+            var high = Gtk.SpinButton.NewWithRange(-limit, limit, 1);
+            low.Value = initial.LowHz;
+            high.Value = initial.HighHz;
+            dialog.Content.Append(ModalDialog<bool>.Caption("_Bandwidth preset:", presets));
+            dialog.Content.Append(presets);
+            dialog.Content.Append(ModalDialog<bool>.Caption("_Lower cutoff (Hz):", low));
+            dialog.Content.Append(low);
+            dialog.Content.Append(ModalDialog<bool>.Caption("_Upper cutoff (Hz):", high));
+            dialog.Content.Append(high);
+            bool loading = false;
+            presets.OnNotify += (_, args) =>
+            {
+                if (args.Pspec.GetName() != "selected" || presets.Selected == 0) return;
+                var band = KiwiPassband.Preset((int)presets.Selected - 1) ?? kiwiSession.DefaultPassband;
+                loading = true;
+                low.Value = band.LowHz;
+                high.Value = band.HighHz;
+                loading = false;
+            };
+            low.OnValueChanged += (_, _) => { if (!loading) presets.Selected = 0; };
+            high.OnValueChanged += (_, _) => { if (!loading) presets.Selected = 0; };
+            var apply = Gtk.Button.NewWithMnemonic("_Apply Bandwidth");
+            dialog.Content.Append(apply);
+            apply.OnClicked += async (_, _) =>
+            {
+                if (!IsCurrent()) { Report("Play this receiver to change its bandwidth."); return; }
+                var band = new KiwiPassband(low.GetValueAsInt(), high.GetValueAsInt());
+                if (!band.IsValid(limit)) { Report(KiwiPassband.RangeHelp(limit)); return; }
+                apply.Sensitive = false;
+                try
+                {
+                    using var command = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    command.CancelAfter(TimeSpan.FromSeconds(5));
+                    await kiwiSession.SetPassbandAsync(presets.Selected == 1 ? null : band, command.Token);
+                    Report("Bandwidth change sent.");
+                }
+                catch (InvalidDataException error) { Report(error.Message); }
+                catch (Exception error) when (FmFailure(error) || error is ObjectDisposedException)
+                {
+                    Report("The bandwidth change could not be sent.");
+                }
+                finally { if (!lifetime.IsCancellationRequested) apply.Sensitive = true; }
+            };
+        }
+        else dialog.Content.Append(narrow);
         bool IsNarrow() => session is KiwiAudio { NarrowBandwidth: true } ||
             session is OpenWebRxAudio { Controls.Options.NarrowFilter: true };
         narrow.Active = IsNarrow();

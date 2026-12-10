@@ -327,6 +327,21 @@ internal static class FmdxChecks
             KiwiAudio.TuneCommand(1m, KiwiMode.NBFM) == "SET mod=nbfm low_cut=-6000 high_cut=6000 freq=1000.000",
             "Each requested KiwiSDR mode uses the corresponding server command and filter.");
 
+        var asymmetric = new KiwiPassband(-1250, 4100);
+        check(KiwiPassband.TryParse("-1250", "4100", 6000, out var parsed) && parsed == asymmetric &&
+              KiwiAudio.TuneCommand(1m, KiwiMode.AM, passband: parsed) == "SET mod=am low_cut=-1250 high_cut=4100 freq=1000.000",
+              "KiwiSDR sends the separate signed cutoffs to the receiver.");
+        check(!KiwiPassband.TryParse("4000", "-3000", 6000, out _) &&
+              !KiwiPassband.TryParse("0", "6001", 6000, out _) &&
+              !KiwiPassband.TryParse("0", "0", 6000, out _) &&
+              KiwiPassband.TryParse("300", "2200", 6000, out _),
+              "KiwiSDR rejects inverted, empty and out-of-range filters while allowing one-sided filters.");
+        check(KiwiPassband.Preset(0) == null &&
+              KiwiPassband.Preset(1) == new KiwiPassband(-5000, 5000) &&
+              KiwiPassband.Preset(2) == new KiwiPassband(-4000, 4000) &&
+              KiwiPassband.Preset(3) == new KiwiPassband(-2000, 2000),
+              "KiwiSDR presets use the displayed lower and upper cutoffs.");
+
         var stereo = new byte[24];
         "SND"u8.CopyTo(stereo);
         stereo[3] = 0x88; // Stereo with little-endian samples.

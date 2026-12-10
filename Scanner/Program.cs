@@ -95,7 +95,17 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                         else
                         {
                             var state = new ReceiverListeningReply(session.SignalDbm,
-                                session is KiwiAudio { NarrowBandwidth: true }, null, null, null, [], 0, null, null);
+                                false, null, null, null, [], 0, null, null);
+                            if (session is KiwiAudio kiwi)
+                            {
+                                state = state with
+                                {
+                                    Passband = kiwi.Passband, DefaultPassband = kiwi.DefaultPassband,
+                                    CutoffLimitHz = kiwi.CutoffLimitHz, BandwidthPresets = kiwi.AmPresets(),
+                                    PresetPassbands = kiwi.AmPresets().Select((_, index) =>
+                                        KiwiPassband.Preset(index) ?? kiwi.DefaultPassband).ToArray()
+                                };
+                            }
                             Console.WriteLine(JsonSerializer.Serialize(state, ScannerJson.Default.ReceiverListeningReply));
                         }
                     }
@@ -106,6 +116,18 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                         else if (session is KiwiAudio kiwi) await kiwi.SetBandwidthAsync(narrow, tuningDeadline.Token);
                         else { Console.WriteLine("error This receiver does not support changing bandwidth."); continue; }
                         Console.WriteLine(command);
+                    }
+                    else if (session is KiwiAudio kiwiFilter && command.StartsWith("passband ", StringComparison.Ordinal))
+                    {
+                        KiwiPassband? range = null;
+                        if (command != "passband default")
+                        {
+                            if (command.Split(' ') is not [_, var low, var high] ||
+                                !KiwiPassband.TryParse(low, high, kiwiFilter.CutoffLimitHz, out range))
+                                throw new InvalidDataException(KiwiPassband.RangeHelp(kiwiFilter.CutoffLimitHz));
+                        }
+                        await kiwiFilter.SetPassbandAsync(range, tuningDeadline.Token);
+                        Console.WriteLine("Bandwidth change sent.");
                     }
                     else if (session is OpenWebRxAudio filter &&
                         command.Split(' ') is ["configure", var squelch, var decoder, var tone] &&
@@ -162,7 +184,7 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                 {
                     "mono" => "error The receiver did not confirm the audio mode.",
                     "signal" => "Signal level unavailable.",
-                    "bandwidth" => "error The bandwidth change could not be sent.",
+                    "bandwidth" or "passband" => "error The bandwidth change could not be sent.",
                     "listening" or "configure" => "error The receiver's listening options are unavailable.",
                     _ => "error The receiver did not confirm tuning."
                 });
@@ -347,7 +369,14 @@ internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkp
     bool Conflict = false, string? Summary = null);
 internal sealed record ReceiverList(FmdxReceiver[] Rows, string Status);
 internal sealed record ReceiverListeningReply(int? SignalDbm, bool NarrowBandwidth, int? SquelchDbm,
-    string? Decoder, int? ToneHz, ReceiverDecoder[] Decoders, int Revision, string? Transcript, string? Error);
+    string? Decoder, int? ToneHz, ReceiverDecoder[] Decoders, int Revision, string? Transcript, string? Error)
+{
+    public KiwiPassband? Passband { get; init; }
+    public KiwiPassband? DefaultPassband { get; init; }
+    public int? CutoffLimitHz { get; init; }
+    public string[]? BandwidthPresets { get; init; }
+    public KiwiPassband[]? PresetPassbands { get; init; }
+}
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
     bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
 

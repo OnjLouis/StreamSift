@@ -6,15 +6,58 @@ internal sealed partial class ResultDialog
 
     internal static ResultDialog KiwiBandwidth(KiwiAudio receiver, Action openManual, CancellationToken lifetime)
     {
-        var filter = new CheckBox { Text = "&Narrow bandwidth", Checked = receiver.NarrowBandwidth, AutoSize = true };
+        var current = receiver.Passband;
+        int limit = receiver.CutoffLimitHz;
+        var presets = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Bandwidth preset" };
+        presets.Items.AddRange(receiver.AmPresets());
+        presets.SelectedIndex = -1;
+        var low = new NumericUpDown { Minimum = -limit, Maximum = limit, Value = current.LowHz, AccessibleName = "Lower cutoff in hertz" };
+        var high = new NumericUpDown { Minimum = -limit, Maximum = limit, Value = current.HighHz, AccessibleName = "Upper cutoff in hertz" };
+        var apply = new Button { Text = "&Apply Bandwidth", AutoSize = true };
         var feedback = new TextBox { AccessibleName = "Listening options status", ReadOnly = true };
         var dialog = new ResultDialog("Receiver listening options", "Close", openManual,
-            ("", filter, BandwidthHelp),
+            ("&Preset:", presets, "Select a preset or edit the cutoffs independently. Apply Bandwidth sends both cutoffs."),
+            ("&Lower cutoff (Hz):", low, KiwiPassband.RangeHelp(limit)),
+            ("&Upper cutoff (Hz):", high, KiwiPassband.RangeHelp(limit)),
+            ("", apply, "Changes the filter on this receiver without restarting playback."),
             ("Stat&us:", feedback, "Reports whether StreamSift sent the change."));
         ((Button)dialog.CancelButton!).Visible = false;
         dialog.primary.DialogResult = DialogResult.Cancel;
         dialog.CancelButton = dialog.primary;
-        WireBandwidth(dialog, filter, feedback, () => receiver.NarrowBandwidth, receiver.SetBandwidthAsync, lifetime);
+        dialog.AcceptButton = apply;
+        bool loading = false;
+        void ShowBand(KiwiPassband passband)
+        {
+            loading = true;
+            low.Value = passband.LowHz;
+            high.Value = passband.HighHz;
+            loading = false;
+        }
+        presets.SelectionChangeCommitted += (_, _) =>
+        {
+            if (presets.SelectedIndex >= 0) ShowBand(KiwiPassband.Preset(presets.SelectedIndex) ?? receiver.DefaultPassband);
+        };
+        low.ValueChanged += (_, _) => { if (!loading) presets.SelectedIndex = -1; };
+        high.ValueChanged += (_, _) => { if (!loading) presets.SelectedIndex = -1; };
+        apply.Click += async (_, _) =>
+        {
+            var passband = new KiwiPassband((int)low.Value, (int)high.Value);
+            if (!passband.IsValid(limit)) { feedback.Text = KiwiPassband.RangeHelp(limit); return; }
+            apply.Enabled = false;
+            try
+            {
+                using var command = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+                command.CancelAfter(TimeSpan.FromSeconds(5));
+                await receiver.SetPassbandAsync(presets.SelectedIndex == 0 ? null : passband, command.Token);
+                if (!dialog.IsDisposed) feedback.Text = "Bandwidth change sent.";
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or OperationCanceledException or
+                ObjectDisposedException or System.Net.WebSockets.WebSocketException)
+            {
+                if (!dialog.IsDisposed) feedback.Text = "The bandwidth change could not be sent.";
+            }
+            finally { if (!dialog.IsDisposed) apply.Enabled = true; }
+        };
         return dialog;
     }
 

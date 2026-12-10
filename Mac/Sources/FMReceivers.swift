@@ -913,11 +913,20 @@ extension FMTuningSheet {
     }
 }
 
-@MainActor private final class FMListeningSheet: NSObject {
+@MainActor private final class FMListeningSheet: NSObject, NSTextFieldDelegate {
     private struct State: Decodable {
         struct Decoder: Decodable { let key: String; let name: String }
         let signalDbm: Int?
+        struct Passband: Decodable {
+            let lowHz: Int
+            let highHz: Int
+        }
+
         let narrowBandwidth: Bool
+        let passband: Passband?
+        let cutoffLimitHz: Int?
+        let bandwidthPresets: [String]?
+        let presetPassbands: [Passband]?
         let squelchDbm: Int?
         let decoder: String?
         let toneHz: Int?
@@ -945,6 +954,13 @@ extension FMTuningSheet {
     private let squelchCaption = NSTextField(labelWithString: "Squelch threshold (dBm)")
     private let toneCaption = NSTextField(labelWithString: "Decoder tone (Hz)")
     private let webControls = NSStackView()
+    private let kiwiControls = NSStackView()
+    private let bandwidthPreset = NSPopUpButton()
+    private let lowerCutoff = NSTextField()
+    private let upperCutoff = NSTextField()
+    private let applyBandwidth = NSButton(title: "Apply Bandwidth", target: nil, action: nil)
+    private var presetPassbands: [State.Passband] = []
+    private var cutoffLimitHz = 0
     private let decoderControls = NSStackView()
     private var decoders: [State.Decoder] = []
     private var appliedBandwidth = false
@@ -991,7 +1007,27 @@ extension FMTuningSheet {
         for view in [squelchCaption, squelch, decoderControls, apply] { webControls.addArrangedSubview(view) }
         for stack in [webControls, decoderControls] { stack.orientation = .vertical; stack.alignment = .leading }
         webControls.isHidden = true
-        let stack = NSStackView(views: [signal, narrow, webControls, close, statusView])
+        bandwidthPreset.target = self
+        bandwidthPreset.action = #selector(selectBandwidthPreset)
+        lowerCutoff.delegate = self
+        upperCutoff.delegate = self
+        applyBandwidth.target = self
+        applyBandwidth.action = #selector(applyPassband)
+        label("Bandwidth preset", for: bandwidthPreset, hint: "Fills both cutoffs.")
+        label("Lower cutoff in hertz", for: lowerCutoff, hint: "Enter a signed offset from the tuned frequency.")
+        label("Upper cutoff in hertz", for: upperCutoff, hint: "Enter a signed offset from the tuned frequency.")
+        for field in [lowerCutoff, upperCutoff] {
+            field.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        }
+        for view in [NSTextField(labelWithString: "Bandwidth preset"), bandwidthPreset,
+                     NSTextField(labelWithString: "Lower cutoff (Hz)"), lowerCutoff,
+                     NSTextField(labelWithString: "Upper cutoff (Hz)"), upperCutoff, applyBandwidth] {
+            kiwiControls.addArrangedSubview(view)
+        }
+        kiwiControls.orientation = .vertical
+        kiwiControls.alignment = .leading
+        kiwiControls.isHidden = true
+        let stack = NSStackView(views: [signal, narrow, kiwiControls, webControls, close, statusView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -1000,7 +1036,11 @@ extension FMTuningSheet {
         panel.keyOrder = { [weak self] in
             guard let self else { return [] }
             var order: [NSView] = [self.signal]
-            if self.narrow.isEnabled { order.append(self.narrow) }
+            if self.narrow.isEnabled && !self.narrow.isHidden { order.append(self.narrow) }
+            if !self.kiwiControls.isHidden {
+                order += [self.bandwidthPreset, self.lowerCutoff, self.upperCutoff]
+                if self.applyBandwidth.isEnabled { order.append(self.applyBandwidth) }
+            }
             if !self.webControls.isHidden {
                 order.append(self.squelch)
                 if !self.decoderControls.isHidden {
@@ -1029,6 +1069,14 @@ extension FMTuningSheet {
             appliedBandwidth = state.narrowBandwidth
             narrow.state = appliedBandwidth ? .on : .off
             narrow.isEnabled = true
+            if let range = state.passband, let limit = state.cutoffLimitHz {
+                cutoffLimitHz = limit
+                presetPassbands = state.presetPassbands ?? []
+                bandwidthPreset.addItems(withTitles: ["Custom"] + (state.bandwidthPresets ?? []))
+                showPassband(range)
+                narrow.isHidden = true
+                kiwiControls.isHidden = false
+            }
             if let threshold = state.squelchDbm {
                 webControls.isHidden = false
                 squelch.integerValue = threshold
@@ -1079,6 +1127,35 @@ extension FMTuningSheet {
                     return
                 }
             }
+        }
+    }
+
+    private func showPassband(_ range: State.Passband) {
+        lowerCutoff.integerValue = range.lowHz
+        upperCutoff.integerValue = range.highHz
+    }
+
+    @objc private func selectBandwidthPreset() {
+        let index = bandwidthPreset.indexOfSelectedItem - 1
+        if presetPassbands.indices.contains(index) { showPassband(presetPassbands[index]) }
+    }
+
+    func controlTextDidChange(_ note: Notification) { bandwidthPreset.selectItem(at: 0) }
+
+    @objc private func applyPassband() {
+        guard let low = Int(lowerCutoff.stringValue.trimmingCharacters(in: .whitespaces)),
+              let high = Int(upperCutoff.stringValue.trimmingCharacters(in: .whitespaces)),
+              low >= -cutoffLimitHz, high <= cutoffLimitHz, low < high else {
+            report("Enter whole hertz from minus \(cutoffLimitHz) to \(cutoffLimitHz). The lower cutoff must be below the upper cutoff.")
+            return
+        }
+        let command = bandwidthPreset.indexOfSelectedItem == 1 ? "passband default" : "passband \(low) \(high)"
+        applyBandwidth.isEnabled = false
+        Task {
+            let result = await session.request(command)
+            guard panel.sheetParent != nil else { return }
+            applyBandwidth.isEnabled = true
+            report(result.map { $0.hasPrefix("error ") ? String($0.dropFirst(6)) : $0 } ?? "The bandwidth change could not be sent.")
         }
     }
 

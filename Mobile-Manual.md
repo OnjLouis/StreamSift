@@ -149,3 +149,7 @@ On Android 10 or later, choose **Download Update** to save a verified update to 
 ## Credits
 
 Developed by Andre Louis with help from GPT Codex. Artwork by Alice Louis. The [StreamSift repository](https://github.com/OnjLouis/StreamSift) has the source code, releases and issue tracker.
+
+## KiwiSDR bandwidth
+
+From Tune, open More Tuning Options. Choose a bandwidth preset for AM, or adjust the Lower cutoff and Upper cutoff separately. Negative offsets are below the tuned frequency and positive offsets are above it. Apply Bandwidth sends the two settings together while the receiver keeps playing. Choose Mode default and apply to restore the mode’s usual filter. Changing mode restores the new mode’s default filter.
