@@ -21,6 +21,33 @@ internal interface ISessionReceiverAudio : IDisposable
     ValueTask<int> ReadSamplesAsync(float[] output, byte[] workspace, CancellationToken token);
 }
 
+internal sealed record KiwiPassband(int LowHz, int HighHz)
+{
+    internal const int MaximumCutoffHz = 6000;
+    internal static readonly string[] PresetNames = ["Mode default", "Wide AM (±5 kHz)", "Medium AM (±4 kHz)", "Narrow AM (±2 kHz)"];
+    private static readonly int[] AmCutoffHz = [5000, 4000, 2000];
+
+    internal static bool SupportsAmPresets(KiwiMode mode) =>
+        mode is KiwiMode.AM or KiwiMode.AMN or KiwiMode.AMW or KiwiMode.SAM or KiwiMode.SAS or KiwiMode.QAM;
+
+    internal static KiwiPassband? Preset(int index) => index == 0 ? null :
+        new(-AmCutoffHz[index - 1], AmCutoffHz[index - 1]);
+
+    internal bool IsValid(int limit) => LowHz >= -limit && HighHz <= limit && LowHz < HighHz;
+
+    internal static bool TryParse(string? low, string? high, int limit, out KiwiPassband passband)
+    {
+        passband = null!;
+        if (!int.TryParse(low, NumberStyles.Integer, CultureInfo.InvariantCulture, out int lower) ||
+            !int.TryParse(high, NumberStyles.Integer, CultureInfo.InvariantCulture, out int upper)) return false;
+        passband = new(lower, upper);
+        return passband.IsValid(limit);
+    }
+
+    internal static string RangeHelp(int limit) =>
+        $"Enter whole hertz from minus {limit} to {limit}. The lower cutoff must be below the upper cutoff.";
+}
+
 public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
 {
     private const int SoundHeaderBytes = 10, StereoTimestampBytes = 10, MaximumMessageBytes = 64 * 1024;
@@ -55,7 +82,23 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
     public int Channels => StereoChannels;
     private volatile int signalDbm = int.MinValue;
     public int? SignalDbm => signalDbm == int.MinValue ? null : signalDbm;
+    private volatile KiwiPassband? customPassband;
     internal bool NarrowBandwidth { get; private set; }
+    internal int CutoffLimitHz => Math.Min(KiwiPassband.MaximumCutoffHz, sampleRate / 2);
+    internal KiwiPassband Passband => customPassband ?? CurrentModeFilter(NarrowBandwidth);
+    internal KiwiPassband DefaultPassband => CurrentModeFilter(false);
+
+    private KiwiPassband CurrentModeFilter(bool narrow)
+    {
+        var (_, low, high) = ModeFilter(Mode, narrow);
+        return new(Math.Clamp(low, -CutoffLimitHz, CutoffLimitHz), Math.Clamp(high, -CutoffLimitHz, CutoffLimitHz));
+    }
+
+    internal string[] AmPresets()
+    {
+        if (!KiwiPassband.SupportsAmPresets(Mode)) return [KiwiPassband.PresetNames[0]];
+        return CutoffLimitHz >= 5000 ? KiwiPassband.PresetNames : [KiwiPassband.PresetNames[0]];
+    }
     internal static readonly IReadOnlyList<KiwiMode> Modes = [
         KiwiMode.AM, KiwiMode.AMN, KiwiMode.AMW, KiwiMode.SAM, KiwiMode.SAL, KiwiMode.SAU,
         KiwiMode.SAS, KiwiMode.QAM, KiwiMode.LSB, KiwiMode.LSN, KiwiMode.USB, KiwiMode.USN,
@@ -143,7 +186,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         return range;
     }
 
-    internal static string TuneCommand(decimal mhz, KiwiMode mode, bool narrowBandwidth = false)
+    private static (string Name, int Low, int High) ModeFilter(KiwiMode mode, bool narrowBandwidth)
     {
         var (name, low, high) = mode switch
         {
@@ -171,7 +214,13 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             low += margin;
             high -= margin;
         }
-        return FormattableString.Invariant($"SET mod={name} low_cut={low} high_cut={high} freq={mhz * 1000:0.000}");
+        return (name, low, high);
+    }
+
+    internal static string TuneCommand(decimal mhz, KiwiMode mode, bool narrowBandwidth = false, KiwiPassband? passband = null)
+    {
+        var (name, low, high) = ModeFilter(mode, narrowBandwidth);
+        return FormattableString.Invariant($"SET mod={name} low_cut={passband?.LowHz ?? low} high_cut={passband?.HighHz ?? high} freq={mhz * 1000:0.000}");
     }
 
     public Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token)
@@ -318,18 +367,27 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
     internal Task SetBandwidthAsync(bool narrow, CancellationToken token) =>
         SendTuningAsync(null, null, narrow, token);
 
-    private async Task SendTuningAsync(decimal? frequency, KiwiMode? selectedMode, bool? narrow, CancellationToken token)
+    internal Task SetPassbandAsync(KiwiPassband? passband, CancellationToken token) =>
+        SendTuningAsync(null, null, false, token, passband);
+
+    private async Task SendTuningAsync(decimal? frequency, KiwiMode? selectedMode, bool? narrow, CancellationToken token,
+        KiwiPassband? passband = null)
     {
         await sends.WaitAsync(token).ConfigureAwait(false);
         try
         {
             decimal mhz = frequency ?? Frequency;
             KiwiMode nextMode = selectedMode ?? Mode;
-            bool useNarrow = narrow ?? NarrowBandwidth;
-            await WriteAsync(TuneCommand(mhz, nextMode, useNarrow), token).ConfigureAwait(false);
+            bool reset = narrow.HasValue || nextMode != Mode;
+            bool useNarrow = narrow ?? (!reset && NarrowBandwidth);
+            KiwiPassband? nextPassband = reset ? passband : customPassband;
+            if (nextPassband is { } range && !range.IsValid(CutoffLimitHz))
+                throw new InvalidDataException(KiwiPassband.RangeHelp(CutoffLimitHz));
+            await WriteAsync(TuneCommand(mhz, nextMode, useNarrow, nextPassband), token).ConfigureAwait(false);
             frequencyHz = (int)(mhz * 1000000m);
             mode = nextMode;
             NarrowBandwidth = useNarrow;
+            customPassband = nextPassband;
         }
         finally { sends.Release(); }
     }

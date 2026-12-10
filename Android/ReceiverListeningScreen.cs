@@ -27,7 +27,7 @@ public sealed partial class MainActivity
         bool waitingForBandwidth = false;
         var narrow = new Switch(this) { Text = "Narrow bandwidth", Checked = appliedBandwidth };
         narrow.SetMinHeight(Dp(48));
-        body.AddView(narrow);
+        if (initial is OpenWebRxAudio) body.AddView(narrow);
 
         var feedback = Text("");
         feedback.Visibility = ViewStates.Gone;
@@ -39,6 +39,8 @@ public sealed partial class MainActivity
         Action<bool>? refreshTranscript = null;
         if (initial is OpenWebRxAudio web)
             AddOpenWebRxListeningControls(body, web, Connected, Connecting, Report, out refreshTranscript);
+        else if (initial is KiwiAudio kiwi)
+            AddKiwiListeningControls(body, kiwi, Connected, Connecting, Report);
         body.AddView(feedback);
         dialog = OpenFmPage("Listening Options", Scroll(body), anchor, out _, signal);
         refresh = new Java.Lang.Runnable(Refresh);
@@ -155,6 +157,73 @@ public sealed partial class MainActivity
         KiwiAudio kiwi => kiwi.NarrowBandwidth,
         _ => false
     };
+
+    private void AddKiwiListeningControls(LinearLayout body, KiwiAudio initial,
+        Func<ISessionReceiverAudio?> connected, Func<bool> connecting, Action<string> report)
+    {
+        const int cutoffStep = 50;
+        int limit = initial.CutoffLimitHz;
+        var start = initial.Passband;
+        string[] names = initial.AmPresets();
+        bool selecting = false, reset = false;
+        var preset = Button("Bandwidth preset · Current filter", () => { });
+        body.AddView(preset);
+        int Position(int hz) => (int)Math.Round((hz + limit) / (double)cutoffStep);
+        int Cutoff(int position) => Math.Min(limit, position * cutoffStep - limit);
+        string Format(int position) => $"{Cutoff(position)} Hz";
+        var lower = AddListeningSlider(body, "Lower cutoff", Position(limit), Position(start.LowHz), Format);
+        var upper = AddListeningSlider(body, "Upper cutoff", Position(limit), Position(start.HighHz), Format);
+
+        preset.Click += (_, _) =>
+        {
+            var picker = new AlertDialog.Builder(this).SetTitle("Bandwidth preset")!
+                .SetSingleChoiceItems(names, -1, (sender, args) =>
+                {
+                    selecting = true;
+                    reset = args.Which == 0;
+                    var range = KiwiPassband.Preset(args.Which) ?? (connected() as KiwiAudio ?? initial).DefaultPassband;
+                    lower.Progress = Position(range.LowHz);
+                    upper.Progress = Position(range.HighHz);
+                    preset.Text = $"Bandwidth preset · {names[args.Which]}";
+                    selecting = false;
+                    (sender as IDialogInterface)?.Dismiss();
+                })!.SetNegativeButton("Cancel", (_, _) => { })!.Show()!;
+            picker.DismissEvent += (_, _) => RestorePanelFocus(preset);
+        };
+        lower.ProgressChanged += (_, _) => EditCutoff();
+        upper.ProgressChanged += (_, _) => EditCutoff();
+
+        var apply = Button("Apply Bandwidth", () => { });
+        apply.Click += async (_, _) =>
+        {
+            if (connected() is not KiwiAudio receiver)
+            {
+                report(connecting() ? "Waiting for this receiver to reconnect." : "Play this receiver to change its bandwidth.");
+                return;
+            }
+            var range = new KiwiPassband(Cutoff(lower.Progress), Cutoff(upper.Progress));
+            if (!range.IsValid(receiver.CutoffLimitHz)) { report(KiwiPassband.RangeHelp(receiver.CutoffLimitHz)); return; }
+            apply.Enabled = false;
+            using var command = new CancellationTokenSource(ReceiverCommandLimit);
+            try
+            {
+                await receiver.SetPassbandAsync(reset ? null : range, command.Token);
+                report("Bandwidth change sent.");
+            }
+            catch (InvalidDataException error) { report(error.Message); }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or
+                System.Net.WebSockets.WebSocketException) { report("The bandwidth change could not be sent."); }
+            finally { if (apply.IsAttachedToWindow) apply.Enabled = true; }
+        };
+        body.AddView(apply);
+
+        void EditCutoff()
+        {
+            if (selecting) return;
+            reset = false;
+            preset.Text = "Bandwidth preset · Custom";
+        }
+    }
 
     private void AddOpenWebRxListeningControls(LinearLayout body, OpenWebRxAudio initial,
         Func<ISessionReceiverAudio?> connected, Func<bool> connecting, Action<string> report, out Action<bool>? refresh)
