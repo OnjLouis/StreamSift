@@ -638,10 +638,8 @@ public sealed partial class MainActivity : Activity
         playPause.Enabled = playback.Current != null;
         playPause.Text = playback.Active ? "Pause" : "Play";
         string? title = playback.DisplayTitle;
-        nowPlaying.Text = title == null ? "Now Playing" : $"Now Playing · {title}";
-        nowPlaying.ContentDescription = title == null ? "Now Playing, nothing playing"
-            : playback.State == TransportState.Playing ? $"Now Playing, {title}"
-            : $"Now Playing, {title}, {playback.State}";
+        nowPlaying.Text = title == null ? "Now Playing" : $"{playback.State}: {title}";
+        nowPlaying.ContentDescription = title == null ? "Now Playing, nothing playing" : nowPlaying.Text;
         UpdateHomePresentation();
         UpdatePanel();
         var playing = playback.State == TransportState.Playing ? playback.Current : null;
