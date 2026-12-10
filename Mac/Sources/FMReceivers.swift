@@ -235,6 +235,7 @@ struct FMReceiverPickerState {
     private let sort = NSPopUpButton(frame: .zero, pullsDown: false)
     private let check = NSButton()
     private let favourite = NSButton()
+    private let website = NSButton()
     private let status = NSTextField(labelWithString: "Loading public radio receivers…")
     private var catalogue: [FMReceiver] = []
     private var rows: [FMReceiver] = []
@@ -274,7 +275,7 @@ struct FMReceiverPickerState {
         list.delegate = self
         list.target = self
         list.doubleAction = #selector(playSelected)
-        label("Radio receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Shift+Return only tunes.")
+        label("Radio receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Shift+Return only tunes. Option+Return opens the receiver website.")
         play.title = "Play"
         play.target = self
         play.action = #selector(playSelected)
@@ -292,6 +293,10 @@ struct FMReceiverPickerState {
         favourite.action = #selector(saveSelectedFavourite)
         favourite.keyEquivalent = "d"
         favourite.keyEquivalentModifierMask = .command
+        website.title = "Open Receiver Website"
+        website.target = self
+        website.action = #selector(openSelectedWebsite)
+        website.setAccessibilityHelp("Opens this receiver in your default browser. You can also press Option+Return.")
         for (menu, items, name) in [
             (provider, ["All types"], "Receiver type"),
             (country, ["All countries"], "Country"), (access, ["Any guest access", "Tuning allowed", "Tuning unavailable", "Tuning not verified"], "Guest tuning"),
@@ -306,7 +311,7 @@ struct FMReceiverPickerState {
         let options = NSStackView(views: [provider, country])
         let tuningOptions = NSStackView(views: [access, sort])
         let buttons = NSStackView(views: [play, random, check, favourite, cancel])
-        let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons])
+        let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons, website])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -322,7 +327,7 @@ struct FMReceiverPickerState {
             if self.play.isEnabled { order.append(self.play) }
             if self.random.isEnabled { order.append(self.random) }
             return order + [self.cancel, self.provider, self.country, self.access, self.sort] +
-                [self.check, self.favourite].filter { $0.isEnabled }
+                [self.check, self.favourite, self.website].filter { $0.isEnabled }
         }
         panel.enter = { [weak self] shifted in
             guard let self else { return false }
@@ -331,6 +336,7 @@ struct FMReceiverPickerState {
             else if self.panel.focusedView === self.random { self.playRandom() }
             else if self.panel.focusedView === self.check { self.probeAccess() }
             else if self.panel.focusedView === self.favourite { self.saveSelectedFavourite() }
+            else if self.panel.focusedView === self.website { self.openSelectedWebsite() }
             else if self.panel.focusedView is NSPopUpButton { return false }
             else { self.playSelected() }
             return true
@@ -341,6 +347,7 @@ struct FMReceiverPickerState {
             self.filter.selectText(nil)
         }
         panel.cancel = { [weak self] in self?.dismiss(); return true }
+        panel.openWebsite = { [weak self] in self?.openSelectedWebsite() }
         update()
     }
 
@@ -404,6 +411,7 @@ struct FMReceiverPickerState {
         }
         play.isEnabled = selected != nil
         favourite.isEnabled = selected != nil
+        website.isEnabled = selected != nil
         play.title = selected.map(canTune) == true ? "Tune" : "Play"
         random.isEnabled = rows.contains { $0.addressIdentity != current }
         check.isEnabled = !catalogue.isEmpty && accessProbe == nil
@@ -515,6 +523,11 @@ struct FMReceiverPickerState {
         else { playReceiver(selected) }
     }
     @objc private func saveSelectedFavourite() { if let selected { saveFavourite(selected) } }
+    @objc private func openSelectedWebsite() {
+        guard let selected else { return }
+        status.stringValue = NSWorkspace.shared.open(selected.address)
+            ? "Opened receiver website in browser." : "Could not open the receiver website."
+    }
     @objc private func tuneSelected() {
         if let selected, canTune(selected) { tuneReceiver(selected, panel) }
     }
@@ -523,6 +536,7 @@ struct FMReceiverPickerState {
 
 @MainActor private final class FMShortcutWindow: KeyboardWindow {
     var enter: ((Bool) -> Bool)?
+    var openWebsite: (() -> Void)?
     var spin: ((Int) -> Bool)?
     var filter: (() -> Void)?
 
@@ -531,6 +545,7 @@ struct FMReceiverPickerState {
             let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
             switch Int(event.keyCode) {
             case kVK_Return, kVK_ANSI_KeypadEnter:
+                if flags == .option, let openWebsite { openWebsite(); return }
                 if flags == [] || flags == .shift, enter?(flags == .shift) == true { return }
             case kVK_UpArrow, kVK_DownArrow:
                 if flags == [], spin?(Int(event.keyCode) == kVK_UpArrow ? 1 : -1) == true { return }

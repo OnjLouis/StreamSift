@@ -83,10 +83,21 @@ internal sealed partial class MainForm
             CanTuneReceiver, out Action refreshTuning, fmAccess.Access,
             (selection, token) => fmAccess.CheckAsync(client, selection, token, RefreshFmTuning),
             () => fmdxRelay is { IsPlaying: true } ? playingReceiver?.Address : null,
-            fmPickerState, state => fmPickerState = state, SaveFmFavourite, directoryStatus);
+            fmPickerState, state => fmPickerState = state, SaveFmFavourite, directoryStatus, OpenReceiverWebsite);
         fmPlaybackChanged += refreshTuning;
         try { dialog.ShowDialog(this); }
         finally { fmPlaybackChanged -= refreshTuning; }
+    }
+
+    private void OpenReceiverWebsite(ResultDialog owner, FmdxReceiver receiver, Action<string> report)
+    {
+        SafeAction(() =>
+        {
+            if (!LocalMedia.TryPlaybackAddress(receiver.ToStation(), out var address))
+                throw new InvalidDataException("The receiver does not have a valid website address.");
+            Open(address.AbsoluteUri);
+            report("Opened receiver website in browser.");
+        }, owner);
     }
 
     private void SaveFmFavourite(FmdxReceiver receiver, Action<string> report)

@@ -1233,17 +1233,26 @@ internal sealed partial class MainForm : AppearanceForm
                 return 1;
             }
         }
-        FmdxReceiver other = new("Other receiver", "Other city", "US", "United States", new Uri("https://other.example.org/"));
+        FmdxReceiver other = new("Other receiver", "Other city", "US", "United States",
+            new Uri("http://kiwi.example.org:8073/"), new KiwiBand(0.001m, 30m));
         FmdxReceiver? playing = null;
+        Uri? websiteOpened = null;
         using (var picker = ResultDialog.FmReceiverPicker([sample, other], () => { }, (_, _, _) => { },
             (_, _, _) => Task.CompletedTask, receiver => receiver == playing, out Action refreshTuning,
-            initial: new("receiver", new(null, null, FmReceiverOrder.NameDescending), sample.Address)))
+            initial: new("receiver", new(null, null, FmReceiverOrder.NameDescending), sample.Address),
+            openWebsite: (_, receiver, _) => websiteOpened = receiver.Address))
         {
             var grid = picker.Controls.OfType<TableLayoutPanel>().Single();
             var filter = grid.Controls.OfType<TextBox>().Single();
             var receiverList = grid.Controls.OfType<ListBox>().Single();
             var playReceiver = (Button)picker.AcceptButton!;
             var receiverButtons = playReceiver.Parent!;
+            var website = receiverButtons.Controls.OfType<Button>().SingleOrDefault(button => button.Text == "Open receiver &website");
+            if (website == null || !website.Enabled || !picker.HelpFor(website).Contains("Alt+Enter", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine("The receiver picker must offer Open Receiver Website and document its keyboard shortcut.");
+                return 1;
+            }
             var randomReceiver = receiverButtons.Controls.OfType<Button>().Single(button => button.Text == "Play ran&dom");
             var cancelAction = (Button)picker.CancelButton!;
             if (receiverButtons.GetNextControl(playReceiver, true) != randomReceiver ||
@@ -1278,15 +1287,22 @@ internal sealed partial class MainForm : AppearanceForm
             }
             receiverList.SelectedItem = other;
             if (playReceiver.Text != "Play receiver") return 1;
+            typeof(Button).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(website, [EventArgs.Empty]);
+            if (websiteOpened != other.Address)
+            {
+                Console.Error.WriteLine("Open Receiver Website must open the highlighted receiver's page.");
+                return 1;
+            }
             receiverList.SelectedItem = sample;
             if (playReceiver.Text != "Tune receiver") return 1;
             playing = null;
             refreshTuning();
             if (playReceiver.Text != "Play receiver") return 1;
             filter.Text = "hidden result";
-            if (receiverList.Items.Count != 0 || playReceiver.Enabled)
+            if (receiverList.Items.Count != 0 || playReceiver.Enabled || website.Enabled)
             {
-                Console.Error.WriteLine("The FM receiver picker must disable Play when the filter has no matches.");
+                Console.Error.WriteLine("The FM receiver picker must disable Play and Open Receiver Website when there are no matches.");
                 return 1;
             }
             filter.Text = "United Kingdom";

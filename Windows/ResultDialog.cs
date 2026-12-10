@@ -6,10 +6,11 @@ namespace StreamSift;
 internal sealed partial class ResultDialog : AppearanceForm
 {
     private readonly Action openManual;
-    private readonly (Control Input, string Help)[] fields;
+    private (Control Input, string Help)[] fields;
     private readonly Button primary;
     private Func<Task>? shiftEnterAction;
     private Action? favouriteAction;
+    private Action? websiteAction;
     private Control? searchField;
     private Control? InitialFocus { get; set; }
 
@@ -155,7 +156,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         Func<FmdxReceiver, FmdxGuestAccess>? guestAccess = null,
         Func<IEnumerable<FmdxReceiver>, CancellationToken, Task<int>>? probe = null,
         Func<Uri?>? playing = null, FmPickerState? initial = null, Action<FmPickerState>? remember = null,
-        Action<FmdxReceiver, Action<string>>? saveFavourite = null, string directoryStatus = "")
+        Action<FmdxReceiver, Action<string>>? saveFavourite = null, string directoryStatus = "",
+        Action<ResultDialog, FmdxReceiver, Action<string>>? openWebsite = null)
     {
         var filter = new TextBox { AccessibleName = "Filter radio receivers", MaxLength = 120, Text = initial?.Query ?? "" };
         var list = new TypeAheadListBox { AccessibleName = "Radio receivers", Height = 220, HorizontalScrollbar = true };
@@ -163,7 +165,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0), Text = directoryStatus };
         var dialog = new ResultDialog("Browse radio receivers", "Play receiver", openManual, 425,
             ("Filter radio receivers (F3):", filter, "Type a receiver name, location or provider such as KiwiSDR. F3 returns here. Down Arrow moves to the results."),
-            ("Radio &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Shift+Enter only opens tuning. Escape closes the picker."),
+            ("Radio &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Shift+Enter only opens tuning. Alt+Enter opens the receiver website. Escape closes the picker."),
             ("Matches:", resultCount, "The current number of matching public radio receivers."),
             ("Status:", feedback, "Shows playback and tuning status."));
         dialog.searchField = filter;
@@ -176,6 +178,7 @@ internal sealed partial class ResultDialog : AppearanceForm
                     AutomationNotificationProcessing.MostRecent, message);
         }
         dialog.primary.DialogResult = DialogResult.None;
+        Button? website = null;
         bool tuning = false;
         dialog.primary.Click += async (_, _) =>
         {
@@ -201,6 +204,19 @@ internal sealed partial class ResultDialog : AppearanceForm
             dialog.favouriteAction = SaveSelected;
             actions.Controls.Add(favourite);
         }
+        if (openWebsite != null)
+        {
+            website = new ShortcutButton
+            {
+                Text = "Open receiver &website", ShortcutText = "Alt+Enter", AutoSize = true, TabIndex = 5
+            };
+            void OpenSelected() { if (list.SelectedItem is FmdxReceiver selected) openWebsite(dialog, selected, Report); }
+            website.Click += (_, _) => OpenSelected();
+            dialog.websiteAction = OpenSelected;
+            dialog.fields = [.. dialog.fields, (website,
+                "Open the selected receiver's website in your default browser. Alt+Enter works from anywhere in this picker.")];
+            actions.Controls.Add(website);
+        }
         var view = initial?.View ?? default;
         FmdxReceiver[] matches = [];
         guestAccess ??= _ => FmdxGuestAccess.Unknown;
@@ -210,6 +226,7 @@ internal sealed partial class ResultDialog : AppearanceForm
             var selected = list.SelectedItem as FmdxReceiver;
             dialog.primary.Text = selected != null && canTune(selected) ? "Tune receiver" : "Play receiver";
             dialog.primary.Enabled = !tuning && selected != null;
+            if (website != null) website.Enabled = selected != null;
         }
         refreshTuning = UpdateTuneButton;
         async Task TuneSelected()
@@ -671,6 +688,11 @@ internal sealed partial class ResultDialog : AppearanceForm
         if (keyData == (Keys.Control | Keys.D) && favouriteAction is { } saveFavourite)
         {
             saveFavourite();
+            return true;
+        }
+        if (StreamList.OpensBrowser(keyData) && websiteAction is { } openWebsite)
+        {
+            openWebsite();
             return true;
         }
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);

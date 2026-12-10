@@ -113,6 +113,16 @@ internal sealed partial class MainWindow
             });
         }
         var favourite = dialog.AddButton("Add to Fa_vourites", SaveFavourite);
+        void OpenReceiverWebsite()
+        {
+            if (Selected() is not { } receiver || !LocalMedia.TryPlaybackAddress(receiver.ToStation(), out var address)) return;
+            SafeAction(() =>
+            {
+                Launch(Players.Open(address.AbsoluteUri));
+                feedback.SetLabel("Opened receiver website in browser.");
+            });
+        }
+        var website = dialog.AddButton("Open receiver _website", OpenReceiverWebsite);
         options = dialog.AddButton("Filter and _Sort", () => _ = OptionsAsync());
         async Task OptionsAsync()
         {
@@ -128,6 +138,7 @@ internal sealed partial class MainWindow
             random.Sensitive = matches.Length > 0;
             options.Sensitive = all.Length > 0;
             favourite.Sensitive = Selected() != null;
+            website.Sensitive = Selected() != null;
         }
         bool FilterHasFocus()
         {
@@ -181,6 +192,12 @@ internal sealed partial class MainWindow
             if (args.Keyval == Gdk.Constants.KEY_Return && args.State == Gdk.ModifierType.ShiftMask)
             {
                 if (Selected() is { } receiver && CanTuneFM(receiver)) _ = TuneFMAsync(dialog.Window, receiver);
+                return true;
+            }
+            if ((args.Keyval == Gdk.Constants.KEY_Return || args.Keyval == Gdk.Constants.KEY_KP_Enter) &&
+                args.State == Gdk.ModifierType.AltMask)
+            {
+                OpenReceiverWebsite();
                 return true;
             }
             return false;

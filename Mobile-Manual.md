@@ -26,6 +26,8 @@ Open **Radio Receivers** on the main toolbar or search for **fmdx.org**. Use **F
 
 While a receiver is playing, open **Tune** from its picker or **Now Playing** when guest tuning is available. For a saved receiver, Tune is also beside Now Playing in **Favourites**. Use the **Frequency step** and **Frequency** wheels or enter a frequency with the decimal keypad. The tuner shows the live frequency and any available station name. **Force mono** can help with weak FM-DX reception on receivers that support it. FM-DX changes apply to everyone listening to that receiver.
 
+To use a receiver's own web player, touch and hold its row in **Radio Receivers**, then choose **Open Receiver Website** on iPhone and iPad or **Open in Browser** on Android. VoiceOver and TalkBack offer the same commands as row actions.
+
 Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, SSB, CW and narrowband FM. SAS and QAM play both stereo channels. Enter exact frequencies in MHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
 
 On iOS, **Read Signal Level** is at the top right of Tune for FM-DX receivers that report signal strength. For OpenWebRX and KiwiSDR, it is at the top right of **More Tuning Options**. Press it to hear the latest reading in VoiceOver. **Narrow bandwidth** changes the filter immediately, or as soon as the receiver reconnects. OpenWebRX keeps the full filter while a decoder is active. Use the Apply button for squelch, decoder and tone changes.
