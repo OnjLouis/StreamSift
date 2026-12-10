@@ -318,6 +318,46 @@ internal static class FmdxChecks
         length = flac.WriteFrame(pcm, audioFrame);
         check(length == pcm.Length + 10 && audioFrame[4] == 0xc2 && audioFrame[5] == 0x80,
             "KiwiSDR FLAC frames continue beyond the first 128 blocks.");
+        check(KiwiAudio.Modes.Select(mode => mode.ToString()).SequenceEqual(new[]
+            { "AM", "AMN", "AMW", "SAM", "SAL", "SAU", "SAS", "QAM", "LSB", "LSN", "USB", "USN", "CW", "CWN", "NBFM", "NNFM" }),
+            "The KiwiSDR wheel offers the full set of analog audio modes.");
+        check(KiwiAudio.TuneCommand(1m, KiwiMode.SAS) == "SET mod=sas low_cut=-4900 high_cut=4900 freq=1000.000" &&
+            KiwiAudio.TuneCommand(1m, KiwiMode.QAM) == "SET mod=qam low_cut=-4900 high_cut=4900 freq=1000.000" &&
+            KiwiAudio.TuneCommand(1m, KiwiMode.SAL) == "SET mod=sal low_cut=-4900 high_cut=0 freq=1000.000" &&
+            KiwiAudio.TuneCommand(1m, KiwiMode.NBFM) == "SET mod=nbfm low_cut=-6000 high_cut=6000 freq=1000.000",
+            "Each requested KiwiSDR mode uses the corresponding server command and filter.");
+
+        var stereo = new byte[24];
+        "SND"u8.CopyTo(stereo);
+        stereo[3] = 0x88; // Stereo with little-endian samples.
+        stereo[8] = 0x01;
+        stereo[9] = 0xae;
+        stereo.AsSpan(10, 10).Fill(0xff); // Timing bytes are not audio.
+        byte[] interleaved = [0x12, 0x34, 0x56, 0x78];
+        byte[] wireSamples = [0x34, 0x12, 0x78, 0x56];
+        wireSamples.CopyTo(stereo, 20);
+        var output = new byte[8];
+        check(KiwiAudio.DecodeSound(stereo, output, out int signal) == 4 && signal == -84 &&
+            output.AsSpan(0, 4).SequenceEqual(interleaved),
+            "KiwiSDR stereo keeps both channels, skips the timing header and decodes the sample order.");
+        check(KiwiAudio.DecodeSound(stereo.AsSpan(0, 23), output, out _) == 0,
+            "KiwiSDR drops a truncated stereo frame.");
+        byte[] mono = [0x53, 0x4e, 0x44, 0, 0, 0, 0, 0, 1, 0xae, 0x12, 0x34];
+        check(KiwiAudio.DecodeSound(mono, output, out _) == 4 &&
+            output.AsSpan(0, 4).SequenceEqual(new byte[] { 0x12, 0x34, 0x12, 0x34 }),
+            "Returning to mono keeps the fixed two-channel output and duplicates a single audio sample.");
+        var stereoFlac = new KiwiFlac(2);
+        var stereoBlock = new byte[KiwiFlac.BlockBytes * 2];
+        interleaved.CopyTo(stereoBlock, 0);
+        var stereoFrame = new byte[KiwiFlac.MaximumStereoFrameBytes];
+        ushort channels = (ushort)((System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(
+            KiwiFlac.StreamInfo(12000, 2).AsSpan(18)) >> 41) & 7);
+        length = stereoFlac.WriteFrame(stereoBlock, stereoFrame);
+        int right = 8 + KiwiFlac.BlockBytes;
+        check(channels == 1 && length == stereoBlock.Length + 10 && stereoFrame[3] == 0x18 &&
+            stereoFrame[7] == 0x12 && stereoFrame[8] == 0x34 &&
+            stereoFrame[right] == 0x56 && stereoFrame[right + 1] == 0x78,
+            "The public relay advertises stereo and encodes distinct FLAC subframes for left and right.");
     }
 
     private static async Task CheckForcedMonoAsync(Action<bool, string> check, FmdxReceiver receiver)

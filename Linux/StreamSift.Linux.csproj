@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>StreamSift</AssemblyName>
     <RootNamespace>StreamSift</RootNamespace>
-    <Version>1.4.18</Version>
+    <Version>1.4.19</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>StreamSift</Product>
     <Company>OnjLouis</Company>

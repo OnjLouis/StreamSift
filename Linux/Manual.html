@@ -15,7 +15,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.4.18</p>
+<p id="current-version">Version 1.4.19</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,8 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </nav>
 
 <h2 id="changes">Version history</h2>
+<h3>1.4.19</h3>
+<ul><li>KiwiSDR offers more tuning modes, including narrowband FM and synchronous AM. SAS and QAM preserve stereo.</li></ul>
 <h3>1.4.18</h3>
 <ul>
 <li>Play and tune supported OpenWebRX receiver pages. Listening Options adds signal level, immediate bandwidth changes and the squelch and text decoders advertised by the receiver.</li>
@@ -179,7 +181,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <h2 id="fm-receivers">Radio receivers</h2>
 <p>Press <kbd>Ctrl+M</kbd> to browse FM-DX and KiwiSDR together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Return to play the selected receiver in your media player. After it starts playing, press Return again or use <kbd>Shift+Return</kbd> to open Tune. Press <kbd>Ctrl+D</kbd> to save the receiver to Favourites.</p>
 <p>While a tunable receiver is playing, <kbd>Ctrl+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune receiver</strong>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
-<p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, LSB, USB and CW. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
+<p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, SSB, CW and narrowband FM modes. SAS and QAM play both stereo channels. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
 <p>Use Up and Down to tune, or type a frequency and press Return. If the receiver supports audio mode changes, <strong>Force mono</strong> may reduce noise on a weak signal. Clear it to return to automatic stereo. Read Audio mode status for confirmation. Tuner status is the last stop in the Tab order. Alt+U moves directly to it. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <p>Use <strong>Filter and Sort</strong> to narrow the list by country or guest tuning access, or to sort by name, country, city or access. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
 

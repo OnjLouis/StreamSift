@@ -5,7 +5,7 @@ using System.Text;
 
 namespace StreamSift;
 
-internal enum KiwiMode { AM, LSB, USB, CW, NFM, WFM }
+internal enum KiwiMode { AM, LSB, USB, CW, NFM, WFM, AMN, AMW, SAM, SAL, SAU, SAS, QAM, LSN, USN, CWN, NBFM, NNFM }
 
 internal interface ISessionReceiverTuning
 {
@@ -19,16 +19,22 @@ internal interface ISessionReceiverTuning
 
 internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : ReceiverAudioStream, ISessionReceiverTuning
 {
-    internal static readonly IReadOnlyList<KiwiMode> Modes = [KiwiMode.AM, KiwiMode.LSB, KiwiMode.USB, KiwiMode.CW];
-    private const int SoundHeaderBytes = 10;
+    internal static readonly IReadOnlyList<KiwiMode> Modes = [
+        KiwiMode.AM, KiwiMode.AMN, KiwiMode.AMW, KiwiMode.SAM, KiwiMode.SAL, KiwiMode.SAU,
+        KiwiMode.SAS, KiwiMode.QAM, KiwiMode.LSB, KiwiMode.LSN, KiwiMode.USB, KiwiMode.USN,
+        KiwiMode.CW, KiwiMode.CWN, KiwiMode.NBFM, KiwiMode.NNFM
+    ];
+    private const int SoundHeaderBytes = 10, StereoTimestampBytes = 10, MaximumMessageBytes = 64 * 1024;
     private const int SignalOffset = 8, SignalBias = 127;
-    private const byte UnsupportedSoundFlags = 0x08 | 0x10; // Stereo/IQ or compressed audio.
+    private const int StereoChannels = 2;
+    private const byte StereoSound = 0x08, CompressedSound = 0x10;
     private const byte LittleEndianSound = 0x80;
     private readonly SemaphoreSlim sends = new(1);
-    private readonly byte[] frame = new byte[64 * 1024];
-    private readonly KiwiFlac flac = new();
-    private readonly byte[] pcm = new byte[KiwiFlac.BlockBytes];
-    private readonly byte[] encoded = new byte[KiwiFlac.MaximumFrameBytes];
+    private readonly byte[] frame = new byte[MaximumMessageBytes];
+    private readonly byte[] decoded = new byte[MaximumMessageBytes * StereoChannels];
+    private readonly KiwiFlac flac = new(StereoChannels);
+    private readonly byte[] pcm = new byte[KiwiFlac.BlockBytes * StereoChannels];
+    private readonly byte[] encoded = new byte[KiwiFlac.MaximumStereoFrameBytes];
     private int position, end, encodedPosition, encodedEnd, sampleRate;
     private bool authenticated, configured;
     private long nextKeepAlive;
@@ -77,7 +83,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
             await audio.SendAsync("SET ident_user=StreamSift", token).ConfigureAwait(false);
             await audio.SendAsync("SET compression=0", token).ConfigureAwait(false);
             if (!await audio.NextAudioAsync(token).ConfigureAwait(false)) throw new EndOfStreamException();
-            var header = KiwiFlac.StreamInfo(audio.sampleRate);
+            var header = KiwiFlac.StreamInfo(audio.sampleRate, StereoChannels);
             header.CopyTo(audio.encoded, 0);
             audio.encodedEnd = header.Length;
             return audio;
@@ -128,10 +134,23 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
     {
         var (name, low, high) = mode switch
         {
+            KiwiMode.AM => ("am", -3500, 3500),
+            KiwiMode.AMN => ("amn", -2500, 2500),
+            KiwiMode.AMW => ("amw", -6000, 6000),
+            KiwiMode.SAM => ("sam", -4900, 4900),
+            KiwiMode.SAL => ("sal", -4900, 0),
+            KiwiMode.SAU => ("sau", 0, 4900),
+            KiwiMode.SAS => ("sas", -4900, 4900),
+            KiwiMode.QAM => ("qam", -4900, 4900),
             KiwiMode.LSB => ("lsb", -2700, -300),
+            KiwiMode.LSN => ("lsn", -2400, -300),
             KiwiMode.USB => ("usb", 300, 2700),
+            KiwiMode.USN => ("usn", 300, 2400),
             KiwiMode.CW => ("cw", 400, 1000),
-            _ => ("am", -3500, 3500)
+            KiwiMode.CWN => ("cwn", 470, 530),
+            KiwiMode.NBFM => ("nbfm", -6000, 6000),
+            KiwiMode.NNFM => ("nnfm", -3000, 3000),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
         };
         if (narrowBandwidth)
         {
@@ -174,7 +193,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
             {
                 if (position == end && !await NextAudioAsync(token).ConfigureAwait(false)) return 0;
                 int count = Math.Min(pcm.Length - filled, end - position);
-                frame.AsMemory(position, count).CopyTo(pcm.AsMemory(filled));
+                decoded.AsMemory(position, count).CopyTo(pcm.AsMemory(filled));
                 filled += count;
                 position += count;
             }
@@ -207,16 +226,49 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
             } while (!reply.EndOfMessage);
             if (length >= 4 && frame.AsSpan(0, 3).SequenceEqual("MSG"u8))
                 await ApplyMessageAsync(Encoding.UTF8.GetString(frame, 4, length - 4), token).ConfigureAwait(false);
-            if (!configured || length <= SoundHeaderBytes || !frame.AsSpan(0, 3).SequenceEqual("SND"u8) ||
-                (frame[3] & UnsupportedSoundFlags) != 0 || (length - SoundHeaderBytes) % 2 != 0) continue;
-            signalDbm = (int)Math.Round(BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(SignalOffset)) / 10d - SignalBias);
-            if ((frame[3] & LittleEndianSound) != 0)
-                for (int i = SoundHeaderBytes; i < length; i += 2) (frame[i], frame[i + 1]) = (frame[i + 1], frame[i]);
-            position = SoundHeaderBytes;
-            end = length;
+            if (!configured) continue;
+            int size = DecodeSound(frame.AsSpan(0, length), decoded, out int dbm);
+            if (size == 0) continue;
+            signalDbm = dbm;
+            position = 0;
+            end = size;
             return true;
         }
     }
+
+    internal static int DecodeSound(ReadOnlySpan<byte> message, Span<byte> output, out int dbm)
+    {
+        dbm = 0;
+        if (message.Length <= SoundHeaderBytes || !message[..3].SequenceEqual("SND"u8) ||
+            (message[3] & CompressedSound) != 0) return 0;
+
+        bool stereo = (message[3] & StereoSound) != 0;
+        int header = stereo ? SoundHeaderBytes + StereoTimestampBytes : SoundHeaderBytes;
+        int sampleBytes = (stereo ? StereoChannels : 1) * sizeof(short);
+        if (message.Length <= header || (message.Length - header) % sampleBytes != 0) return 0;
+
+        var source = message[header..];
+        int frames = source.Length / sampleBytes;
+        int size = frames * StereoChannels * sizeof(short);
+        if (size > output.Length) return 0;
+        dbm = (int)Math.Round(BinaryPrimitives.ReadUInt16BigEndian(message[SignalOffset..]) / 10d - SignalBias);
+        bool littleEndian = (message[3] & LittleEndianSound) != 0;
+        // Keep two channels for the entire connection, so changing modes never restarts the player.
+        for (int i = 0; i < frames; i++)
+        {
+            int input = i * sampleBytes;
+            int target = i * StereoChannels * sizeof(short);
+            short left = ReadSample(source[input..], littleEndian);
+            short right = stereo ? ReadSample(source[(input + sizeof(short))..], littleEndian) : left;
+            BinaryPrimitives.WriteInt16BigEndian(output[target..], left);
+            BinaryPrimitives.WriteInt16BigEndian(output[(target + sizeof(short))..], right);
+        }
+        return size;
+    }
+
+    private static short ReadSample(ReadOnlySpan<byte> sample, bool littleEndian) => littleEndian
+        ? BinaryPrimitives.ReadInt16LittleEndian(sample)
+        : BinaryPrimitives.ReadInt16BigEndian(sample);
 
     private async Task ApplyMessageAsync(string message, CancellationToken token)
     {
