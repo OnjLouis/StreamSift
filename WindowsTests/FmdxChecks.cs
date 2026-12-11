@@ -13,6 +13,7 @@ internal static class FmdxChecks
     internal static async Task Run(Action<bool, string> check)
     {
         CheckKiwi(check);
+        await CheckKiwiReconnectAsync(check);
         await CheckOpenWebRxAsync(check);
         var countries = FmdxCatalogue.Read("""
             {"dataset":[
@@ -73,7 +74,8 @@ internal static class FmdxChecks
             byte[] frames = [0x82, 0x04, .. audio, 0x88, 0x02, 0x03, 0xe8];
             return Task.FromResult<ReceiverAudioStream>(new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(frames),
                 isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero)));
-        }, () => throw new InvalidOperationException("The synthetic audio source should open."));
+        }, () => throw new InvalidOperationException("The synthetic audio source should open."),
+            initialPlayerWait: TimeSpan.FromSeconds(1));
         using var player = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
         using var head = await player.SendAsync(new HttpRequestMessage(HttpMethod.Head, relay.Address));
         using var invalid = await player.GetAsync(new Uri(relay.Address, "/other.mp3"));
@@ -85,6 +87,12 @@ internal static class FmdxChecks
         check(relay.Address.IsLoopback && !launch.UseShellExecute &&
             launch.ArgumentList.SequenceEqual(new[] { "/immediate", relay.Address.AbsoluteUri }),
             "Foobar receives the temporary loopback stream through the standard argument list.");
+        await Task.Delay(TimeSpan.FromSeconds(1.3));
+        byte[] resumed;
+        try { resumed = await player.GetByteArrayAsync(relay.Address); }
+        catch (HttpRequestException) { resumed = []; }
+        check(resumed.SequenceEqual(audio) && Volatile.Read(ref opened) == 2,
+            "A player can resume an established receiver after the initial startup timeout has elapsed.");
 
         int length = FmdxRelay.MetadataInterval + 16;
         byte[] incoming = [0x82, 0x7e, (byte)(length >> 8), (byte)(length & 255),
@@ -113,6 +121,59 @@ internal static class FmdxChecks
             "FMDX enables tuning only between the first audio write and the end of delivery.");
 
         await CheckHttpsUpgradeAsync(check);
+    }
+
+    private static async Task CheckKiwiReconnectAsync(Action<bool, string> check)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = deadline.Token;
+        var receiver = new Uri("http://kiwi.example.org:8073/");
+        var other = new Uri("http://other-kiwi.example.org:8073/");
+        var band = new KiwiBand(0.001m, 30m);
+        const string defaultTune = "SET mod=am low_cut=-3500 high_cut=3500 freq=5000.000";
+        const string savedTune = "SET mod=usb low_cut=350 high_cut=5350 freq=7173.125";
+
+        check(await StartSessionAsync(receiver, band, changeTuning: true) == defaultTune,
+            "A new Kiwi starts at its default frequency and mode.");
+        check(await StartSessionAsync(other, band) == defaultTune,
+            "A different Kiwi does not inherit the last receiver's tuning.");
+        check(await StartSessionAsync(receiver, band) == savedTune,
+            "A new audio connection to the same Kiwi starts with its last frequency, mode and passband.");
+        check(await StartSessionAsync(receiver, new KiwiBand(1m, 6m)) == defaultTune,
+            "Kiwi reconnect falls back to the default when the remembered frequency is outside the new band.");
+        check(await StartSessionAsync(receiver, band, rate: 8000) == "SET mod=usb low_cut=300 high_cut=2700 freq=7173.125",
+            "Kiwi retains frequency and mode when a lower sample rate rules out its remembered passband.");
+
+        async Task<string> StartSessionAsync(Uri address, KiwiBand range, bool changeTuning = false, int rate = 12000)
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, token);
+            using var peer = await listener.AcceptTcpClientAsync(token);
+            using var socket = WebSocket.CreateFromStream(peer.GetStream(), isServer: true, subProtocol: null,
+                keepAliveInterval: TimeSpan.Zero);
+            using var audio = new KiwiAudio(new FmdxConnection(WebSocket.CreateFromStream(client.GetStream(),
+                isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero), client), range, address);
+            await socket.SendAsync(Encoding.ASCII.GetBytes($"MSG badp=0 audio_rate={rate}").AsMemory(),
+                WebSocketMessageType.Binary, true, token);
+            var samples = new byte[10 + KiwiFlac.BlockBytes];
+            "SND"u8.CopyTo(samples);
+            await socket.SendAsync(samples.AsMemory(), WebSocketMessageType.Binary, true, token);
+            int received = await audio.ReadAsync(new byte[4096], token);
+            check(received > 0, "Kiwi sends audio on the new listening connection.");
+            var command = new byte[256];
+            await socket.ReceiveAsync(command.AsMemory(), token); // Sample rate acknowledgement.
+            await socket.ReceiveAsync(command.AsMemory(), token); // Automatic gain control.
+            var tune = await socket.ReceiveAsync(command.AsMemory(), token);
+            string startingTune = Encoding.ASCII.GetString(command, 0, tune.Count);
+            if (changeTuning)
+            {
+                await audio.TuneAsync(7.173125m, KiwiMode.USB, token);
+                await audio.SetPassbandAsync(new KiwiPassband(350, 5350), token);
+            }
+            return startingTune;
+        }
     }
 
     private static async Task CheckOpenWebRxAsync(Action<bool, string> check)

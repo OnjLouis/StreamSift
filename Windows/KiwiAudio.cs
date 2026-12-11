@@ -45,7 +45,7 @@ internal sealed record KiwiPassband(int LowHz, int HighHz)
         $"Enter whole hertz from minus {limit} to {limit}. The lower cutoff must be below the upper cutoff.";
 }
 
-internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : ReceiverAudioStream, ISessionReceiverTuning
+internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band, Uri receiverAddress) : ReceiverAudioStream, ISessionReceiverTuning
 {
     internal static readonly IReadOnlyList<KiwiMode> Modes = [
         KiwiMode.AM, KiwiMode.AMN, KiwiMode.AMW, KiwiMode.SAM, KiwiMode.SAL, KiwiMode.SAU,
@@ -57,6 +57,8 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
     private const int StereoChannels = 2;
     private const byte StereoSound = 0x08, CompressedSound = 0x10;
     private const byte LittleEndianSound = 0x80;
+    private sealed record RememberedTuning(Uri Receiver, decimal Frequency, KiwiMode Mode, bool Narrow, KiwiPassband? Passband);
+    private static RememberedTuning? lastTuning;
     private readonly SemaphoreSlim sends = new(1);
     private readonly byte[] frame = new byte[MaximumMessageBytes];
     private readonly byte[] decoded = new byte[MaximumMessageBytes * StereoChannels];
@@ -122,7 +124,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
         }.Uri;
         var transport = await FmdxConnection.UpgradeAsync(PublicNetwork.CreateClient(), socket, null, token,
             allowPlaintext: address.Scheme == "http").ConfigureAwait(false);
-        var audio = new KiwiAudio(transport, currentBand);
+        var audio = new KiwiAudio(transport, currentBand, receiver.Address);
         try
         {
             await audio.SendAsync("SET auth t=kiwi p=#", token).ConfigureAwait(false);
@@ -223,7 +225,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
         SendTuningAsync(null, null, false, token, passband);
 
     private async Task SendTuningAsync(decimal? frequency, KiwiMode? selectedMode, bool? narrow, CancellationToken token,
-        KiwiPassband? passband = null)
+        KiwiPassband? passband = null, bool remember = true)
     {
         await sends.WaitAsync(token).ConfigureAwait(false);
         try
@@ -241,6 +243,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
             mode = nextMode;
             NarrowBandwidth = useNarrow;
             customPassband = nextPassband;
+            if (remember) Volatile.Write(ref lastTuning, new(receiverAddress, mhz, nextMode, useNarrow, nextPassband));
         }
         finally { sends.Release(); }
     }
@@ -348,7 +351,13 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
         }
         if (configured || !authenticated || sampleRate == 0) return;
         await SendAsync("SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50", token).ConfigureAwait(false);
-        await TuneAsync(Frequency, Mode, token).ConfigureAwait(false);
+        var saved = Volatile.Read(ref lastTuning);
+        if (saved != null && saved.Receiver == receiverAddress && band.Contains(saved.Frequency))
+        {
+            var filter = saved.Passband is { } passband && passband.IsValid(CutoffLimitHz) ? passband : null;
+            await SendTuningAsync(saved.Frequency, saved.Mode, saved.Narrow, token, filter, remember: false).ConfigureAwait(false);
+        }
+        else await SendTuningAsync(band.Start, KiwiMode.AM, false, token, remember: false).ConfigureAwait(false);
         configured = true;
     }
 

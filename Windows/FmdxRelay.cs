@@ -28,7 +28,8 @@ internal sealed class FmdxRelay : IDisposable
 
     internal FmdxRelay(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed,
         string receiverName = "FM receiver", Func<CancellationToken, Task<string?>>? readTitle = null,
-        ReceiverAudioStream? primed = null, Action<bool>? playbackChanged = null, bool kiwi = false)
+        ReceiverAudioStream? primed = null, Action<bool>? playbackChanged = null, bool kiwi = false,
+        TimeSpan? initialPlayerWait = null)
     {
         name = new string(receiverName.Where(c => !char.IsControl(c)).Take(120).ToArray()).Trim();
         if (name.Length == 0) name = "FM receiver";
@@ -39,21 +40,23 @@ internal sealed class FmdxRelay : IDisposable
         listener.Start(backlog: 2);
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         Address = new Uri($"http://127.0.0.1:{port}/{Guid.NewGuid():N}/{Uri.EscapeDataString(name)}.{(kiwi ? "flac" : "mp3")}");
-        processing = RunAsync(openAudio, failed, stop.Token);
+        processing = RunAsync(openAudio, failed, initialPlayerWait ?? PlayerWait, stop.Token);
     }
 
     internal Uri Address { get; }
     internal bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
     internal ISessionReceiverTuning? PlayingSession => IsPlaying ? activeSession : null;
 
-    private async Task RunAsync(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed, CancellationToken token)
+    private async Task RunAsync(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed,
+        TimeSpan initialPlayerWait, CancellationToken token)
     {
         try
         {
             while (!token.IsCancellationRequested)
             {
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
-                wait.CancelAfter(PlayerWait);
+                // Bound the initial handoff. Once played, the URL stays usable while the desktop player is paused.
+                if (!audioStarted) wait.CancelAfter(initialPlayerWait);
                 using var player = await listener.AcceptTcpClientAsync(wait.Token).ConfigureAwait(false);
                 if (!await ServeAsync(player.GetStream(), openAudio, failed, token).ConfigureAwait(false)) break;
             }

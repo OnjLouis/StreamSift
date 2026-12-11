@@ -152,8 +152,9 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
                         verified?.Invoke(station);
                 }, radioStop.Token).ConfigureAwait(false);
             }
-            catch (HttpRequestException) when (!radioStop.IsCancellationRequested)
+            catch (Exception error) when (error is HttpRequestException or IOException)
             {
+                radioStop.Token.ThrowIfCancellationRequested();
                 failed = 1;
                 return new([], 0, 1, false);
             }
@@ -167,7 +168,12 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
             if (radio.IsCompletedSuccessfully && radio.Result.Stations.Any(IsPlayableRadio))
                 return new([], 0, 0, false);
             Volatile.Write(ref attemptedPodcast, 1);
-            return await scanPodcasts(podcastStop.Token).ConfigureAwait(false);
+            try { return await scanPodcasts(podcastStop.Token).ConfigureAwait(false); }
+            catch (Exception error) when (error is HttpRequestException or IOException or System.Text.Json.JsonException)
+            {
+                podcastStop.Token.ThrowIfCancellationRequested();
+                return new([], 0, 1, false, ListingNotice: "Podcast lookup could not finish.");
+            }
         }
 
         static bool HasPodcasts(SearchResult result) => result.Stations.Count != 0 || result.PodcastShows.Count != 0;

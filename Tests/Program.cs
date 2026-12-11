@@ -1298,6 +1298,21 @@ try
     var radioFirst = await names.FindStationAsync("Xiph only radio", CancellationToken.None, includePodcasts: true);
     Require(radioFirst.Method == SearchMethod.Directory && radioFirst.Result.Stations is [{ Name: "Xiph only radio" }] &&
         handler.Seen.Skip(beforeRadioOnly).SequenceEqual([xiphMount]), "A verified radio match wins without an online podcast query.");
+    using var lookupDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var podcastStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var radioWithFailedFallback = await SearchSequence.RunNamedSourcesAsync(async (_, token) =>
+    {
+        await podcastStarted.Task.WaitAsync(token);
+        return radioFirst.Result;
+    }, async token =>
+    {
+        podcastStarted.SetResult();
+        try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+        catch (OperationCanceledException) { throw new IOException("The podcast connection ended as it was cancelled."); }
+        return new([], 0, 0, false);
+    }, httpsOnly: false, verified: null, lookupDeadline.Token);
+    Require(radioWithFailedFallback.Method == SearchMethod.Directory && radioWithFailedFallback.Result.Stations.Count == 1,
+        "A connection error from the cancelled podcast lookup cannot discard a verified radio result.");
 
     handler.Redirect(namedPodcastFeed, "http://podcast.example/stroongecast/feed.xml");
     int beforeInsecurePodcast = handler.Seen.Count;
