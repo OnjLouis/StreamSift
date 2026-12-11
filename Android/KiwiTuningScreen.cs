@@ -18,7 +18,7 @@ public sealed partial class MainActivity
         var tuning = new KiwiTuning(Listening, () => render?.Invoke(), Report, () => haptic?.Invoke());
         var step = new TunePicker(this, "Frequency step")
         {
-            MaxValue = KiwiTuning.StepsKHz.Length - 1, FormatValue = KiwiTuning.StepAt
+            MaxValue = KiwiTuning.StepsKHz.Length - 1, FormatValue = tuning.StepAt
         };
         var frequency = new TunePicker(this, "Frequency")
         {
@@ -28,7 +28,7 @@ public sealed partial class MainActivity
         {
             FormatValue = tuning.ModeAt
         };
-        step.SetDisplayedValues(Enumerable.Range(0, KiwiTuning.StepsKHz.Length).Select(KiwiTuning.StepAt).ToArray());
+        UpdateStepLabels();
         frequency.FormatWheel();
         var wheels = new LinearLayout(this) { Orientation = Orientation.Horizontal, BaselineAligned = false };
         AddWheel(wheels, step, "Frequency step");
@@ -94,6 +94,9 @@ public sealed partial class MainActivity
         };
         tuning.Attach();
 
+        void UpdateStepLabels() => step.SetDisplayedValues(
+            Enumerable.Range(0, KiwiTuning.StepsKHz.Length).Select(tuning.StepAt).ToArray());
+
         LinearLayout AddWheel(LinearLayout parent, TunePicker wheel, string title)
         {
             var column = Column();
@@ -145,6 +148,7 @@ public sealed partial class MainActivity
             if (gridRevision != tuning.GridRevision)
             {
                 gridRevision = tuning.GridRevision;
+                UpdateStepLabels();
                 frequency.MaxValue = tuning.FrequencyPositions - 1;
                 frequency.FormatWheel();
             }

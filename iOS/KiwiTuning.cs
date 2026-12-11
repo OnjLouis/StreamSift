@@ -45,14 +45,16 @@ internal readonly struct KiwiFrequencyScale
 
 internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action changed, Action<string> announce, Action? tuned = null)
 {
-    internal static readonly decimal[] StepsKHz = [0.1m, 1m, 5m, 10m];
+    private const int AutomaticStep = 0;
+    internal static readonly decimal[] StepsKHz = [0, 0.1m, 1m, 5m, 9m, 10m, 12.5m];
     private ISessionReceiverAudio? session;
     private KiwiFrequencyScale scale;
     private CancellationTokenSource? worker;
     private (decimal Frequency, KiwiMode Mode)? queued;
     private bool attached;
+    private decimal gridStepKHz;
 
-    internal int Step { get; private set; } = 1;
+    internal int Step { get; private set; } = AutomaticStep;
     internal KiwiMode Mode { get; private set; }
     internal decimal Frequency { get; private set; }
     internal bool Available => session != null;
@@ -62,7 +64,9 @@ internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action 
     internal string ReceiverStatus { get; private set; } = "Play this receiver to tune it.";
     internal string FrequencyText => Available ? Number(Frequency) : "";
     internal string FrequencyAt(int position) => $"{Number(scale.FrequencyAt(position))} MHz";
-    internal static string StepAt(int position) => $"{StepsKHz[position]} kHz";
+    internal string StepAt(int position) => position == AutomaticStep
+        ? $"Automatic ({AutomaticStepKHz()} kHz)"
+        : $"{StepsKHz[position]} kHz";
     private IReadOnlyList<KiwiMode> Modes => session?.SupportedModes ?? KiwiAudio.Modes;
     internal int ModeCount => Modes.Count;
     internal int ModePosition => Enumerable.Range(0, ModeCount).FirstOrDefault(index => Modes[index] == Mode);
@@ -95,6 +99,10 @@ internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action 
                 Mode = current.Mode;
                 UpdateScale();
             }
+        }
+        else if (session != null && StepSizeKHz() != gridStepKHz)
+        {
+            UpdateScale();
         }
         changed();
     }
@@ -130,16 +138,21 @@ internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action 
     private void UpdateScale()
     {
         if (session == null) return;
-        scale = new(session.Band, Frequency, StepsKHz[Step]);
+        gridStepKHz = StepSizeKHz();
+        scale = new(session.Band, Frequency, gridStepKHz);
         GridRevision++;
     }
+
+    private decimal AutomaticStepKHz() => session?.AutomaticStepKHz(Frequency, Mode) ?? 5;
+
+    private decimal StepSizeKHz() => Step == AutomaticStep ? AutomaticStepKHz() : StepsKHz[Step];
 
     private void Select(decimal frequency, KiwiMode mode, bool centerScale = false)
     {
         if (session == null || !ReferenceEquals(session, listening()) || (frequency == Frequency && mode == Mode)) return;
         Frequency = frequency;
         Mode = mode;
-        if (centerScale) UpdateScale();
+        if (centerScale || StepSizeKHz() != gridStepKHz) UpdateScale();
         queued = (frequency, mode);
         changed();
         if (worker == null && session is { } current) _ = SendAsync(current);

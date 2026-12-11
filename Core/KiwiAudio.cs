@@ -17,6 +17,7 @@ internal interface ISessionReceiverAudio : IDisposable
     IReadOnlyList<KiwiMode> SupportedModes { get; }
     int SampleRate { get; }
     int Channels => 1;
+    decimal AutomaticStepKHz(decimal frequency, KiwiMode mode) => 1;
     Task TuneAsync(decimal frequency, KiwiMode mode, CancellationToken token);
     ValueTask<int> ReadSamplesAsync(float[] output, byte[] workspace, CancellationToken token);
 }
@@ -68,6 +69,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
     private long nextKeepAlive;
     private volatile int frequencyHz;
     private volatile KiwiMode mode;
+    private volatile KiwiStepPlan stepPlan = KiwiStepPlan.Default;
     private KiwiAudio(FmdxConnection connection, KiwiBand band)
     {
         this.connection = connection;
@@ -105,6 +107,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         KiwiMode.CW, KiwiMode.CWN, KiwiMode.NBFM, KiwiMode.NNFM
     ];
     IReadOnlyList<KiwiMode> ISessionReceiverAudio.SupportedModes => Modes;
+    decimal ISessionReceiverAudio.AutomaticStepKHz(decimal frequency, KiwiMode mode) => stepPlan.StepFor(frequency, mode);
     public static bool TryFrequency(string text, KiwiBand band, out decimal mhz) =>
         KiwiCatalogue.TryFrequency(text, band, out mhz);
 
@@ -342,6 +345,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             if (key is "too_busy" or "down" or "redirect" or "inactivity_timeout" or "kiwi_tlimit" || key == "badp" && value != "0")
                 throw new InvalidDataException("The KiwiSDR declined this listening session. Try another receiver.");
             if (key == "badp") authenticated = true;
+            if (key is "load_cfg" or "load_dxcfg") stepPlan = stepPlan.WithMessage(key, value);
             if (key == "audio_rate" && int.TryParse(value, out int rate) && rate is >= 8000 and <= 48000 && !configured)
             {
                 sampleRate = rate;
