@@ -28,7 +28,7 @@ While a receiver is playing, open **Tune** from its picker or **Now Playing** wh
 
 To use a receiver's own web player, touch and hold its row in **Radio Receivers**, then choose **Open Receiver Website** on iPhone and iPad or **Open in Browser** on Android. VoiceOver and TalkBack offer the same commands as row actions.
 
-Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, SSB, CW and narrowband FM. SAS and QAM play both stereo channels. Enter exact frequencies in MHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
+Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, SSB, CW and narrowband FM. SAS and QAM play both stereo channels. Enter exact frequencies in MHz. Choose **Automatic** under **Frequency step** to use the receiver's band spacing where available, or select a manual step such as 9 kHz or 12.5 kHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
 
 On iOS, **Read Signal Level** is at the top right of Tune for FM-DX receivers that report signal strength. For OpenWebRX and KiwiSDR, it is at the top right of **More Tuning Options**. Press it to hear the latest reading in VoiceOver. **Narrow bandwidth** changes the filter immediately, or as soon as the receiver reconnects. OpenWebRX keeps the full filter while a decoder is active. Use the Apply button for squelch, decoder and tone changes.
 

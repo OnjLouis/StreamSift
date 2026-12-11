@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>StreamSift</AssemblyName>
     <RootNamespace>StreamSift</RootNamespace>
-    <Version>1.4.21</Version>
+    <Version>1.4.22</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>StreamSift</Product>
     <Company>OnjLouis</Company>
@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- Platform-neutral desktop logic shared with the Windows app. -->
     <Compile Include="../Windows/ContextGuide.cs" Link="Shared/ContextGuide.cs" />
+    <Compile Include="../Windows/KiwiStepPlan.cs" Link="Shared/KiwiStepPlan.cs" />
     <Compile Include="../Windows/FmdxCatalogue.cs;../Windows/FmdxConnection.cs;../Windows/FmdxRelay.cs;../Windows/FmdxTuner.cs;../Windows/FmdxReceiverView.cs;../Windows/KiwiCatalogue.cs;../Windows/KiwiAudio.cs;../Windows/KiwiFlac.cs;../Windows/OpenWebRxAudio.cs;../Windows/OpenWebRxAdpcm.cs;../Windows/OpenWebRxSessionControls.cs" />
     <Compile Include="../Windows/DetailRow.cs" Link="Shared/DetailRow.cs" />
     <Compile Include="../Windows/FavouriteStore.cs" Link="Shared/FavouriteStore.cs" />

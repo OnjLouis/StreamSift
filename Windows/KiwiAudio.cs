@@ -14,6 +14,7 @@ internal interface ISessionReceiverTuning
     KiwiMode Mode { get; }
     IReadOnlyList<KiwiMode> SupportedModes { get; }
     int? SignalDbm { get; }
+    decimal AutomaticStepKHz(decimal frequency, KiwiMode mode) => 1;
     Task TuneAsync(decimal frequency, KiwiMode mode, CancellationToken token);
 }
 
@@ -69,6 +70,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
     private volatile KiwiMode mode;
     private volatile int signalDbm = int.MinValue;
     private volatile KiwiPassband? customPassband;
+    private volatile KiwiStepPlan stepPlan = KiwiStepPlan.Default;
     internal bool NarrowBandwidth { get; private set; }
     internal int CutoffLimitHz => Math.Min(KiwiPassband.MaximumCutoffHz, sampleRate / 2);
     internal KiwiPassband Passband => customPassband ?? CurrentModeFilter(NarrowBandwidth);
@@ -92,6 +94,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
     decimal ISessionReceiverTuning.Frequency => Frequency;
     KiwiMode ISessionReceiverTuning.Mode => Mode;
     IReadOnlyList<KiwiMode> ISessionReceiverTuning.SupportedModes => Modes;
+    decimal ISessionReceiverTuning.AutomaticStepKHz(decimal frequency, KiwiMode mode) => stepPlan.StepFor(frequency, mode);
     public int? SignalDbm => signalDbm == int.MinValue ? null : signalDbm;
     Task ISessionReceiverTuning.TuneAsync(decimal frequency, KiwiMode selectedMode, CancellationToken token) =>
         TuneAsync(frequency, selectedMode, token);
@@ -333,6 +336,7 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band) : Rece
         foreach (var field in message.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             if (field.Split('=', 2) is not [var key, var value]) continue;
+            if (key is "load_cfg" or "load_dxcfg") stepPlan = stepPlan.WithMessage(key, value);
             if (key is "too_busy" or "down" or "redirect" or "inactivity_timeout" or "kiwi_tlimit" || key == "badp" && value != "0")
                 throw new InvalidDataException("The KiwiSDR declined this listening session. Try another receiver.");
             if (key == "badp") authenticated = true;

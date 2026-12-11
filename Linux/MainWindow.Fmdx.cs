@@ -49,6 +49,9 @@ internal sealed partial class MainWindow
         var dialog = new ModalDialog<bool>(Window, "Radio Receivers", 520);
         var filter = Gtk.Entry.New();
         filter.SetText(fmPickerState.Query);
+        var filterFocus = Gtk.EventControllerFocus.New();
+        filterFocus.OnEnter += (_, _) => filter.SelectRegion(0, -1);
+        filter.AddController(filterFocus);
         var fmView = fmPickerState.View;
         var list = Gtk.ListBox.New();
         list.SelectionMode = Gtk.SelectionMode.Browse;
@@ -183,13 +186,19 @@ internal sealed partial class MainWindow
         keys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
         keys.OnKeyPressed += (sender, args) =>
         {
-            if (args.Keyval == Gdk.Constants.KEY_F3) { filter.GrabFocus(); return true; }
+            if (args.Keyval == Gdk.Constants.KEY_F3)
+            {
+                filter.GrabFocus();
+                filter.SelectRegion(0, -1);
+                return true;
+            }
             if (args.Keyval == Gdk.Constants.KEY_d && args.State == Gdk.ModifierType.ControlMask)
             {
                 SaveFavourite();
                 return true;
             }
-            if (args.Keyval == Gdk.Constants.KEY_Return && args.State == Gdk.ModifierType.ShiftMask)
+            if ((args.Keyval == Gdk.Constants.KEY_Return && args.State == Gdk.ModifierType.ShiftMask) ||
+                (args.Keyval == Gdk.Constants.KEY_t && args.State == Gdk.ModifierType.ControlMask))
             {
                 if (Selected() is { } receiver && CanTuneFM(receiver)) _ = TuneFMAsync(dialog.Window, receiver);
                 return true;
@@ -356,8 +365,8 @@ internal sealed partial class MainWindow
         var kiwi = relay.PlayingSession;
         using var lifetime = new CancellationTokenSource();
         var dialog = new ModalDialog<bool>(owner, "Tune " + receiver.Name, 420);
-        int[] steps = kiwi == null ? [10, 25, 50, 100, 200] : [1, 5, 9, 10, 100];
-        var step = Gtk.DropDown.NewFromStrings(steps.Select(value => $"{value} kHz").ToArray());
+        decimal[] steps = kiwi == null ? [10, 25, 50, 100, 200] : [0, 1, 5, 9, 10, 12.5m, 100];
+        var step = Gtk.DropDown.NewFromStrings(steps.Select(value => value == 0 ? "Automatic" : $"{value} kHz").ToArray());
         step.Selected = (uint)(kiwi == null ? fmStep : kiwiStep);
         var field = Gtk.Entry.New();
         var mono = Gtk.CheckButton.NewWithMnemonic("Force _mono");
@@ -541,7 +550,10 @@ internal sealed partial class MainWindow
         keys.OnKeyPressed += (sender, args) =>
         {
             if (!field.IsFocus() || !field.Sensitive || args.Keyval is not (Gdk.Constants.KEY_Up or Gdk.Constants.KEY_Down)) return false;
-            decimal offset = steps[step.Selected] / 1000m;
+            decimal selected = steps[step.Selected];
+            if (selected == 0 && kiwi != null && modes != null)
+                selected = kiwi.AutomaticStepKHz(frequency, supportedModes[modes.Selected]);
+            decimal offset = selected / 1000m;
             decimal next = Math.Clamp(frequency + (args.Keyval == Gdk.Constants.KEY_Up ? offset : -offset),
                 kiwi?.Band.Minimum ?? FmdxTuner.MinimumFm, kiwi?.Band.Maximum ?? FmdxTuner.MaximumFm);
             if (next != frequency)

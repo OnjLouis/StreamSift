@@ -267,6 +267,7 @@ struct FMReceiverPickerState {
         label("Filter radio receivers", for: filter, hint: "Type a receiver name, location or provider. Down Arrow moves to the list.")
         filter.delegate = self
         filter.sendsSearchStringImmediately = true
+        panel.selectOnFocus = filter
         let name = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("receiver"))
         name.title = "Radio receiver"
         name.width = 510
@@ -275,7 +276,7 @@ struct FMReceiverPickerState {
         list.delegate = self
         list.target = self
         list.doubleAction = #selector(playSelected)
-        label("Radio receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Shift+Return only tunes. Option+Return opens the receiver website.")
+        label("Radio receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Command+T and Shift+Return open tuning. Option+Return opens the receiver website.")
         play.title = "Play"
         play.target = self
         play.action = #selector(playSelected)
@@ -348,6 +349,7 @@ struct FMReceiverPickerState {
         }
         panel.cancel = { [weak self] in self?.dismiss(); return true }
         panel.openWebsite = { [weak self] in self?.openSelectedWebsite() }
+        panel.tune = { [weak self] in self?.tuneSelected() }
         update()
     }
 
@@ -537,8 +539,18 @@ struct FMReceiverPickerState {
 @MainActor private final class FMShortcutWindow: KeyboardWindow {
     var enter: ((Bool) -> Bool)?
     var openWebsite: (() -> Void)?
+    var tune: (() -> Void)?
     var spin: ((Int) -> Bool)?
     var filter: (() -> Void)?
+    weak var selectOnFocus: NSSearchField?
+
+    @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let focused = super.makeFirstResponder(responder)
+        if focused, let field = selectOnFocus, responder === field {
+            field.currentEditor()?.selectAll(nil)
+        }
+        return focused
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
@@ -551,6 +563,8 @@ struct FMReceiverPickerState {
                 if flags == [], spin?(Int(event.keyCode) == kVK_UpArrow ? 1 : -1) == true { return }
             case kVK_F3:
                 if flags == [], let filter { filter(); return }
+            case kVK_ANSI_T:
+                if flags == .command, let tune { tune(); return }
             default: break
             }
         }
@@ -571,7 +585,8 @@ struct FMReceiverPickerState {
     private let audioStatus = readOnlyText("Audio mode status", hint: "Read the confirmed audio mode.")
     private lazy var audioStatusView = scroll(audioStatus)
     private let session: FMReceiverSession
-    private let steps: [Int]
+    private let steps: [Decimal]
+    private var automaticStepKHz: Decimal = 1
     private let mode = NSPopUpButton()
     private var kiwiBand: KiwiBand?
     private let saveStep: (Int) -> Void
@@ -590,11 +605,11 @@ struct FMReceiverPickerState {
     init(session: FMReceiverSession, stepIndex: Int, saveStep: @escaping (Int) -> Void) {
         self.session = session
         self.kiwiBand = session.receiver.kiwi
-        steps = session.receiver.hasSessionTuning ? [1, 5, 9, 10, 100] : [10, 25, 50, 100, 200]
+        steps = session.receiver.hasSessionTuning ? [0, 1, 5, 9, 10, Decimal(125) / 10, 100] : [10, 25, 50, 100, 200]
         self.saveStep = saveStep
         super.init()
         panel.title = "Tune " + session.receiver.name
-        step.addItems(withTitles: steps.map { "\($0) kHz" })
+        step.addItems(withTitles: steps.map { $0 == 0 ? "Automatic" : "\($0) kHz" })
         step.selectItem(at: stepIndex)
         step.target = self
         step.action = #selector(stepChanged)
@@ -654,7 +669,8 @@ struct FMReceiverPickerState {
         }
         panel.spin = { [weak self] direction in
             guard let self, self.ready, self.panel.focusedView === self.field else { return false }
-            let offset = Decimal(direction * self.steps[self.step.indexOfSelectedItem]) / 1000
+            let selected = self.steps[self.step.indexOfSelectedItem]
+            let offset = Decimal(direction) * (selected == 0 ? self.automaticStepKHz : selected) / 1000
             let target = min(self.kiwiBand?.maximum ?? 108, max(self.kiwiBand?.minimum ?? 64, self.frequency + offset))
             if target != self.frequency {
                 self.frequency = target
@@ -712,6 +728,8 @@ struct FMReceiverPickerState {
                 return
             }
             frequency = state.frequency
+            if kiwiBand != nil { await readAutomaticStep() }
+            guard panel.sheetParent != nil else { return }
             stationName = state.station
             if state.hasMode {
                 mono.isHidden = false
@@ -734,6 +752,13 @@ struct FMReceiverPickerState {
     func controlTextDidBeginEditing(_ note: Notification) { field.currentEditor()?.selectAll(nil) }
 
     @objc private func stepChanged() { saveStep(step.indexOfSelectedItem) }
+
+    private func readAutomaticStep() async {
+        guard let reply = await session.request("step"), reply.hasPrefix("step "),
+              let spacing = Decimal(string: String(reply.dropFirst(5)), locale: Locale(identifier: "en_US_POSIX")),
+              spacing > 0 else { return }
+        automaticStepKHz = spacing
+    }
 
     @objc private func modeChanged() { if ready { apply() } }
 
@@ -864,6 +889,8 @@ struct FMReceiverPickerState {
                 let reply = await session.request("tune " + text + (kiwiBand == nil ? "" : " " + selectedMode))
                 guard panel.sheetParent != nil, pending == nil else { continue }
                 if reply?.hasPrefix("sent ") == true {
+                    if kiwiBand != nil { await readAutomaticStep() }
+                    guard panel.sheetParent != nil, pending == nil else { continue }
                     showFeedback("Tuning sent for \(text) MHz, \(selectedMode).", announce: spoken)
                 } else if reply?.hasPrefix("frequency ") == true {
                     showFeedback("Tuned to \(text) MHz.", announce: spoken)

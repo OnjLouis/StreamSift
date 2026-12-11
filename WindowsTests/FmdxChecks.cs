@@ -252,6 +252,21 @@ internal static class FmdxChecks
 
     private static void CheckKiwi(Action<bool, string> check)
     {
+        var plan = KiwiStepPlan.Default;
+        check(plan.StepFor(.531m, KiwiMode.AM) == 9m &&
+            plan.StepFor(6.070m, KiwiMode.AM) == 5m &&
+            plan.StepFor(7.100m, KiwiMode.LSB) == 1m,
+            "Automatic KiwiSDR tuning follows the broadcast band and demodulation mode.");
+        plan = plan.WithMessage("load_cfg", Uri.EscapeDataString("""{"init":{"ITU_region":1,"AM_BCB_chan":1}}"""));
+        check(plan.StepFor(.531m, KiwiMode.AM) == 10m &&
+            ReferenceEquals(plan, plan.WithMessage("load_dxcfg", "invalid")),
+            "Receiver spacing overrides the fallback, and malformed metadata preserves it.");
+        plan = plan.WithMessage("load_dxcfg", Uri.EscapeDataString("""
+            {"bands":[{"min":5330,"max":5410,"itu":1,"chan":3},
+                      {"min":5330,"max":5410,"itu":2,"chan":2.8}]}
+            """));
+        check(plan.StepFor(5.350m, KiwiMode.USB) == 2.8m,
+            "Automatic tuning uses the receiver's band plan for its ITU region.");
         var receivers = KiwiCatalogue.Read("""
             {"schema":1,"receivers":[
                 {"status":"active","url":"http://sdr.example.org:8073","name":"Test Kiwi","loc":"Lincoln, UK","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},

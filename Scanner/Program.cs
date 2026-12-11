@@ -79,6 +79,8 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                 {
                     if (command == "current")
                         Console.WriteLine(FormattableString.Invariant($"kiwi {session.Frequency:0.######}\t{session.Band.Minimum:0.######}\t{session.Band.Maximum:0.######}\t{session.Mode}\t{string.Join(',', session.SupportedModes)}"));
+                    else if (command == "step")
+                        Console.WriteLine(FormattableString.Invariant($"step {session.AutomaticStepKHz(session.Frequency, session.Mode)}"));
                     else if (command.Split(' ') is ["listening", var previous] &&
                         int.TryParse(previous, out var revision) && revision >= -1)
                     {

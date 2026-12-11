@@ -1185,7 +1185,7 @@ internal sealed partial class MainForm : AppearanceForm
             if (typeAhead.SelectedIndex != 2) return 1;
         }
         FmdxReceiver sample = new("Example receiver", "Example city", "GB", "United Kingdom", new Uri("https://dx.example.org/"));
-        int tuningStep = FmdxTuner.DefaultStepKHz;
+        decimal tuningStep = FmdxTuner.DefaultStepKHz;
         var sentFrequencies = new List<decimal>();
         using (var tuning = ResultDialog.TuneFmReceiver(sample, 92.9m, () => { }, tuningStep,
             value => tuningStep = value, value =>
@@ -1235,10 +1235,25 @@ internal sealed partial class MainForm : AppearanceForm
         }
         FmdxReceiver other = new("Other receiver", "Other city", "US", "United States",
             new Uri("http://kiwi.example.org:8073/"), new KiwiBand(0.001m, 30m));
+        using (var tuning = ResultDialog.TuneFmReceiver(other, 0.531m, () => { }, 0, _ => { },
+            value => Task.FromResult(("Tuned.", true)), automaticStep: (_, _) => 9))
+        {
+            var grid = tuning.Controls.OfType<TableLayoutPanel>().Single();
+            var step = grid.Controls.OfType<ComboBox>().Single();
+            var frequency = grid.Controls.OfType<NumericUpDown>().Single();
+            if (step.SelectedItem is not "Automatic" || step.FindStringExact("9 kHz") < 0) return 1;
+            frequency.UpButton();
+            if (frequency.Value != 0.540m) return 1;
+            step.SelectedIndex = step.FindStringExact($"{12.5m} kHz");
+            if (step.SelectedIndex < 0) return 1;
+            frequency.UpButton();
+            if (frequency.Value != 0.5525m) return 1;
+        }
         FmdxReceiver? playing = null;
         Uri? websiteOpened = null;
+        int tuneRequests = 0;
         using (var picker = ResultDialog.FmReceiverPicker([sample, other], () => { }, (_, _, _) => { },
-            (_, _, _) => Task.CompletedTask, receiver => receiver == playing, out Action refreshTuning,
+            (_, _, _) => { tuneRequests++; return Task.CompletedTask; }, receiver => receiver == playing, out Action refreshTuning,
             initial: new("receiver", new(null, null, FmReceiverOrder.NameDescending), sample.Address),
             openWebsite: (_, receiver, _) => websiteOpened = receiver.Address))
         {
@@ -1273,6 +1288,12 @@ internal sealed partial class MainForm : AppearanceForm
             }
             _ = filter.Handle;
             _ = receiverList.Handle;
+            var processKey = typeof(ResultDialog).GetMethod("ProcessCmdKey",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            bool Press(Keys keys) => (bool)processKey.Invoke(picker, [new Message(), keys])!;
+            filter.Select(filter.TextLength, 0);
+            if (!Press(Keys.F3) || filter.SelectionLength != filter.TextLength) return 1;
+            if (!Press(Keys.Control | Keys.T) || tuneRequests != 0) return 1;
             if (playReceiver.Text != "Play receiver")
             {
                 Console.Error.WriteLine("Tune must be disabled before a receiver starts playing.");
@@ -1285,8 +1306,10 @@ internal sealed partial class MainForm : AppearanceForm
                 Console.Error.WriteLine("Tune must become available when the selected receiver starts playing.");
                 return 1;
             }
+            if (!Press(Keys.Control | Keys.T) || tuneRequests != 1) return 1;
             receiverList.SelectedItem = other;
             if (playReceiver.Text != "Play receiver") return 1;
+            if (!Press(Keys.Control | Keys.T) || tuneRequests != 1) return 1;
             typeof(Button).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(website, [EventArgs.Empty]);
             if (websiteOpened != other.Address)

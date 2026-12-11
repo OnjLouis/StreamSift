@@ -12,7 +12,7 @@ internal sealed partial class MainForm
     private FmdxReceiver? playingReceiver;
     private FmPickerState fmPickerState = FmPickerState.Empty;
     private int fmdxStepKhz = FmdxTuner.DefaultStepKHz;
-    private int kiwiStepKhz = 1;
+    private decimal kiwiStepKhz;
     private readonly ToolStripMenuItem tuneFmCommand;
     private event Action? fmPlaybackChanged;
 
@@ -247,7 +247,7 @@ internal sealed partial class MainForm
                 using var sessionPicker = ResultDialog.TuneFmReceiver(receiver, session.Frequency,
                     OpenManual, kiwiStepKhz, value => kiwiStepKhz = value, target => Send(target, session.Mode),
                     kiwiMode: session.Mode, applyKiwiMode: Send, sessionBand: session.Band,
-                    supportedModes: session.SupportedModes,
+                    supportedModes: session.SupportedModes, automaticStep: session.AutomaticStepKHz,
                     readSignal: () => session.SignalDbm is int dbm
                         ? $"{(dbm < 0 ? "minus " : "")}{Math.Abs(dbm)} dBm" : null,
                     openListeningOptions: optionsOwner =>
@@ -321,7 +321,7 @@ internal sealed partial class MainForm
                 return latest;
             }
             using var picker = ResultDialog.TuneFmReceiver(receiver, frequency, OpenManual, fmdxStepKhz,
-                value => fmdxStepKhz = value, Apply, ReadLive, hasMonoControl ? SetMono : null, state?.ForcedMono,
+                value => fmdxStepKhz = (int)value, Apply, ReadLive, hasMonoControl ? SetMono : null, state?.ForcedMono,
                 readSignal: state?.SignalLevel != null ? () => state?.SignalLevel is decimal level
                     ? $"{(level < 0 ? "minus " : "")}{Math.Abs(level):0.#} dBf" : null : null);
             tuneDialog = picker;

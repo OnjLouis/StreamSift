@@ -160,12 +160,13 @@ internal sealed partial class ResultDialog : AppearanceForm
         Action<ResultDialog, FmdxReceiver, Action<string>>? openWebsite = null)
     {
         var filter = new TextBox { AccessibleName = "Filter radio receivers", MaxLength = 120, Text = initial?.Query ?? "" };
+        filter.Enter += (_, _) => filter.SelectAll();
         var list = new TypeAheadListBox { AccessibleName = "Radio receivers", Height = 220, HorizontalScrollbar = true };
         var resultCount = new Label { AutoSize = true };
         var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0), Text = directoryStatus };
         var dialog = new ResultDialog("Browse radio receivers", "Play receiver", openManual, 425,
             ("Filter radio receivers (F3):", filter, "Type a receiver name, location or provider such as KiwiSDR. F3 returns here. Down Arrow moves to the results."),
-            ("Radio &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Shift+Enter only opens tuning. Alt+Enter opens the receiver website. Escape closes the picker."),
+            ("Radio &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Ctrl+T and Shift+Enter open tuning. Alt+Enter opens the receiver website. Escape closes the picker."),
             ("Matches:", resultCount, "The current number of matching public radio receivers."),
             ("Status:", feedback, "Shows playback and tuning status."));
         dialog.searchField = filter;
@@ -364,28 +365,28 @@ internal sealed partial class ResultDialog : AppearanceForm
     }
 
     internal static ResultDialog TuneFmReceiver(FmdxReceiver receiver, decimal current, Action openManual,
-        int stepKhz, Action<int> setStep, Func<decimal, Task<(string Message, bool Confirmed)>> apply,
+        decimal stepKhz, Action<decimal> setStep, Func<decimal, Task<(string Message, bool Confirmed)>> apply,
         Func<CancellationToken, Task<FmdxLiveState?>>? readLive = null,
         Func<bool, Task<(string Message, bool Confirmed)>>? setForcedMono = null, bool? initialForcedMono = null,
         KiwiMode kiwiMode = KiwiMode.AM, Func<decimal, KiwiMode, Task<(string Message, bool Confirmed)>>? applyKiwiMode = null,
         KiwiBand? sessionBand = null, IReadOnlyList<KiwiMode>? supportedModes = null,
-        Func<string?>? readSignal = null, Action<Form>? openListeningOptions = null)
+        Func<string?>? readSignal = null, Action<Form>? openListeningOptions = null,
+        Func<decimal, KiwiMode, decimal>? automaticStep = null)
     {
         var kiwi = sessionBand ?? receiver.Kiwi;
         var modes = (supportedModes ?? KiwiAudio.Modes).ToArray();
         decimal minimum = kiwi?.Minimum ?? FmdxTuner.MinimumFm, maximum = kiwi?.Maximum ?? FmdxTuner.MaximumFm;
-        int[] steps = kiwi != null ? [1, 5, 9, 10, 100] : [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
+        decimal[] steps = kiwi != null ? [0, 1, 5, 9, 10, 12.5m, 100] : [10, 25, 50, FmdxTuner.DefaultStepKHz, 200];
         var step = new ComboBox { AccessibleName = "Frequency step", DropDownStyle = ComboBoxStyle.DropDownList };
-        step.Items.AddRange(steps.Select(value => $"{value} kHz").ToArray());
+        step.Items.AddRange(steps.Select(value => value == 0 ? "Automatic" : $"{value} kHz").ToArray());
         int savedStep = Array.IndexOf(steps, stepKhz);
-        step.SelectedIndex = savedStep >= 0 ? savedStep : kiwi != null ? 0 : Array.IndexOf(steps, FmdxTuner.DefaultStepKHz);
+        step.SelectedIndex = savedStep >= 0 ? savedStep : kiwi != null ? 0 : Array.IndexOf(steps, (decimal)FmdxTuner.DefaultStepKHz);
         var frequency = new FrequencySpinBox
         {
             AccessibleName = "Frequency in megahertz",
             Minimum = minimum,
             Maximum = maximum,
             DecimalPlaces = kiwi == null ? 3 : 6,
-            Increment = steps[step.SelectedIndex] / 1000m,
             Value = Math.Clamp(current, minimum, maximum)
         };
         var mono = new CheckBox
@@ -417,6 +418,14 @@ internal sealed partial class ResultDialog : AppearanceForm
             mode.SelectedIndex = Math.Max(0, Array.IndexOf(modes, kiwiMode));
             rows.Add(("&Demodulation mode:", mode, "Choose the demodulation mode for this listening session."));
         }
+        frequency.ReadIncrement = value =>
+        {
+            var selected = steps[step.SelectedIndex];
+            if (selected == 0)
+                selected = automaticStep?.Invoke(value, mode == null ? kiwiMode : modes[mode.SelectedIndex]) ?? 1;
+            return selected / 1000m;
+        };
+        frequency.Increment = frequency.ReadIncrement(frequency.Value);
         if (setForcedMono != null)
         {
             rows.Add(("Audio mode:", mono,
@@ -598,9 +607,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         step.SelectedIndexChanged += (_, _) =>
         {
             if (step.SelectedIndex < 0) return;
-            int value = steps[step.SelectedIndex];
-            frequency.Increment = value / 1000m;
-            setStep(value);
+            frequency.Increment = frequency.ReadIncrement(frequency.Value);
+            setStep(steps[step.SelectedIndex]);
         };
         dialog.primary.Click += async (_, _) =>
         {
@@ -621,6 +629,8 @@ internal sealed partial class ResultDialog : AppearanceForm
     private sealed class FrequencySpinBox : NumericUpDown
     {
         internal event Action<decimal>? Stepped;
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal Func<decimal, decimal>? ReadIncrement { get; set; }
 
         protected override void OnEnter(EventArgs e)
         {
@@ -635,6 +645,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         private void Step(Action change)
         {
             decimal previous = Value;
+            if (ReadIncrement != null) Increment = ReadIncrement(previous);
             change();
             decimal current = Value;
             if (current != previous) Stepped?.Invoke(current);
@@ -678,9 +689,10 @@ internal sealed partial class ResultDialog : AppearanceForm
         if (keyData == Keys.F3 && searchField is { } filter)
         {
             filter.Focus();
+            if (filter is TextBoxBase text) text.SelectAll();
             return true;
         }
-        if (keyData == (Keys.Shift | Keys.Enter) && shiftEnterAction is { } secondary)
+        if ((keyData == (Keys.Shift | Keys.Enter) || keyData == (Keys.Control | Keys.T)) && shiftEnterAction is { } secondary)
         {
             _ = secondary();
             return true;
