@@ -1249,6 +1249,44 @@ internal sealed partial class MainForm : AppearanceForm
             frequency.UpButton();
             if (frequency.Value != 0.5525m) return 1;
         }
+        var sentModes = new List<(decimal Frequency, KiwiMode Mode)>();
+        using (var tuning = ResultDialog.TuneFmReceiver(other, 7.173m, () => { }, 0, _ => { },
+            value => Task.FromResult(($"Tuned to {value} MHz.", true)),
+            kiwiMode: KiwiMode.AM, applyKiwiMode: (value, mode) =>
+            {
+                sentModes.Add((value, mode));
+                return Task.FromResult(mode == KiwiMode.LSB ? ("Mode request failed.", false) :
+                    ($"Tuning sent for {value:0.######} MHz, {mode}.", true));
+            }, openListeningOptions: _ => { }))
+        {
+            var grid = tuning.Controls.OfType<TableLayoutPanel>().Single();
+            var mode = grid.Controls.OfType<ComboBox>().Single(field => field.AccessibleName == "Demodulation mode");
+            var more = grid.Controls.OfType<Button>().Single();
+            if (!Control.IsMnemonic('m', more.Text) || !tuning.HelpFor(more).Contains("Alt+M", StringComparison.Ordinal))
+                return 32;
+            var status = grid.Controls.OfType<TextBox>().Single(field => field.Name == "TunerStatus");
+            mode.SelectedItem = nameof(KiwiMode.QAM);
+            if (status.Text != "Mode set to QAM.")
+            {
+                Console.Error.WriteLine("A mode-only tune must not report the unchanged frequency.");
+                return 32;
+            }
+            mode.SelectedItem = nameof(KiwiMode.LSB);
+            if (status.Text != "Mode request failed.")
+            {
+                Console.Error.WriteLine($"A failed mode request must remain visible. Got: {status.Text}");
+                return 32;
+            }
+            var frequency = grid.Controls.OfType<NumericUpDown>().Single();
+            frequency.Text = 7.2m.ToString(System.Globalization.CultureInfo.CurrentCulture);
+            mode.SelectedItem = nameof(KiwiMode.USB);
+            if (!sentModes.SequenceEqual(new[] { (7.173m, KiwiMode.QAM), (7.173m, KiwiMode.LSB), (7.2m, KiwiMode.USB) }) ||
+                status.Text != $"Tuning sent for {7.2m:0.######} MHz, USB.")
+            {
+                Console.Error.WriteLine($"A changed frequency must still be sent and reported. Got: {status.Text}");
+                return 32;
+            }
+        }
         FmdxReceiver? playing = null;
         Uri? websiteOpened = null;
         int tuneRequests = 0;

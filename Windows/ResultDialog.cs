@@ -440,9 +440,9 @@ internal sealed partial class ResultDialog : AppearanceForm
         }
         if (openListeningOptions != null)
         {
-            var more = new Button { Text = "More tuning &options…", AutoSize = true };
+            var more = new Button { Text = "&More tuning options…", AutoSize = true };
             more.Click += (_, _) => openListeningOptions(more.FindForm()!);
-            rows.Add(("Listening options:", more, "Adjust bandwidth and squelch. Supported decoders and decoded text are also here."));
+            rows.Add(("Listening options:", more, "Press Alt+M to adjust bandwidth, squelch and supported decoders."));
         }
         TextBox? signal = null;
         if (readSignal != null)
@@ -484,7 +484,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         decimal displayedFrequency = current;
         string? stationName = null;
         string renderedText = frequency.Text;
-        (decimal Frequency, bool AnnounceSuccess)? pendingTune = null;
+        (decimal Frequency, bool AnnounceSuccess, bool ModeOnly)? pendingTune = null;
         bool TryFrequency(out decimal value) => kiwi == null ? FmdxTuner.TryFrequency(frequency.Text, out value) :
             KiwiCatalogue.TryFrequency(frequency.Text, kiwi, out value);
         void Update() => dialog.primary.Enabled = TryFrequency(out _);
@@ -533,12 +533,12 @@ internal sealed partial class ResultDialog : AppearanceForm
                 finally { changingMode = false; }
             };
         }
-        async Task TuneAsync(decimal target, bool announceSuccess)
+        async Task TuneAsync(decimal target, bool announceSuccess, bool modeOnly = false)
         {
             tuneRevision++;
             displayedFrequency = target;
             renderedText = frequency.Text;
-            pendingTune = (target, announceSuccess);
+            pendingTune = (target, announceSuccess, modeOnly);
             if (tuning) return;
             tuning = true;
             try
@@ -547,14 +547,16 @@ internal sealed partial class ResultDialog : AppearanceForm
                 while (pendingTune is { } next && !dialog.IsDisposed && dialog.DialogResult == DialogResult.None)
                 {
                     pendingTune = null;
-                    feedback.Text = $"Tuning to {next.Frequency:0.######} MHz…";
-                    var (message, confirmed) = applyKiwiMode != null && mode != null
-                        ? await applyKiwiMode(next.Frequency, modes[mode.SelectedIndex]) : await apply(next.Frequency);
+                    KiwiMode? selectedMode = mode == null ? null : modes[mode.SelectedIndex];
+                    feedback.Text = next.ModeOnly ? $"Setting mode to {selectedMode}…" : $"Tuning to {next.Frequency:0.######} MHz…";
+                    var (message, confirmed) = applyKiwiMode != null && selectedMode is { } requestedMode
+                        ? await applyKiwiMode(next.Frequency, requestedMode) : await apply(next.Frequency);
                     if (dialog.IsDisposed || dialog.DialogResult != DialogResult.None || pendingTune.HasValue)
                         continue;
 
+                    if (confirmed && next.ModeOnly) message = $"Mode set to {selectedMode}.";
                     feedback.Text = stationName is { } station ? $"{message} Station: {station}." : message;
-                    // The spin control already reports the value when the user steps.
+                    // The spin and mode controls already report their new values.
                     if ((!confirmed || next.AnnounceSuccess) && dialog.ContainsFocus &&
                         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
                         feedback.AccessibilityObject.RaiseAutomationNotification(AutomationNotificationKind.Other,
@@ -619,7 +621,9 @@ internal sealed partial class ResultDialog : AppearanceForm
         frequency.Stepped += async value => await TuneAsync(value, announceSuccess: false);
         if (mode != null) mode.SelectedIndexChanged += async (_, _) =>
         {
-            if (TryFrequency(out var target)) await TuneAsync(target, announceSuccess: true);
+            if (mode.SelectedIndex < 0 || !TryFrequency(out var target)) return;
+            bool modeOnly = target == displayedFrequency;
+            await TuneAsync(target, announceSuccess: !modeOnly, modeOnly: modeOnly);
         };
         Update();
         frequency.TextChanged += (_, _) => Update();

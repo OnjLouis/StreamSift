@@ -591,7 +591,7 @@ struct FMReceiverPickerState {
     private var kiwiBand: KiwiBand?
     private let saveStep: (Int) -> Void
     private var frequency = Decimal(0)
-    private var pending: (Decimal, Bool)?
+    private var pending: (frequency: Decimal, announce: Bool, modeOnly: Bool)?
     private var tuning = false
     private var changingMode = false
     private var forcedMono: Bool?
@@ -760,7 +760,7 @@ struct FMReceiverPickerState {
         automaticStepKHz = spacing
     }
 
-    @objc private func modeChanged() { if ready { apply() } }
+    @objc private func modeChanged() { applyEntry(modeChanged: true) }
 
     @objc private func openListeningOptions() {
         guard ready, panel.sheetParent != nil, panel.attachedSheet == nil else { return }
@@ -777,7 +777,9 @@ struct FMReceiverPickerState {
         }
     }
 
-    @objc private func apply() {
+    @objc private func apply() { applyEntry(modeChanged: false) }
+
+    private func applyEntry(modeChanged: Bool) {
         guard ready else { return }
         let entered = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
         let pattern = kiwiBand == nil ? "^[0-9]{2,3}(\\.[0-9]{1,3})?$" : "^[0-9]{1,2}(\\.[0-9]{1,6})?$"
@@ -788,8 +790,9 @@ struct FMReceiverPickerState {
                          "Enter an FM frequency from 64 to 108 megahertz.", announce: true)
             return
         }
+        let modeOnly = modeChanged && value == frequency
         frequency = value
-        send(announce: true)
+        send(announce: !modeOnly, modeOnly: modeOnly)
     }
 
     private func showFrequency() {
@@ -874,15 +877,15 @@ struct FMReceiverPickerState {
         }
     }
 
-    private func send(announce: Bool) {
+    private func send(announce: Bool, modeOnly: Bool = false) {
         tuneRevision += 1
         renderedFrequency = field.currentEditor()?.string ?? field.stringValue
-        pending = (frequency, announce)
+        pending = (frequency, announce, modeOnly)
         guard !tuning else { return }
         tuning = true
         Task {
             defer { tuning = false }
-            while let (target, spoken) = pending, panel.sheetParent != nil {
+            while let (target, spoken, modeOnly) = pending, panel.sheetParent != nil {
                 pending = nil
                 let text = NSDecimalNumber(decimal: target).stringValue
                 let selectedMode = mode.titleOfSelectedItem ?? "AM"
@@ -891,7 +894,8 @@ struct FMReceiverPickerState {
                 if reply?.hasPrefix("sent ") == true {
                     if kiwiBand != nil { await readAutomaticStep() }
                     guard panel.sheetParent != nil, pending == nil else { continue }
-                    showFeedback("Tuning sent for \(text) MHz, \(selectedMode).", announce: spoken)
+                    let message = modeOnly ? "Mode set to \(selectedMode)." : "Tuning sent for \(text) MHz, \(selectedMode)."
+                    showFeedback(message, announce: spoken)
                 } else if reply?.hasPrefix("frequency ") == true {
                     showFeedback("Tuned to \(text) MHz.", announce: spoken)
                 } else {

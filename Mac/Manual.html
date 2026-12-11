@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Mac</h1>
-<p id="current-version">Version 1.4.22</p>
+<p id="current-version">Version 1.4.23</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -28,6 +28,11 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.23</h3>
+<ul>
+<li>Changing receiver mode at the same frequency no longer repeats the frequency. On Windows, press Alt+M for More Tuning Options.</li>
+<li>The KiwiSDR mode glossary explains each mode and when to use it.</li>
+</ul>
 <h3>1.4.22</h3>
 <ul><li>Automatic KiwiSDR tuning follows the receiver's band plan where available. The manual step choices include 9 kHz and 12.5 kHz.</li></ul>
 <h3>1.4.21</h3>
@@ -278,6 +283,7 @@ dd { margin-bottom: .5rem; }
 <p>While a tunable receiver is playing, <kbd>Command+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune Receiver</strong>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
 <p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, SSB, CW and narrowband FM modes. SAS and QAM play both stereo channels. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
 <p>For KiwiSDR, choose <strong>Automatic</strong> under <strong>Frequency step</strong> to use the receiver's spacing for the current band where available. You can also choose 9 kHz or 12.5 kHz manually.</p>
+<p>See the <a href="https://onj.me/streamsift/kiwisdr.html">KiwiSDR mode glossary</a> for what each mode means and when to use it.</p>
 <p>Use Up and Down to tune, or type a frequency and press Return. If the receiver supports audio mode changes, <strong>Force mono</strong> may reduce noise on a weak signal. Clear it to return to automatic stereo. Read Audio mode status for confirmation. Tuner status is the last stop in the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <p>Use <strong>Country</strong>, <strong>Guest tuning</strong> and <strong>Sort order</strong> to filter and sort the receiver list. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
 
