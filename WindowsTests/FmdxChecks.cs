@@ -144,7 +144,18 @@ internal static class FmdxChecks
         check(await StartSessionAsync(receiver, band, rate: 8000) == "SET mod=usb low_cut=300 high_cut=2700 freq=7173.125",
             "Kiwi retains frequency and mode when a lower sample rate rules out its remembered passband.");
 
-        async Task<string> StartSessionAsync(Uri address, KiwiBand range, bool changeTuning = false, int rate = 12000)
+        var converted = KiwiAudio.ReadStatus("status=active\noffline=no\next_api=4\nbands=50000000-52000000\nfreq_offset=45066.565");
+        var convertedAddress = new Uri("http://converted-kiwi.example.org:8073/");
+        check(converted.Minimum == 50m && converted.Maximum == 52m &&
+            await StartSessionAsync(convertedAddress, converted, target: 50.250125m) ==
+            "SET mod=am low_cut=-3500 high_cut=3500 freq=4933.435",
+            "Converted Kiwi validates RF in MHz and sends the baseband frequency on first play.");
+        check(await StartSessionAsync(convertedAddress, converted) ==
+            "SET mod=usb low_cut=350 high_cut=5350 freq=5183.560",
+            "Converted Kiwi applies its offset once when restoring the last RF frequency and filter.");
+
+        async Task<string> StartSessionAsync(Uri address, KiwiBand range, bool changeTuning = false, int rate = 12000,
+            decimal? target = null)
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -167,10 +178,11 @@ internal static class FmdxChecks
             await socket.ReceiveAsync(command.AsMemory(), token); // Automatic gain control.
             var tune = await socket.ReceiveAsync(command.AsMemory(), token);
             string startingTune = Encoding.ASCII.GetString(command, 0, tune.Count);
-            if (changeTuning)
+            if (target.HasValue || changeTuning)
             {
-                await audio.TuneAsync(7.173125m, KiwiMode.USB, token);
+                await audio.TuneAsync(target ?? 7.173125m, KiwiMode.USB, token);
                 await audio.SetPassbandAsync(new KiwiPassband(350, 5350), token);
+                check(target == null || audio.Frequency == target, "The tuner reports the RF frequency after tuning.");
             }
             return startingTune;
         }
@@ -351,6 +363,17 @@ internal static class FmdxChecks
                 .SequenceEqual(new[] { fm }), "Receiver type composes with the query and country filters.");
         check(kiwi.Provider == "KiwiSDR" && kiwi.Matches("kiwisdr lincoln") && kiwi.Kiwi == new KiwiBand(0.001m, 30m),
             "The catalogue offers only safe, available, API-permitted KiwiSDRs and exposes their name, location and band to the shared search.");
+        var wider = KiwiCatalogue.Read("""
+            {"schema":1,"receivers":[
+                {"status":"active","url":"https://wide.example.org/","name":"Wide HF","bands":[0,32000000],"ext_api":4,"offline":false,"flagged":false},
+                {"status":"active","url":"https://converted.example.org/","name":"Converted VHF","bands":[50000000,52000000],"freq_offset":45066.565,"ext_api":4,"offline":false,"flagged":false},
+                {"status":"active","url":"https://bad-offset.example.org/","name":"Bad offset","bands":[50000000,52000000],"freq_offset":"unknown","ext_api":4,"offline":false,"flagged":false},
+                {"status":"active","url":"https://negative-baseband.example.org/","name":"Negative baseband","bands":[50000000,52000000],"freq_offset":55000,"ext_api":4,"offline":false,"flagged":false}
+            ]}
+            """u8.ToArray());
+        check(wider.Select(row => row.Name).SequenceEqual(new[] { "Wide HF", "Converted VHF" }) &&
+            wider[0].Kiwi?.Maximum == 32m && wider[1].Kiwi?.Minimum == 50m && wider[1].Kiwi?.Maximum == 52m,
+            "Kiwi discovery preserves RF coverage and excludes invalid frequency offsets.");
         var labelled = KiwiCatalogue.Read("""
             {"schema":1,"receivers":[
                 {"status":"active","url":"http://napier.example.org","name":"\\u26f0\\ufe0f Приём! \\ud83d\\udc11 | Napier, New Zealand \\ud83c\\uddf3\\ud83c\\uddff","loc":"Napier, New Zealand 🇳🇿","bands":[0,30000000],"ext_api":3,"offline":false,"flagged":false},

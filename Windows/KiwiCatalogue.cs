@@ -6,12 +6,26 @@ namespace StreamSift;
 
 internal sealed record KiwiBand(decimal Minimum, decimal Maximum)
 {
+    private const decimal HertzPerMHz = 1_000_000m;
+    private const decimal KilohertzPerMHz = 1_000m;
+    private const int MinimumDialHz = 1_000;
+    private decimal OffsetKHz { get; init; }
+
     internal decimal Start => Math.Clamp(5m, Minimum, Maximum);
     internal bool Contains(decimal mhz) => mhz >= Minimum && mhz <= Maximum;
+    internal decimal BasebandMHz(decimal mhz) => mhz - OffsetKHz / KilohertzPerMHz;
     public override string ToString() => $"{Minimum:0.######} to {Maximum:0.######} MHz";
 
-    internal static KiwiBand? FromHertz(int low, int high) => low >= 0 && high > low && high <= 30000000
-        ? new(Math.Max(0.001m, low / 1000000m), high / 1000000m) : null;
+    internal static KiwiBand? FromHertz(int low, int high, decimal offsetKHz)
+    {
+        int minimum = Math.Max(MinimumDialHz, low);
+        if (low < 0 || high <= minimum || offsetKHz < -int.MaxValue / 1000m ||
+            offsetKHz > int.MaxValue / 1000m || decimal.Round(offsetKHz, 3) != offsetKHz)
+            return null;
+        var band = new KiwiBand(minimum / HertzPerMHz, high / HertzPerMHz) { OffsetKHz = offsetKHz };
+        return band.BasebandMHz(band.Minimum) >= 0 && band.BasebandMHz(band.Maximum) <= int.MaxValue / HertzPerMHz
+            ? band : null;
+    }
 }
 
 internal sealed class KiwiCatalogue
@@ -50,7 +64,7 @@ internal sealed class KiwiCatalogue
                 !TryAddress(Text(row, "url", 2048), out var address) ||
                 !row.TryGetProperty("bands", out var range) || range.ValueKind != JsonValueKind.Array ||
                 range.GetArrayLength() != 2 || Int(range[0]) is not int low || Int(range[1]) is not int high ||
-                KiwiBand.FromHertz(low, high) is not { } band || Number(row, "freq_offset", 0) != 0)
+                Offset(row) is not decimal offset || KiwiBand.FromHertz(low, high, offset) is not { } band)
                 continue;
             string name = Label(row, "name"), location = Label(row, "loc");
             if (name.Length == 0) continue;
@@ -71,6 +85,12 @@ internal sealed class KiwiCatalogue
 
     private static int Number(JsonElement item, string key, int missing = -1) =>
         item.TryGetProperty(key, out var value) ? Int(value) ?? -1 : missing;
+
+    private static decimal? Offset(JsonElement item)
+    {
+        if (!item.TryGetProperty("freq_offset", out var value)) return 0;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out decimal offset) ? offset : null;
+    }
 
     private static bool False(JsonElement item, string key) =>
         item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.False;

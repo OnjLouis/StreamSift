@@ -170,10 +170,10 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band, Uri re
         if (int.TryParse(fields.GetValueOrDefault("users"), out int users) &&
             int.TryParse(fields.GetValueOrDefault("users_max"), out int available) && users >= available)
             throw new InvalidDataException("This KiwiSDR is full. Try another receiver.");
-        if (!decimal.TryParse(fields.GetValueOrDefault("freq_offset", "0"), NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture, out decimal offsetValue) || offsetValue != 0 ||
+        if (!decimal.TryParse(fields.GetValueOrDefault("freq_offset", "0"), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out decimal offset) ||
             fields.GetValueOrDefault("bands")?.Split('-') is not [var lo, var hi] ||
-            !int.TryParse(lo, out int low) || !int.TryParse(hi, out int high) || KiwiBand.FromHertz(low, high) is not { } range)
+            !int.TryParse(lo, out int low) || !int.TryParse(hi, out int high) || KiwiBand.FromHertz(low, high, offset) is not { } range)
             throw new InvalidDataException("This KiwiSDR's frequency range is unsupported.");
         return range;
     }
@@ -237,8 +237,10 @@ internal sealed class KiwiAudio(FmdxConnection connection, KiwiBand band, Uri re
             KiwiPassband? nextPassband = reset ? passband : customPassband;
             if (nextPassband is { } range && !range.IsValid(CutoffLimitHz))
                 throw new InvalidDataException(KiwiPassband.RangeHelp(CutoffLimitHz));
-            if (!band.Contains(mhz)) throw new InvalidDataException($"Enter a frequency from {band}.");
-            await WriteAsync(TuneCommand(mhz, nextMode, useNarrow, nextPassband), token).ConfigureAwait(false);
+            if (!band.Contains(mhz) || decimal.Round(mhz, 6) != mhz)
+                throw new InvalidDataException($"Enter a frequency from {band}.");
+            // The receiver expects baseband kHz. The tuner and reconnect state use the dial frequency.
+            await WriteAsync(TuneCommand(band.BasebandMHz(mhz), nextMode, useNarrow, nextPassband), token).ConfigureAwait(false);
             frequencyHz = (int)(mhz * 1000000m);
             mode = nextMode;
             NarrowBandwidth = useNarrow;
