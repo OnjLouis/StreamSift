@@ -15,7 +15,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.4.23</p>
+<p id="current-version">Version 1.4.26</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,10 +32,14 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </nav>
 
 <h2 id="changes">Version history</h2>
-<h3>Version 1.4.26</h3>
+<h3>1.4.26</h3>
 <ul>
 <li>Select DRM in Tune when an OpenWebRX receiver advertises Digital Radio Mondiale decoding. The receiver decodes the broadcast and sends audio to your player. Allow time for the decoder to lock onto the signal.</li>
 </ul>
+<h3>1.4.25</h3>
+<ul><li>KiwiSDR tuning follows the receiver's advertised frequency range and offsets, including receivers that tune above 30 MHz.</li></ul>
+<h3>1.4.24</h3>
+<ul><li>Reconnecting to the same receiver restores its frequency, mode and passband. A failed podcast lookup leaves matching radio results available.</li></ul>
 <h3>1.4.23</h3>
 <ul>
 <li>The KiwiSDR mode glossary explains each mode and when to use it.</li>
