@@ -26,7 +26,7 @@ void Reject(Action test, string label)
     throw new InvalidOperationException(label);
 }
 
-await FmdxChecks.Run(Check);
+await FmdxChecks.Run(Check, directory);
 
 foreach (var resource in new[] { SearchSounds.SearchResource, SearchSounds.DoneResource, SearchSounds.FailureResource })
 {

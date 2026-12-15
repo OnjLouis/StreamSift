@@ -10,7 +10,7 @@ using StreamSift;
 
 internal static class FmdxChecks
 {
-    internal static async Task Run(Action<bool, string> check)
+    internal static async Task Run(Action<bool, string> check, string testDirectory)
     {
         CheckKiwi(check);
         await CheckKiwiReconnectAsync(check);
@@ -87,6 +87,18 @@ internal static class FmdxChecks
         check(relay.Address.IsLoopback && !launch.UseShellExecute &&
             launch.ArgumentList.SequenceEqual(new[] { "/immediate", relay.Address.AbsoluteUri }),
             "Foobar receives the temporary loopback stream through the standard argument list.");
+        string handoff = FoobarHandoff.Stage(Path.Combine(testDirectory, "receiver-handoffs"), [relay.PlaylistEntry]);
+        check(File.ReadAllLines(handoff).SequenceEqual(["#EXTM3U", "#EXTINF:-1,FM receiver", relay.Address.AbsoluteUri]),
+            "The receiver playlist contains the named StreamSift relay and no upstream address.");
+        foreach (var choice in new[] { PlayerChoice.FastPlay, PlayerChoice.Custom })
+        {
+            var fastPlay = new StreamPreview.Player(Path.Combine(testDirectory, "FastPlay.exe"), choice);
+            bool rawUrlRejected = false;
+            try { StreamPreview.ReceiverCommand(fastPlay, relay); }
+            catch (InvalidDataException) { rawUrlRejected = true; }
+            check(rawUrlRejected && StreamPreview.ReceiverCommand(fastPlay, relay, handoff).ArgumentList.SequenceEqual([handoff]),
+                "FastPlay receives a playlist for receiver playback, including when chosen as a custom player.");
+        }
         await Task.Delay(TimeSpan.FromSeconds(1.3));
         byte[] resumed;
         try { resumed = await player.GetByteArrayAsync(relay.Address); }

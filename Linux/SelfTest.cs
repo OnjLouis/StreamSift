@@ -76,6 +76,19 @@ internal static class SelfTest
         Check(text.StartsWith("#EXTM3U", StringComparison.Ordinal) && text.Contains(b.Url.AbsoluteUri, StringComparison.Ordinal),
             "Handoff playlists list the streams.");
         Check((File.GetUnixFileMode(handoffs) & (UnixFileMode.GroupRead | UnixFileMode.OtherRead)) == 0, "The handoff folder is private.");
+        using (var relay = new FmdxRelay(_ => throw new InvalidOperationException("No audio is needed in this check."), () => { }))
+        {
+            var fastPlay = new Player("/opt/FastPlay", PlayerChoice.Custom);
+            bool rejectedUrl = false;
+            try { Players.ReceiverCommand(fastPlay, relay); }
+            catch (InvalidDataException) { rejectedUrl = true; }
+            string receiverList = Handoff.Stage(scratch, [relay.PlaylistEntry]);
+            Check(rejectedUrl && Players.ReceiverCommand(fastPlay, relay, receiverList).ArgumentList.SequenceEqual([receiverList]) &&
+                File.ReadAllLines(receiverList).SequenceEqual(["#EXTM3U", "#EXTINF:-1,FM receiver", relay.Address.AbsoluteUri]),
+                "FastPlay receives a one-entry playlist containing the receiver relay.");
+            Check(Players.ReceiverCommand(new Player("/usr/bin/vlc", PlayerChoice.Vlc), relay).ArgumentList.SequenceEqual([relay.Address.AbsoluteUri]),
+                "VLC still receives the receiver relay directly.");
+        }
         File.WriteAllText(Path.Combine(handoffs, "handoff-other.m3u8"), "");
         Check(Handoff.Prune(handoffs, DateTime.UtcNow) == 1 && File.Exists(staged), "Recent handoffs are kept.");
         Check(Handoff.Prune(handoffs, DateTime.UtcNow.AddMinutes(3)) == 0 && !File.Exists(staged) &&

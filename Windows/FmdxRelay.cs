@@ -44,6 +44,7 @@ internal sealed class FmdxRelay : IDisposable
     }
 
     internal Uri Address { get; }
+    internal Station PlaylistEntry => new(name, Address, kiwi ? "FLAC" : "MP3", null, Address, false) { LocalOnly = true };
     internal bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
     internal ISessionReceiverTuning? PlayingSession => IsPlaying ? activeSession : null;
 

@@ -13,6 +13,8 @@ internal static class StreamPreview
         internal string Name => ShellPlaylist ? "your default playlist player" :
             Kind == PlayerChoice.Custom ? Path.GetFileNameWithoutExtension(Executable) : DisplayName(Kind);
         internal bool NeedsPlaylist => ShellPlaylist || Kind is PlayerChoice.FastPlay or PlayerChoice.Custom;
+        internal bool NeedsReceiverPlaylist => Kind == PlayerChoice.FastPlay ||
+            Kind == PlayerChoice.Custom && Path.GetFileName(Executable).Equals("FastPlay.exe", StringComparison.OrdinalIgnoreCase);
         internal bool UsesAsx => Kind == PlayerChoice.WindowsMediaPlayer;
     }
 
@@ -34,8 +36,12 @@ internal static class StreamPreview
         uint length = (uint)associated.Capacity;
         string? association = AssocQueryString(ignoreUnknown, associatedExecutable, ".m3u8", null, associated, ref length) == 0
             ? associated.ToString() : null;
-        var roots = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) }.Where(root => root.Length != 0).Distinct();
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetEnvironmentVariable("ProgramW6432") ?? ""
+        }.Where(Path.IsPathFullyQualified).Distinct(StringComparer.OrdinalIgnoreCase);
         return ResolvePlayer(choice, association, roots);
     }
 
@@ -106,9 +112,10 @@ internal static class StreamPreview
         return Launch(player, preparedPlaylist ?? address.AbsoluteUri);
     }
 
-    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay)
+    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay, string? preparedPlaylist = null)
     {
         if (player.ShellPlaylist) throw new InvalidDataException("Choose a media player in Preferences.");
+        if (player.NeedsReceiverPlaylist) return Command(player, relay.PlaylistEntry, preparedPlaylist);
         return Launch(player, relay.Address.AbsoluteUri);
     }
 
@@ -133,8 +140,17 @@ internal static class FoobarHandoff
     internal const string AsxExtension = ".asx";
     private static readonly TimeSpan Retention = TimeSpan.FromMinutes(2);
     private const int MaxPending = 24;
-    internal static string Folder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Name, "FoobarHandoffs");
+    internal static string Folder
+    {
+        get
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            // Windows can return an empty known folder from a guest or temporarily loaded profile.
+            if (local.Length == 0) local = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "";
+            if (!Path.IsPathFullyQualified(local)) throw new IOException("Could not locate the temporary playlist folder.");
+            return Path.Combine(local, Program.Name, "FoobarHandoffs");
+        }
+    }
 
     internal static string Stage(string folder, IReadOnlyList<Station> stations, bool useAsx = false)
     {

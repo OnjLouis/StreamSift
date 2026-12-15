@@ -177,16 +177,22 @@ internal sealed partial class MainForm
                 receiver.Name, receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(client, receiver, token), primed,
                 playing => playback.Report(playing ? RelayUpdate.Playing : RelayUpdate.Stopped), kiwi: receiver.HasSessionTuning);
             primed = null;
+            string? playlist = null;
             try
             {
-                using var process = System.Diagnostics.Process.Start(StreamPreview.ReceiverCommand(player, next));
+                // FastPlay's command line opens existing files, including playlists with a relay URL.
+                if (player.NeedsReceiverPlaylist)
+                    playlist = FoobarHandoff.Stage(FoobarHandoff.Folder, [next.PlaylistEntry]);
+                using var process = System.Diagnostics.Process.Start(StreamPreview.ReceiverCommand(player, next, playlist));
                 if (process == null) throw new IOException(player.Name + " could not start.");
             }
             catch
             {
                 next.Dispose();
+                if (playlist != null) try { File.Delete(playlist); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 throw;
             }
+            if (playlist != null) handoffs.Start();
             pendingFmRelay = next;
             Status($"Sent {receiver.Name} to {player.Name}.");
         }

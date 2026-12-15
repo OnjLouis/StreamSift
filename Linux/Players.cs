@@ -7,6 +7,8 @@ internal sealed record Player(string Executable, PlayerChoice Kind, bool ShellPl
     internal string Name => ShellPlaylist ? "your default playlist player" :
         Kind == PlayerChoice.Custom ? Path.GetFileName(Executable) : Players.DisplayName(Kind);
     internal bool NeedsPlaylist => ShellPlaylist || Kind == PlayerChoice.Custom;
+    internal bool NeedsReceiverPlaylist => Kind == PlayerChoice.Custom &&
+        Path.GetFileName(Executable).Equals("FastPlay", StringComparison.OrdinalIgnoreCase);
 }
 
 internal static class Players
@@ -99,8 +101,9 @@ internal static class Players
         return start;
     }
 
-    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay)
+    internal static ProcessStartInfo ReceiverCommand(Player player, FmdxRelay relay, string? preparedPlaylist = null)
     {
+        if (player.NeedsReceiverPlaylist) return Command(player, relay.PlaylistEntry, preparedPlaylist);
         var start = new ProcessStartInfo(player.Executable) { UseShellExecute = false };
         if (player.Kind == PlayerChoice.Custom) start.WorkingDirectory = Path.GetDirectoryName(player.Executable)!;
         if (player.Kind == PlayerChoice.Mpv)

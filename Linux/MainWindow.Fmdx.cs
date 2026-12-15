@@ -331,7 +331,14 @@ internal sealed partial class MainWindow
                 kiwi: receiver.HasSessionTuning);
             pendingFM = relay;
             audio = null;
-            Launch(Players.ReceiverCommand(player, relay));
+            string? playlist = player.NeedsReceiverPlaylist ? Handoff.Stage(LinuxPaths.HandoffDirectory, [relay.PlaylistEntry]) : null;
+            try { Launch(Players.ReceiverCommand(player, relay, playlist)); }
+            catch
+            {
+                if (playlist != null) try { File.Delete(playlist); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
+            if (playlist != null) ScheduleHandoffCleanup();
             await firstAudio.Task.WaitAsync(request.Token);
             if (closing || startingFM != request || pendingFM != relay) return;
             fmRelay?.Dispose();
@@ -343,7 +350,7 @@ internal sealed partial class MainWindow
             SetStatus($"Playing {receiver.Name}.");
             report($"Playing {receiver.Name}.");
         }
-        catch (Exception error) when (FmFailure(error) || error is System.ComponentModel.Win32Exception)
+        catch (Exception error) when (FmFailure(error) || error is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             if (!closing && startingFM == request) report(error is InvalidDataException ? error.Message : $"Could not play {receiver.Name}.");
         }
