@@ -5,7 +5,7 @@ using System.Text;
 
 namespace StreamSift;
 
-internal enum KiwiMode { AM, LSB, USB, CW, NFM, WFM, AMN, AMW, SAM, SAL, SAU, SAS, QAM, LSN, USN, CWN, NBFM, NNFM }
+internal enum KiwiMode { AM, LSB, USB, CW, NFM, WFM, AMN, AMW, SAM, SAL, SAU, SAS, QAM, LSN, USN, CWN, NBFM, NNFM, DRM }
 
 internal interface ISessionReceiverTuning
 {

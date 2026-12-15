@@ -630,17 +630,20 @@ internal sealed partial class ResultDialog : AppearanceForm
         return dialog;
     }
 
-    private sealed class FrequencySpinBox : NumericUpDown
+    private class SelectOnEntrySpinBox : NumericUpDown
     {
-        internal event Action<decimal>? Stepped;
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        internal Func<decimal, decimal>? ReadIncrement { get; set; }
-
         protected override void OnEnter(EventArgs e)
         {
             base.OnEnter(e);
             Select(0, Text.Length);
         }
+    }
+
+    private sealed class FrequencySpinBox : SelectOnEntrySpinBox
+    {
+        internal event Action<decimal>? Stepped;
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal Func<decimal, decimal>? ReadIncrement { get; set; }
 
         public override void UpButton() => Step(base.UpButton);
 

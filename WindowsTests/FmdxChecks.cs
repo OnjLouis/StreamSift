@@ -209,6 +209,8 @@ internal static class FmdxChecks
         check(tuning.SignalDbm == -83 &&
             tuning.Controls.Decoders is [{ Key: "rtty170", Usb: true, Lsb: false }],
             "OpenWebRX reads signal strength and exposes only advertised, supported text decoders.");
+        check(tuning.SupportedModes.Any(mode => mode.ToString() == "DRM"),
+            "OpenWebRX exposes advertised DRM as an audio mode.");
         byte[] output = new byte[4096];
         int header = await audio.ReadAsync(output, token);
         int frame = await audio.ReadAsync(output.AsMemory(header), token);
@@ -239,6 +241,9 @@ internal static class FmdxChecks
         await tuning.SetBandwidthAsync(false, token);
         check(tuning.Controls.Options is { NarrowFilter: false, SquelchDbm: -100, Decoder: null, ToneHz: 1200 },
             "Restoring standard bandwidth preserves the applied listening settings.");
+        var drm = tuning.SupportedModes.Single(mode => mode.ToString() == "DRM");
+        await tuning.TuneAsync(100.2m, drm, token);
+        check(tuning.Mode == drm && tuning.Frequency == 100.2m, "OpenWebRX switches the current listening session to DRM.");
         await server;
 
         async Task ServeAsync()
@@ -277,6 +282,7 @@ internal static class FmdxChecks
                 await SendAsync("""{"type":"config","value":{"center_freq":100000000,"samp_rate":1000000,"start_mod":"wfm","start_offset_freq":0}}""");
                 await SendAsync("""
                     {"type":"modes","value":[
+                        {"type":"analog","modulation":"drm"},
                         {"type":"digimode","modulation":"rtty170","underlying":["usb"]},
                         {"type":"digimode","modulation":"ft8","underlying":["usb"]},
                         {"type":"analog","modulation":"cwdecoder","underlying":["usb"]}
@@ -313,6 +319,15 @@ internal static class FmdxChecks
                     standard.Contains("\"high_cut\":2700", StringComparison.Ordinal) &&
                     standard.Contains("\"squelch_level\":-100", StringComparison.Ordinal),
                     "Restoring the standard passband retains the applied squelch level.");
+                using var drm = System.Text.Json.JsonDocument.Parse(await ReceiveAsync());
+                var tuning = drm.RootElement.GetProperty("params");
+                check(tuning.GetProperty("mod").GetString() == "drm" &&
+                    tuning.GetProperty("offset_freq").GetInt32() == 200000 &&
+                    tuning.GetProperty("low_cut").GetInt32() == -5000 &&
+                    tuning.GetProperty("high_cut").GetInt32() == 5000 &&
+                    tuning.GetProperty("squelch_level").GetInt32() == -150 &&
+                    !tuning.GetProperty("secondary_mod").GetBoolean(),
+                    "DRM uses the receiver's audio decoder with the full passband and open squelch.");
 
                 async Task<string> ReceiveAsync() => Encoding.UTF8.GetString(command, 0,
                     (await socket.ReceiveAsync(command.AsMemory(), token)).Count);

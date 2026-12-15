@@ -1226,11 +1226,60 @@ internal sealed partial class MainForm : AppearanceForm
             step.SelectedIndex = step.FindStringExact("25 kHz");
             frequency.UpButton();
             if (frequency.Value != 92.925m || tuningStep != 25) return 1;
-            frequency.Text = 98.25m.ToString(System.Globalization.CultureInfo.CurrentCulture);
+            var frequencyEdit = frequency.Controls.OfType<TextBox>().Single();
+            tuning.ActiveControl = step;
+            frequencyEdit.SelectionStart = frequencyEdit.TextLength;
+            frequencyEdit.SelectionLength = 0;
+            tuning.ActiveControl = frequency;
+            if (frequencyEdit.SelectionLength != frequencyEdit.TextLength)
+            {
+                Console.Error.WriteLine("Returning to the frequency field must select its existing value.");
+                return 1;
+            }
+            frequencyEdit.SelectedText = 98.25m.ToString(System.Globalization.CultureInfo.CurrentCulture);
+            if (frequency.Value != 98.25m) return 1;
             if (!sentFrequencies.SequenceEqual(new[] { 93.0m, 92.9m, 92.925m }))
             {
                 Console.Error.WriteLine("Each spin action must tune immediately. Typing or selecting a step must wait for an explicit tune.");
                 return 1;
+            }
+        }
+        using (var stream = new MemoryStream())
+        using (var kiwi = new KiwiAudio(new FmdxConnection(
+            System.Net.WebSockets.WebSocket.CreateFromStream(stream, false, null, TimeSpan.Zero), stream),
+            new KiwiBand(0.001m, 30m), sample.Address))
+        using (var options = ResultDialog.KiwiBandwidth(kiwi, () => { }, CancellationToken.None))
+        {
+            if (options.AcceptButton is not Button { Text: "&Apply Bandwidth", DialogResult: DialogResult.None } apply ||
+                apply.AccessibilityObject.KeyboardShortcut != "Enter" ||
+                options.CancelButton is not Button { Text: "Close", DialogResult: DialogResult.Cancel } close ||
+                close.AccessibilityObject.KeyboardShortcut != "Esc")
+            {
+                Console.Error.WriteLine("Kiwi listening options must expose Enter for Apply Bandwidth and Escape for Close.");
+                return 1;
+            }
+            var cutoffs = options.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<NumericUpDown>().ToArray();
+            if (cutoffs.Length != 2) return 1;
+            foreach (var (cutoff, index) in cutoffs.Select((field, index) => (field, index)))
+            {
+                cutoff.Minimum = -KiwiPassband.MaximumCutoffHz;
+                cutoff.Maximum = KiwiPassband.MaximumCutoffHz;
+                cutoff.Value = index == 0 ? -3500 : 3500;
+                var edit = cutoff.Controls.OfType<TextBox>().Single();
+                edit.SelectionStart = edit.TextLength;
+                edit.SelectionLength = 0;
+                options.ActiveControl = cutoff;
+                if (edit.SelectionLength != edit.TextLength)
+                {
+                    Console.Error.WriteLine("Entering a Kiwi cutoff field must select its existing value for replacement.");
+                    return 1;
+                }
+                edit.SelectedText = index == 0 ? "-2200" : "2200";
+                if (cutoff.Value != (index == 0 ? -2200 : 2200))
+                {
+                    Console.Error.WriteLine("Typing a new Kiwi cutoff must replace the old value.");
+                    return 1;
+                }
             }
         }
         FmdxReceiver other = new("Other receiver", "Other city", "US", "United States",

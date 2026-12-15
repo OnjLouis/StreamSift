@@ -11,9 +11,9 @@ internal sealed partial class ResultDialog
         var presets = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Bandwidth preset" };
         presets.Items.AddRange(receiver.AmPresets());
         presets.SelectedIndex = -1;
-        var low = new NumericUpDown { Minimum = -limit, Maximum = limit, Value = current.LowHz, AccessibleName = "Lower cutoff in hertz" };
-        var high = new NumericUpDown { Minimum = -limit, Maximum = limit, Value = current.HighHz, AccessibleName = "Upper cutoff in hertz" };
-        var apply = new Button { Text = "&Apply Bandwidth", AutoSize = true };
+        var low = new SelectOnEntrySpinBox { Minimum = -limit, Maximum = limit, Value = current.LowHz, AccessibleName = "Lower cutoff in hertz" };
+        var high = new SelectOnEntrySpinBox { Minimum = -limit, Maximum = limit, Value = current.HighHz, AccessibleName = "Upper cutoff in hertz" };
+        var apply = new ShortcutButton { Text = "&Apply Bandwidth", ShortcutText = "Enter", AutoSize = true };
         var feedback = new TextBox { AccessibleName = "Listening options status", ReadOnly = true };
         var dialog = new ResultDialog("Receiver listening options", "Close", openManual,
             ("&Preset:", presets, "Select a preset or edit the cutoffs independently. Apply Bandwidth sends both cutoffs."),
@@ -21,9 +21,8 @@ internal sealed partial class ResultDialog
             ("&Upper cutoff (Hz):", high, KiwiPassband.RangeHelp(limit)),
             ("", apply, "Changes the filter on this receiver without restarting playback."),
             ("Stat&us:", feedback, "Reports whether StreamSift sent the change."));
-        ((Button)dialog.CancelButton!).Visible = false;
-        dialog.primary.DialogResult = DialogResult.Cancel;
-        dialog.CancelButton = dialog.primary;
+        dialog.primary.Visible = false;
+        ((Button)dialog.CancelButton!).Text = "Close";
         dialog.AcceptButton = apply;
         bool loading = false;
         void ShowBand(KiwiPassband passband)
@@ -97,7 +96,7 @@ internal sealed partial class ResultDialog
         var current = controls.Options;
         var decoders = controls.Decoders.Where(decoder => decoder.Supports(receiver.Mode)).ToArray();
         var filter = new CheckBox { Text = "&Narrow bandwidth", Checked = current.NarrowFilter, AutoSize = true };
-        var squelch = new NumericUpDown
+        var squelch = new SelectOnEntrySpinBox
         {
             AccessibleName = "Squelch threshold in dBm", Minimum = ReceiverListeningOptions.OpenSquelch,
             Maximum = 0, Value = current.SquelchDbm, Increment = 5
@@ -121,7 +120,7 @@ internal sealed partial class ResultDialog
         var choice = new ComboBox { AccessibleName = "Decoder", DropDownStyle = ComboBoxStyle.DropDownList };
         choice.Items.AddRange(["Off", .. decoders.Select(item => item.Name)]);
         choice.SelectedIndex = Array.FindIndex(decoders, item => item.Key == current.Decoder) + 1;
-        var tone = new NumericUpDown
+        var tone = new SelectOnEntrySpinBox
         {
             AccessibleName = "Decoder audio frequency in Hertz", Minimum = ReceiverListeningOptions.MinimumToneHz,
             Maximum = ReceiverListeningOptions.MaximumToneHz, Value = current.ToneHz, Increment = 50
