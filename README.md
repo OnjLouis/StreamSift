@@ -48,7 +48,7 @@ and check again. Android asks for confirmation before replacing the app.
 Normal scans do not execute site JavaScript. The optional Find with Browser
 command uses an installed Chrome or Edge in a temporary session without
 sharing your browser profile or logins.
-Website scans recognise supported SecureNet, Triton and TuneIn station pages. The
+Website scans recognise supported SecureNet, Triton, TuneIn and iHeartRadio station pages. The
 same search also understands publicly advertised server listings, including
 Icecast, SHOUTcast, Global and the Locus Sonus soundmap. The
 public-directory command matches websites against Radio Browser; station
