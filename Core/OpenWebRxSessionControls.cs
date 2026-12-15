@@ -22,6 +22,7 @@ internal sealed class OpenWebRxSessionControls
     private readonly object textGate = new();
     private readonly StringBuilder transcript = new();
     private volatile ReceiverDecoder[] decoders = [];
+    private volatile bool drmAvailable;
     private volatile ReceiverListeningOptions options = new();
     private volatile int signalDbm = int.MinValue;
     private string? decoderError;
@@ -29,12 +30,14 @@ internal sealed class OpenWebRxSessionControls
 
     internal ReceiverListeningOptions Options => options;
     internal IReadOnlyList<ReceiverDecoder> Decoders => decoders;
+    internal bool DrmAvailable => drmAvailable;
     internal int? SignalDbm => signalDbm == int.MinValue ? null : signalDbm;
 
     internal void Observe(string? type, JsonElement value)
     {
         if (type == "modes" && value.ValueKind == JsonValueKind.Array)
         {
+            drmAvailable = value.EnumerateArray().Take(128).Any(IsDrmMode);
             decoders = value.EnumerateArray().Take(128).Select(ReadDecoder).OfType<ReceiverDecoder>()
                 .DistinctBy(mode => mode.Key).ToArray();
         }
@@ -57,6 +60,11 @@ internal sealed class OpenWebRxSessionControls
             }
         }
     }
+
+    private static bool IsDrmMode(JsonElement item) =>
+        item.ValueKind == JsonValueKind.Object &&
+        item.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.ValueEquals("analog") &&
+        item.TryGetProperty("modulation", out var mode) && mode.ValueKind == JsonValueKind.String && mode.ValueEquals("drm");
 
     internal void Applied(ReceiverListeningOptions value)
     {

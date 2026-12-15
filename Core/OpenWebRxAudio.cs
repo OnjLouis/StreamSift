@@ -8,10 +8,13 @@ namespace StreamSift;
 internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioStream, ISessionReceiverAudio
 {
     internal const int Rate = 24000;
+    internal static readonly TimeSpan DrmAudioWait = TimeSpan.FromSeconds(50);
     private const int MaximumMessageBytes = 256 * 1024;
     private const int MaximumAudioBytes = 64 * 1024;
     private static readonly IReadOnlyList<KiwiMode> Modes =
         [KiwiMode.AM, KiwiMode.LSB, KiwiMode.USB, KiwiMode.CW, KiwiMode.NFM, KiwiMode.WFM];
+    private static readonly IReadOnlyList<KiwiMode> ModesWithDrm = [.. Modes, KiwiMode.DRM];
+    private const int DrmHalfBandwidthHz = 5000;
     private readonly byte[] message = new byte[MaximumMessageBytes];
     private readonly byte[] pcm = new byte[MaximumAudioBytes * 4];
     private readonly byte[] block = new byte[KiwiFlac.BlockBytes];
@@ -30,7 +33,8 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
     public KiwiBand Band => new(Math.Max(0, (center - span / 2) / 1000000m), (center + span / 2) / 1000000m);
     public decimal Frequency => frequency / 1000000m;
     public KiwiMode Mode => mode;
-    public IReadOnlyList<KiwiMode> SupportedModes => Modes;
+    public IReadOnlyList<KiwiMode> SupportedModes =>
+        Controls.DrmAvailable && span >= 2 * DrmHalfBandwidthHz ? ModesWithDrm : Modes;
     public int SampleRate => Rate;
     public int? SignalDbm => Controls.SignalDbm;
     protected override int PrerollBytes => 4096;
@@ -101,6 +105,8 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
             var current = Controls.Options;
             var options = change?.Invoke(current) ?? current;
             KiwiMode nextMode = selectedMode ?? Mode;
+            if (!SupportedModes.Contains(nextMode))
+                throw new InvalidDataException("This receiver does not offer the selected audio mode.");
             decimal hz = (target ?? Frequency) * 1000000m;
             if (!Band.Contains(hz / 1000000m) || hz != decimal.Truncate(hz))
                 throw new InvalidDataException($"Enter a frequency from {Band}.");
@@ -118,7 +124,10 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
                 }
             }
             var (name, low, high) = Passband(nextMode);
-            if (options.NarrowFilter && options.Decoder == null)
+            bool drm = nextMode == KiwiMode.DRM;
+            if (drm && change != null)
+                throw new InvalidDataException("DRM decoding uses its full bandwidth and does not use squelch.");
+            if (!drm && options.NarrowFilter && options.Decoder == null)
             {
                 int margin = (high - low) / 8;
                 low += margin;
@@ -130,8 +139,9 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
 
             // Only the receiver's advertised, recognised decoder IDs reach this command.
             string secondary = options.Decoder is { } id ? $"\"{id}\"" : "false";
+            int squelch = drm ? ReceiverListeningOptions.OpenSquelch : options.SquelchDbm;
             string command = FormattableString.Invariant(
-                $$$"""{"type":"dspcontrol","params":{"mod":"{{{name}}}","offset_freq":{{{offset}}},"low_cut":{{{low}}},"high_cut":{{{high}}},"squelch_level":{{{options.SquelchDbm}}},"secondary_mod":{{{secondary}}},"secondary_offset_freq":{{{options.ToneHz}}}}}""");
+                $$$"""{"type":"dspcontrol","params":{"mod":"{{{name}}}","offset_freq":{{{offset}}},"low_cut":{{{low}}},"high_cut":{{{high}}},"squelch_level":{{{squelch}}},"secondary_mod":{{{secondary}}},"secondary_offset_freq":{{{options.ToneHz}}}}}""");
             await SendAsync(command, token).ConfigureAwait(false);
             frequency = (int)hz;
             mode = nextMode;
@@ -148,6 +158,7 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
             KiwiMode.CW => ("cw", 350, 950),
             KiwiMode.NFM => ("nfm", -4000, 4000),
             KiwiMode.WFM => ("wfm", -75000, 75000),
+            KiwiMode.DRM => ("drm", -DrmHalfBandwidthHz, DrmHalfBandwidthHz),
             _ => ("am", -4000, 4000)
         };
 

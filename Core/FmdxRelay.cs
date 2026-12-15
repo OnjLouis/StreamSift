@@ -169,7 +169,9 @@ public sealed class FmdxRelay : IDisposable
                         Volatile.Write(ref deliveringAudio, true);
                         playbackChanged?.Invoke(true);
                     }
-                    read.CancelAfter(AudioWait);
+                    // A mode change can start while this read is pending. Dream may take time to lock.
+                    read.CancelAfter(audio is OpenWebRxAudio { Controls.DrmAvailable: true }
+                        ? OpenWebRxAudio.DrmAudioWait : AudioWait);
                     count = await audio.ReadAsync(buffer, read.Token).ConfigureAwait(false);
                 }
                 receiverEnded = true;
