@@ -252,7 +252,7 @@ public sealed partial class MainActivity : Activity
             ImportantForAccessibility = ImportantForAccessibility.No,
             Visibility = ViewStates.Gone
         };
-        var searchStatus = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        searchStatus = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         searchStatus.SetGravity(GravityFlags.CenterVertical);
         searchStatus.AddView(searchIndicator, new LinearLayout.LayoutParams(Dp(24), Dp(24)) { MarginEnd = Dp(8) });
         searchStatus.AddView(status, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));

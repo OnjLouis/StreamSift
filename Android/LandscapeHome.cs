@@ -12,7 +12,7 @@ public sealed partial class MainActivity
 
     private const float LandscapeResultsWidth = 1.4f;
     private const int SpectrumIntervalMilliseconds = 67;
-    private LinearLayout homeContent = null!, resultColumn = null!, controlsColumn = null!, searchBar = null!;
+    private LinearLayout homeContent = null!, resultColumn = null!, controlsColumn = null!, searchBar = null!, searchStatus = null!;
     private ScrollView controlsScroller = null!;
     private Button spectrumSwitch = null!;
     private SpectrumPanel spectrumPanel = null!;
@@ -59,17 +59,19 @@ public sealed partial class MainActivity
                 : new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1);
             controlsScroller.LayoutParameters = split ? new LinearLayout.LayoutParams(0, LayoutParams.MatchParent, 1)
                 : new LinearLayout.LayoutParams(LayoutParams.MatchParent, LayoutParams.WrapContent);
-            if (status.Parent is ViewGroup parent && (split ? controlsColumn : resultColumn) is { } target && parent != target)
+            var target = split ? controlsColumn : resultColumn;
+            if (searchStatus.Parent is ViewGroup parent && parent != target)
             {
-                parent.RemoveView(status);
-                target.AddView(status, split ? 0 : 1);
+                parent.RemoveView(searchStatus);
+                target.AddView(searchStatus, split ? 0 : 1,
+                    new LinearLayout.LayoutParams(LayoutParams.MatchParent, LayoutParams.WrapContent));
             }
             presentation = mode;
         }
         spectrumSwitch.Visibility = canShow ? ViewStates.Visible : ViewStates.Gone;
         spectrumSwitch.Text = show ? "Show Results" : "Show Visualiser";
         spectrumPanel.Visibility = show ? ViewStates.Visible : ViewStates.Gone;
-        searchBar.Visibility = status.Visibility = refreshLayout.Visibility = show ? ViewStates.Gone : ViewStates.Visible;
+        searchBar.Visibility = searchStatus.Visibility = refreshLayout.Visibility = show ? ViewStates.Gone : ViewStates.Visible;
         UpdateResultActions();
         RefreshSpectrumCapture();
     }
