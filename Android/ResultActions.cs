@@ -4,31 +4,42 @@ using Android.OS;
 using Android.Views;
 using Android.Views.Accessibility;
 using Android.Widget;
+#if !STREAMSIFT_GOOGLE_PLAY
 using OperationCanceledException = System.OperationCanceledException;
+#endif
 
 namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
     private const int ImportFavouritesDocument = 602, ExportFavouritesDocument = 603;
+#if !STREAMSIFT_GOOGLE_PLAY
+    private const int SaveDocument = 601;
     private string? pendingFile;
     private CancellationTokenSource? transfer;
+#endif
     private ImageButton favouritesButton = null!;
     private System.Action? refreshFavourites;
     private MobileFavouriteImporter? favouriteImporter;
     private MobileFavouriteImporter FavouriteImporter => favouriteImporter ??=
         new MobileFavouriteImporter(playback.Store, playback.NotifyFavouriteEdits, Announce);
-    private static readonly (int Id, string Label)[] FileActions =
+    private static readonly (int Id, string Label)[] LinkActions =
     [
         (Resource.Id.copy_result_url, "Copy URL"),
         (Resource.Id.open_result_website, "Open in Browser"),
-        (Resource.Id.share_result_url, "Share URL"),
-        (Resource.Id.download_result, "Download")
+        (Resource.Id.share_result_url, "Share URL")
     ];
+#if !STREAMSIFT_GOOGLE_PLAY
+    private static readonly (int Id, string Label)[] FileActions = [.. LinkActions, (Resource.Id.download_result, "Download")];
+#endif
 
     private (int Id, string Label)[] Actions(Station row, bool includeFavourite = true)
     {
-        var actions = row.IsTrack ? FileActions : FileActions[..^1];
+#if STREAMSIFT_GOOGLE_PLAY
+        var actions = LinkActions;
+#else
+        var actions = row.IsTrack ? FileActions : LinkActions;
+#endif
         if (row.IsPodcastEpisode) actions = [.. actions, (Resource.Id.episode_details, "Episode Details")];
         actions = [.. actions, (Resource.Id.result_info, "Info")];
         return includeFavourite && SessionStore.CanSave(row) ? [.. actions, (Resource.Id.favourite_result,
@@ -80,9 +91,14 @@ public sealed partial class MainActivity
             StartActivity(Intent.CreateChooser(share, "Share URL"));
             return true;
         }
-        if (action != Resource.Id.download_result || !row.IsTrack || pendingFile != null || transfer != null) return false;
-        _ = Download(row);
-        return true;
+#if !STREAMSIFT_GOOGLE_PLAY
+        if (action == Resource.Id.download_result && row.IsTrack && pendingFile == null && transfer == null)
+        {
+            _ = Download(row);
+            return true;
+        }
+#endif
+        return false;
     }
 
     private void ShowResultInformation(Station row, View returnFocus)
@@ -125,6 +141,7 @@ public sealed partial class MainActivity
         return true;
     }
 
+#if !STREAMSIFT_GOOGLE_PLAY
     private async Task Download(Station row)
     {
         using var operation = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -166,6 +183,8 @@ public sealed partial class MainActivity
         }
     }
 
+#endif
+
     protected override async void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
@@ -180,6 +199,7 @@ public sealed partial class MainActivity
                 await TransferFavourites(document, requestCode == ExportFavouritesDocument);
             return;
         }
+#if !STREAMSIFT_GOOGLE_PLAY
         if (requestCode != SaveDocument || pendingFile is not { } file) return;
         try
         {
@@ -199,6 +219,7 @@ public sealed partial class MainActivity
             pendingFile = null;
             RemoveDownload(Path.GetDirectoryName(file)!);
         }
+#endif
     }
 
     private void ChooseFavouriteDocument(bool export)
@@ -277,11 +298,13 @@ public sealed partial class MainActivity
     private void ReportFavouriteTransfer(string message) =>
         Toast.MakeText(this, message, ToastLength.Long)?.Show();
 
+#if !STREAMSIFT_GOOGLE_PLAY
     private static void RemoveDownload(string directory)
     {
         try { Directory.Delete(directory, recursive: true); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
+#endif
 
     private sealed class ResultAdapter(MainActivity activity, Func<Station[]> entries, Action<int> select,
         Action<int>? remember = null, Func<int, string>? location = null) : BaseAdapter<Station>

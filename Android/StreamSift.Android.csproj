@@ -17,8 +17,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup>
+  <PropertyGroup Condition="'$(StreamSiftGooglePlay)' == 'true'">
+    <AndroidPackageFormats>aab</AndroidPackageFormats>
+    <AndroidBundleConfigurationFile>$(MSBuildThisFileDirectory)GooglePlayBundleConfig.json</AndroidBundleConfigurationFile>
+    <DefineConstants>$(DefineConstants);STREAMSIFT_GOOGLE_PLAY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StreamSiftGooglePlay)' != 'true'">
     <EmbeddedResource Include="../Windows/Assets/UpdatePublicKey.xml" LogicalName="StreamSift.UpdatePublicKey.xml" />
+    <Compile Include="../iOS/TrackDownload.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(StreamSiftGooglePlay)' == 'true'">
+    <Compile Remove="AppUpdate.cs;AndroidReleaseCheck.cs;AndroidUpdatePayload.cs;UpdateDownload.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj" />
     <PackageReference Include="NLayer" Version="3.0.1" />
     <PackageReference Include="Xamarin.AndroidX.Core" Version="1.19.1" />
@@ -26,7 +37,7 @@
     <PackageReference Include="Xamarin.AndroidX.SwipeRefreshLayout" Version="1.2.0.3" />
     <PackageReference Include="Xamarin.AndroidX.ViewPager2" Version="1.1.0.11" />
     <Compile Include="../Windows/ResultView.cs" Link="ResultView.cs" />
-    <Compile Include="../iOS/SessionStore.cs;../iOS/MobileFavouriteImporter.cs;../iOS/PublicMediaResponse.cs;../iOS/TrackDownload.cs;../iOS/PrivacyNotice.cs;../iOS/MobileAbout.cs" />
+    <Compile Include="../iOS/SessionStore.cs;../iOS/MobileFavouriteImporter.cs;../iOS/PublicMediaResponse.cs;../iOS/PrivacyNotice.cs;../iOS/MobileAbout.cs" />
     <Compile Include="../iOS/PodcastFeedSubscription.cs" />
     <Compile Include="../iOS/FmReceiverView.cs;../iOS/ReceiverFrequencyGrid.cs;../iOS/KiwiTuning.cs" />
     <Compile Include="../iOS/TrackMetadata.cs;../iOS/PlaybackSpeed.cs;../iOS/ResultWebsite.cs;../iOS/LiveAudioStream.cs;../iOS/LiveRetry.cs;../iOS/PlaybackTimers.cs;../iOS/SearchHeartbeat.cs;../iOS/MobileReceiverTuning.cs" />

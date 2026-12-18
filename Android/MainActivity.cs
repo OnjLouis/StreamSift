@@ -24,7 +24,6 @@ namespace StreamSift.Mobile;
 public sealed partial class MainActivity : Activity
 {
     internal const string MediaPlayFromSearch = "android.media.action.MEDIA_PLAY_FROM_SEARCH";
-    private const int SaveDocument = 601;
     private const int AccessibilityFocus = 64;
     private const int SearchHeartbeatPulseMilliseconds = 22;
     private readonly Handler main = new(Looper.MainLooper!);
@@ -146,7 +145,9 @@ public sealed partial class MainActivity : Activity
         {
             if (focused != null) FocusResult(focused);
             playback.ResumeOnLaunch();
+#if !STREAMSIFT_GOOGLE_PLAY
             if (preferences.CheckForUpdatesAtStartup) _ = CheckForUpdateAsync(automatic: true);
+#endif
         });
     }
 
@@ -154,8 +155,10 @@ public sealed partial class MainActivity : Activity
     {
         homeVisible = false;
         RefreshSpectrumCapture();
+#if !STREAMSIFT_GOOGLE_PLAY
         startupUpdateOperation?.Cancel();
         updateOperation?.Cancel();
+#endif
         playback.Checkpoint();
         base.OnPause();
     }
@@ -164,10 +167,12 @@ public sealed partial class MainActivity : Activity
     {
         favouriteImporter?.Dispose();
         search?.Cancel();
+#if !STREAMSIFT_GOOGLE_PLAY
         transfer?.Cancel();
         startupUpdateOperation?.Cancel();
         updateOperation?.Cancel();
         if (pendingFile is { } file) RemoveDownload(Path.GetDirectoryName(file)!);
+#endif
         if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
         refreshPanel = null;
         playback.Changed -= UpdatePlayback;

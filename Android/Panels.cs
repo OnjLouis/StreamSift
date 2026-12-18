@@ -388,17 +388,25 @@ public sealed partial class MainActivity
         content.AddView(Button("Choose Playlists and Favourites Folder", () => ChooseFavouriteFolder()));
         content.AddView(Button("Sync Favourites Now", () => _ = SyncFavouriteFolder()));
         content.AddView(Text("In your chosen folder, drop playlists in Import and find automatic backups in Backups. Choose the same shared folder on each device, then use Sync Favourites Now once. StreamSift checks when you return to the app or open Favourites. Pull down in Favourites to check again."));
+#if !STREAMSIFT_GOOGLE_PLAY
         AddHeading(content, "App Updates");
         content.AddView(Switch("Check for updates at startup", preferences.CheckForUpdatesAtStartup,
             enabled => preferences.CheckForUpdatesAtStartup = enabled));
         content.AddView(Button("Check for Updates", () => _ = CheckForUpdateAsync()));
+#endif
         AddHeading(content, "Support StreamSift");
         content.AddView(Button("Donate", () =>
             OpenWebPage("https://onj.me/donate")));
         AddHeading(content, "About");
         AddAbout(content);
-        content.AddView(Button("Privacy", () => new AlertDialog.Builder(this).SetTitle("Privacy")!
-            .SetMessage(PrivacyNotice.Text)!.SetPositiveButton("Back", (_, _) => { })!.Show()));
+        content.AddView(Button("Privacy", () => {
+            var dialog = new AlertDialog.Builder(this).SetTitle("Privacy")!
+                .SetMessage(PrivacyNotice.Text)!.SetPositiveButton("Back", (_, _) => { })!;
+#if STREAMSIFT_GOOGLE_PLAY
+            dialog.SetNeutralButton("Privacy Policy", (_, _) => OpenWebPage(PrivacyNotice.PolicyUrl));
+#endif
+            dialog.Show();
+        }));
         var panel = OpenPanel("Settings", content, settings, showDone: false);
         settingsOpen = true;
         panel.DismissEvent += (_, _) => settingsOpen = false;
