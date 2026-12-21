@@ -246,7 +246,7 @@ public sealed partial class MainActivity : Activity
         var clearResults = Button("Clear", ClearDisplayedResults);
         clearResults.ContentDescription = "Clear Results";
         clearResults.TooltipText = "Clears the displayed and saved results.";
-        resultActions = Bar(filter, random, clearResults);
+        resultActions = Bar(equalHeights: true, filter, random, clearResults);
         resultActions.Visibility = ViewStates.Gone;
         resultColumn.AddView(resultActions);
         status = Text("Ready to search");
@@ -337,6 +337,7 @@ public sealed partial class MainActivity : Activity
         if (search != null) return;
         found = rows = [];
         podcastBrowse = null;
+        displayedPodcast = null;
         lastSearchInput = null;
         view = default;
         resultsId = Guid.Empty;
@@ -358,6 +359,7 @@ public sealed partial class MainActivity : Activity
         address.Text = saved.Input;
         lastSearchInput = saved.Input;
         podcastBrowse = saved.Podcast is { } show ? (saved.Input, [show], show) : null;
+        displayedPodcast = saved.Podcast;
         refreshLayout.Enabled = true;
         resultsId = saved.Id;
         found = saved.Stations;
@@ -367,6 +369,7 @@ public sealed partial class MainActivity : Activity
         focused = place?.ResultsId == saved.Id ? place.Focus : null;
         summary = ResultSummary();
         ApplyResults();
+        UpdateResultOptionsTitle();
         playback.RestoreQueue(rows);
     }
 
@@ -508,7 +511,9 @@ public sealed partial class MainActivity : Activity
             summary += $" Checked {result.Requests} {(result.Requests == 1 ? "address" : "addresses")}.";
             if (result.LimitReached) summary += " Search limit reached.";
             if (found.Length > 0) preferences.Remember(input);
-            var saved = MobilePreferences.CanRemember(input) ? SavedResults.Capture(input, found, fileIndex, podcast: selectedPodcast) : null;
+            var saved = MobilePreferences.CanRemember(input)
+                ? SavedResults.Capture(input, found, fileIndex, podcast: displayedPodcast)
+                : null;
             resultsId = saved != null && playback.Store.WriteResults(saved) ? saved.Id : Guid.Empty;
             if (saved == null) playback.Store.ClearResults();
             ApplyResults(preserveUnchanged: refreshing || showedResults);
@@ -735,11 +740,14 @@ public sealed partial class MainActivity : Activity
 
     private LinearLayout Column() => new(this) { Orientation = Orientation.Vertical };
 
-    private LinearLayout Bar(params Button[] buttons)
+    private LinearLayout Bar(params Button[] buttons) => Bar(false, buttons);
+
+    private LinearLayout Bar(bool equalHeights, params Button[] buttons)
     {
-        var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal, BaselineAligned = !equalHeights };
+        var height = equalHeights ? LayoutParams.MatchParent : LayoutParams.WrapContent;
         foreach (var button in buttons)
-            bar.AddView(button, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
+            bar.AddView(button, new LinearLayout.LayoutParams(0, height, 1));
         return bar;
     }
 

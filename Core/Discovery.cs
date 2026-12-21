@@ -509,7 +509,9 @@ public sealed class Discovery(HttpClient client)
             }
             entryArticle |= info.IsArticle;
             entryDemos |= info.Links.Any(link => PublicDemos.IsPlaylist(link.Kind));
-            if (info.LiveHls) Add(address, source, null, "HLS", null, true);
+            if (info.LiveHls || content.Length <= textCap && requests < requestLimit &&
+                info.AudioTransportProbe is Uri segment && await VerifyAudioTransportAsync(segment, requestToken))
+                Add(address, source, null, "HLS", null, true);
             if (content.Length <= textCap && info.VideoCdnHosts is string[] hosts &&
                 await PublicNetwork.ArePublicMediaHostsAsync(hosts, requestToken))
             {
@@ -517,6 +519,19 @@ public sealed class Discovery(HttpClient client)
                 if (source.VideoMaster != null) verifiedVideoMasters.Add(source.VideoMaster);
             }
             foreach (var link in info.Links) Queue(link, depth + 1);
+        }
+
+        async Task<bool> VerifyAudioTransportAsync(Uri segment, CancellationToken token)
+        {
+            using var response = await Fetch(segment, () =>
+            {
+                requests++;
+                progress?.Report(requests + serverRequests);
+            }, token, followRedirects: false, byteRange: new(0, TransportStreamAudio.ProbeBytes - 1));
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentEncoding.Count != 0)
+                return false;
+            await using var body = await response.Content.ReadAsStreamAsync(token);
+            return TransportStreamAudio.IsAudioOnly(await Read(body, TransportStreamAudio.ProbeBytes, token));
         }
 
         static FileIndex OversizedMetadata() => new([], true, Notice: "The media listing exceeds the size limit.");

@@ -30,7 +30,7 @@ internal static class Extraction
     private const string TritonRedirect = "/api/livestream-redirect/";
     private static readonly XNamespace TritonSchema = "http://provisioning.streamtheworld.com/player/livestream-1.9";
     internal sealed record Extracted(bool LiveHls, string[]? VideoCdnHosts, bool IsDirectory, List<Link> Links,
-        ServerListing? Server, FileIndex? FileIndex, bool IsArticle, Station? Receiver);
+        ServerListing? Server, FileIndex? FileIndex, bool IsArticle, Station? Receiver, Uri? AudioTransportProbe);
 
     internal static Uri? OfficialCatalogue(Uri page)
     {
@@ -66,6 +66,7 @@ internal static class Extraction
         ServerListing? server = null;
         FileIndex? fileIndex = null;
         Station? receiver = null;
+        Uri? audioTransportProbe = null;
         try
         {
             if (source.TuneInId != null && TuneIn.IsService(page))
@@ -98,7 +99,7 @@ internal static class Extraction
                 Html(trim);
         }
         catch (Exception e) when (e is RegexMatchTimeoutException or XmlException or JsonException) { }
-        return new(hls, videoCdnHosts, directory, links, server, fileIndex, article, receiver);
+        return new(hls, videoCdnHosts, directory, links, server, fileIndex, article, receiver, audioTransportProbe);
 
         void Add(string? value, LinkKind kind, string? name = null, bool hint = false, Uri? relative = null,
             NameOrigin nameOrigin = NameOrigin.Inferred, Uri? wrapper = null, bool keepAddress = false, int? listeners = null,
@@ -638,6 +639,19 @@ internal static class Extraction
                        .All(l => PublicNetwork.TryUrl(Attr(l, "URI") ?? "", page, out _)) &&
                   segments.All(l => PublicNetwork.TryUrl(l, page, out var part) &&
                       (source.AudioHint || HasExtension(part, ".aac", ".mp3", ".ac3", ".ec3")));
+            // A directly supplied media playlist may carry AAC in .ts files without a master playlist to name its codec.
+            if (!hls && !source.VideoHint && liveMedia && discoverPageMedia && page.Scheme == "https" &&
+                !lines.Any(l => l.StartsWith("#EXT-X-MAP:", StringComparison.Ordinal) ||
+                                l.StartsWith("#EXT-X-BYTERANGE:", StringComparison.Ordinal) ||
+                                l.StartsWith("#EXT-X-DEFINE:", StringComparison.Ordinal) ||
+                                l.StartsWith("#EXT-X-CONTENT-STEERING:", StringComparison.Ordinal) ||
+                                l.StartsWith("#EXT-X-PART:", StringComparison.Ordinal) ||
+                                l.StartsWith("#EXT-X-PRELOAD-HINT:", StringComparison.Ordinal) ||
+                                l == "#EXT-X-I-FRAMES-ONLY") &&
+                segments.All(l => PublicNetwork.TryUrl(l, page, out var part) &&
+                    FileIndex.SameOrigin(page, part) && HasExtension(part, ".ts")) &&
+                PublicNetwork.TryUrl(segments[^1], page, out var candidate))
+                audioTransportProbe = candidate;
 
             string[]? VideoHosts(IEnumerable<string> references)
             {

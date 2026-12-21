@@ -337,6 +337,44 @@ foreach (var path in new[] { "audio?token=test", "redirected.mp3", "fixedlength.
 var directLive = await engine.FindAsync(new Uri("https://station.example/directlive.mp3"), CancellationToken.None);
 Require(directLive.Stations is [{ Format: "MP3", IsTrack: false }], "Direct live MP3 playback still works.");
 
+const string directTransportPlaylist = "https://radio.example/bbc-radio-audio%3d96000.norewind.m3u8";
+const string transportSegment = "https://radio.example/bbc-radio-audio=96000-100.ts";
+handler.Text(directTransportPlaylist,
+    "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nbbc-radio-audio=96000-100.ts", "application/vnd.apple.mpegurl");
+int beforeTransport = handler.Seen.Count;
+handler.Audio(transportSegment, TransportSegment(), type: "video/mp2t", finite: true);
+var directTransport = await engine.FindAsync(new Uri(directTransportPlaylist), CancellationToken.None);
+Require(directTransport.Stations is [{ IsHls: true, IsVideo: false, IsTrack: false }] &&
+        directTransport.Stations[0].Url.AbsoluteUri == directTransportPlaylist &&
+        handler.Seen.Skip(beforeTransport).SequenceEqual([directTransportPlaylist, transportSegment]),
+    "A pasted live HLS playlist with AAC in MPEG-TS is found after one bounded segment probe.");
+
+handler.Audio(transportSegment, TransportSegment(includeVideo: true), type: "video/mp2t", finite: true);
+var transportVideo = await engine.FindAsync(new Uri(directTransportPlaylist), CancellationToken.None);
+Require(transportVideo.Stations.Count == 0, "A transport stream with a video track is not identified as radio.");
+
+int beforeExternalTransport = handler.Seen.Count;
+handler.Text(directTransportPlaylist,
+    "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttps://other.example/segment.ts", "application/vnd.apple.mpegurl");
+var externalTransport = await engine.FindAsync(new Uri(directTransportPlaylist), CancellationToken.None);
+Require(externalTransport.Stations.Count == 0 &&
+        handler.Seen.Skip(beforeExternalTransport).SequenceEqual([directTransportPlaylist]),
+    "Direct HLS probing stays on the same origin.");
+
+static byte[] TransportSegment(bool includeVideo = false)
+{
+    byte[] segment = new byte[188 * 3];
+    Array.Fill(segment, (byte)0xff);
+    byte[] association = [0x47, 0x40, 0, 0x10, 0, 0, 0xb0, 13, 0, 1, 0xc1, 0, 0, 0, 1, 0xe0, 0x20, 0, 0, 0, 0];
+    association.CopyTo(segment, 0);
+    byte[] program = [0x47, 0x40, 0x20, 0x10, 0, 2, 0xb0, includeVideo ? (byte)23 : (byte)18,
+        0, 1, 0xc1, 0, 0, 0xe0, 0x22, 0xf0, 0, 0x0f, 0xe0, 0x22, 0xf0, 0];
+    program.CopyTo(segment, 188);
+    if (includeVideo) new byte[] { 0x1b, 0xe0, 0x23, 0xf0, 0 }.CopyTo(segment, 188 + program.Length);
+    new byte[] { 0x47, 0x1f, 0xff, 0x10 }.CopyTo(segment, 376);
+    return segment;
+}
+
 const string interviewPage = "https://news.example/feature";
 const string interviewUrl = "https://media.example/interview.mp3?source=site";
 handler.Text(interviewPage, """
