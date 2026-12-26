@@ -28,6 +28,7 @@ internal static class PlaylistFile
         var playlist = new StringBuilder("#EXTM3U\r\n");
         foreach (var station in stations)
         {
+            if (PodcastOpml.IsFeed(station)) throw new InvalidDataException("Open a podcast feed to choose an episode first.");
             if (!LocalMedia.TryPlaybackAddress(station, out var address))
                 throw new InvalidDataException("A stream does not have a public HTTP or HTTPS address.");
             string title = string.Concat(station.Name.Take(160).Select(c => char.IsControl(c) ? ' ' : c)).Trim();

@@ -75,6 +75,16 @@ internal sealed class FavouriteStore
         return additions.Length;
     }
 
+    internal string ImportPodcasts(PodcastImport imported)
+    {
+        var existing = PodcastOpml.FromFavourites(Items);
+        int room = FavouritePlaylist.MaxEntries - Groups.Sum(group => group.Stations.Length);
+        var merged = imported.Merge(existing, Math.Min(PodcastOpml.MaxSubscriptions, existing.Length + room));
+        if (merged.Added > 0)
+            Merge(merged.Shows.Skip(existing.Length).Select(PodcastOpml.AsFavourite), "Podcasts", skipExisting: true);
+        return merged.Summary;
+    }
+
     internal static string PlaylistName(string filename)
     {
         string name = Path.GetFileNameWithoutExtension(filename).Trim();
@@ -108,7 +118,7 @@ internal sealed class FavouriteStore
             .Where(group => group.Stations.Length != 0).OrderBy(group => group.Key.Length != 0).ToArray();
 
     private static Station[] Safe(IEnumerable<Station> entries) => entries
-        .Where(row => FavouritePlaylist.CanSave(row)).DistinctBy(row => row.Url)
+        .Where(row => FavouritePlaylist.CanSave(row) || PodcastOpml.IsFeed(row)).DistinctBy(row => row.Url)
         .Select(FavouritePlaylist.SafeSource).ToArray();
 
     private T? Read<T>(string fileName) where T : class

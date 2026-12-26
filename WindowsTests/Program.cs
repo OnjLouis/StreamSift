@@ -425,6 +425,19 @@ Check(savedFavourites.Remove([stableStream, httpAddress], null) &&
     new FavouriteStore(prefsFolder).Items.Length == 0 &&
     !savedFavourites.Remove([stableStream], null),
     "Bulk removal from All Favourites persists across playlists and can safely be repeated.");
+var podcast = new PodcastShow("A show", null, new Uri("https://example.com/feed.xml"));
+var feeds = new PodcastImport([podcast], 0, 0);
+savedFavourites.ImportPodcasts(feeds);
+savedFavourites.ImportPodcasts(feeds);
+var podcastStore = new FavouriteStore(prefsFolder);
+Check(podcastStore.InGroup("Podcasts") is [var feed] && PodcastOpml.IsFeed(feed) &&
+    PodcastOpml.FromFavourites(podcastStore.Items).SequenceEqual([podcast]),
+    "Podcast imports persist as a separate group without duplicates.");
+Check(!FavouritePlaylist.CanSave(podcastStore.Items.Single()) &&
+    FavouritePlaylist.Parse(FavouritePlaylist.Export(podcastStore.Items)).Stations.Length == 0,
+    "Podcast feeds do not enter a radio playlist.");
+podcastStore.ApplyShared([]);
+Check(podcastStore.InGroup("Podcasts").Length == 1, "Favourites sync preserves local feeds.");
 var assets = new Dictionary<string, byte[]>
 {
     [asset] = File.ReadAllBytes(zip), [asset + ".json"] = signed.ManifestBytes,

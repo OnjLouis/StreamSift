@@ -30,7 +30,7 @@ internal sealed partial class MainWindow
         Enable("go-playlists", idle && showingFavourites);
         Enable("delete-favourite-playlist", idle && showingFavourites && favouritePlaylist != null);
         Enable("remove-selected-favourites", CanRemoveSelectedFavourites);
-        Enable("random", idle && visibleResults.Length > 0);
+        Enable("random", idle && visibleResults.Any(row => !PodcastOpml.IsFeed(row)));
         Enable("toggle-favourite", idle && selected != null);
     }
 
@@ -316,8 +316,10 @@ internal sealed partial class MainWindow
     private void PlayRandom()
     {
         if (scan != null || visibleResults.Length == 0) return;
-        var choices = visibleResults.Where(row => row.Url != lastPlayed).ToArray();
-        if (choices.Length == 0) choices = visibleResults;
+        var playable = visibleResults.Where(row => !PodcastOpml.IsFeed(row)).ToArray();
+        if (playable.Length == 0) return;
+        var choices = playable.Where(row => row.Url != lastPlayed).ToArray();
+        if (choices.Length == 0) choices = playable;
         Play([choices[Random.Shared.Next(choices.Length)]], random: true);
     }
 
@@ -328,6 +330,15 @@ internal sealed partial class MainWindow
         try
         {
             await using var file = File.OpenRead(path);
+            if (PodcastOpml.IsFile(path))
+            {
+                var feeds = await PodcastOpml.ReadAsync(file);
+                if (closing) return;
+                string summary = favourites.ImportPodcasts(feeds);
+                RefreshFavourites();
+                SetStatus(summary);
+                return;
+            }
             var list = await FavouritePlaylist.ReadAsync(file);
             if (closing) return;
             int added = favourites.Merge(list.Stations, list.IsStreamSiftExport ? null : FavouriteStore.PlaylistName(path),
@@ -344,11 +355,19 @@ internal sealed partial class MainWindow
 
     private void ExportFavourites() => _ = Modal(async () =>
     {
-        var path = await Files.SaveAsync(Window, "Export Favourites", PlaylistsAndFavouritesFolder, "StreamSift Favourites.m3u8",
+        var podcasts = PodcastOpml.FromFavourites(favourites.Items);
+        var name = podcasts.Length == favourites.Items.Length ? PodcastOpml.Filename : "StreamSift Favourites.m3u8";
+        var path = await Files.SaveAsync(Window, "Export Favourites", PlaylistsAndFavouritesFolder, name,
             Files.PlaylistFilters(includeM3u: true));
         if (path == null) return;
         await SafeActionAsync(() =>
         {
+            if (PodcastOpml.IsFile(path))
+            {
+                FavouriteStore.WriteFile(path, PodcastOpml.Export(podcasts));
+                SetStatus("Podcast subscriptions exported.");
+                return;
+            }
             FavouriteStore.WriteFile(path, FavouritePlaylist.Export(favourites.Items));
             SetStatus("Favourites exported.");
         });

@@ -2,7 +2,7 @@ namespace StreamSift;
 
 internal sealed partial class MainForm
 {
-    private const string FavouriteImportFilter = "Playlists (*.m3u; *.m3u8; *.pls)|*.m3u;*.m3u8;*.pls";
+    private const string FavouriteImportFilter = "Playlists and podcasts (*.m3u; *.m3u8; *.pls; *.opml)|*.m3u;*.m3u8;*.pls;*.opml";
     private const string FavouriteExportFilter = "M3U8 playlists (*.m3u8)|*.m3u8|M3U playlists (*.m3u)|*.m3u";
     private readonly FavouriteStore favourites;
     private ToolStripMenuItem showFavouritesCommand = null!, toggleFavouriteCommand = null!, randomCommand = null!;
@@ -150,7 +150,7 @@ internal sealed partial class MainForm
         exportFavouritesCommand.Enabled = idle && favourites.Items.Length > 0;
         deleteFavouritePlaylistCommand.Enabled = CanDeleteFavouritePlaylist;
         results.CanRemoveFavourites = removeSelectedFavouritesCommand.Enabled = CanRemoveSelectedFavourites;
-        randomCommand.Enabled = idle && visibleResults.Length > 0;
+        randomCommand.Enabled = idle && visibleResults.Any(row => !PodcastOpml.IsFeed(row));
         toggleFavouriteCommand.Enabled = idle && selected != null;
         toggleFavouriteCommand.Text = selected != null && favourites.Contains(selected, showingFavourites ? favouritePlaylist : null)
             ? "Remove from &Favourites" : "Add to &Favourites";
@@ -272,8 +272,10 @@ internal sealed partial class MainForm
     private void PlayRandom()
     {
         if (scan != null || visibleResults.Length == 0) return;
-        var choices = visibleResults.Where(row => row.Url != lastPlayed).ToArray();
-        if (choices.Length == 0) choices = visibleResults;
+        var playable = visibleResults.Where(row => !PodcastOpml.IsFeed(row)).ToArray();
+        if (playable.Length == 0) return;
+        var choices = playable.Where(row => row.Url != lastPlayed).ToArray();
+        if (choices.Length == 0) choices = playable;
         Play([choices[Random.Shared.Next(choices.Length)]], random: true);
     }
 
@@ -287,6 +289,15 @@ internal sealed partial class MainForm
         try
         {
             await using var file = File.OpenRead(dialog.FileName);
+            if (PodcastOpml.IsFile(dialog.FileName))
+            {
+                var feeds = await PodcastOpml.ReadAsync(file);
+                if (closing || IsDisposed) return;
+                string summary = favourites.ImportPodcasts(feeds);
+                RefreshFavourites();
+                SetStatus(summary);
+                return;
+            }
             var list = await FavouritePlaylist.ReadAsync(file);
             if (closing || IsDisposed) return;
             string? group = list.IsStreamSiftExport ? null : FavouriteStore.PlaylistName(dialog.FileName);
@@ -405,12 +416,23 @@ internal sealed partial class MainForm
 
     private void ExportFavourites() => SafeAction(() =>
     {
+        var podcasts = PodcastOpml.FromFavourites(favourites.Items);
+        bool onlyPodcasts = podcasts.Length == favourites.Items.Length;
+        const string opmlFilter = "Podcast subscriptions (*.opml)|*.opml";
         using var dialog = new SaveFileDialog
         {
-            Title = "Export Favourites", Filter = FavouriteExportFilter, DefaultExt = "m3u8",
-            FileName = "StreamSift Favourites.m3u8", InitialDirectory = PlaylistsAndFavouritesFolder
+            Title = "Export Favourites",
+            Filter = onlyPodcasts ? opmlFilter : podcasts.Length == 0 ? FavouriteExportFilter : FavouriteExportFilter + "|" + opmlFilter,
+            FileName = onlyPodcasts ? PodcastOpml.Filename : "StreamSift Favourites.m3u8",
+            InitialDirectory = PlaylistsAndFavouritesFolder
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (PodcastOpml.IsFile(dialog.FileName))
+        {
+            FavouriteStore.WriteFile(dialog.FileName, PodcastOpml.Export(podcasts));
+            SetStatus("Podcast subscriptions exported.");
+            return;
+        }
         FavouriteStore.WriteFile(dialog.FileName, FavouritePlaylist.Export(favourites.Items));
         SetStatus("Favourites exported.");
     });

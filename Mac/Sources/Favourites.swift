@@ -18,7 +18,7 @@ enum FavouriteError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .full: return "Favourites is full."
-        case .invalidPlaylist: return "Choose a UTF-8 M3U, M3U8 or PLS playlist with station or file addresses."
+        case .invalidPlaylist: return "Choose an M3U, M3U8 or PLS playlist, or an OPML file with podcast feeds."
         case .unreadableLibrary: return "The existing favourites library could not be read."
         }
     }
@@ -63,7 +63,11 @@ enum Favourites {
     private static let maxBytes = 2 * 1024 * 1024
 
     static func canSave(_ station: Station) -> Bool {
-        station.isHls != true && station.isVideo != true && station.format.uppercased() != "HLS" &&
+        if station.format == "Podcast feed" {
+            return station.url == station.foundOn && station.url.hasPrefix("https://") &&
+                LastResults.safeText(station.name, limit: 512) && StreamPreview.address(station) != nil
+        }
+        return station.isHls != true && station.isVideo != true && station.format.uppercased() != "HLS" &&
             LastResults.safeText(station.name, limit: 512) && LastResults.safeText(station.format, limit: 32) &&
             LastResults.stableAddress(station.url) &&
             URL(string: station.url)?.pathExtension.lowercased() != "m3u8"
@@ -166,19 +170,22 @@ enum Favourites {
     }
 
     static func random(in stations: [Station], avoiding last: String?) -> Station? {
-        let alternatives = stations.filter { $0.url != last }
-        return (alternatives.isEmpty ? stations : alternatives).randomElement()
+        let playable = stations.filter { $0.format != "Podcast feed" }
+        let alternatives = playable.filter { $0.url != last }
+        return (alternatives.isEmpty ? playable : alternatives).randomElement()
     }
 
     static func importPlaylist(_ url: URL) throws -> FavouriteImport {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
-        let data = try convert(["--import-favourites"], input: input)
+        let command = url.pathExtension.lowercased() == "opml" ? "--import-opml" : "--import-favourites"
+        let data = try convert([command], input: input)
         return try JSONDecoder().decode(FavouriteImport.self, from: data)
     }
 
     static func exportPlaylist(_ stations: [Station], to url: URL) throws {
-        let playlist = try convert(["--export-favourites"], encoding: stations)
+        let command = url.pathExtension.lowercased() == "opml" ? "--export-opml" : "--export-favourites"
+        let playlist = try convert([command], encoding: stations)
         try playlist.write(to: url, options: .atomic)
     }
 

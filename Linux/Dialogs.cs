@@ -405,15 +405,16 @@ internal static class Files
     }
 
     internal static Gio.ListStore PlaylistFilters(bool includeM3u) => includeM3u
-        ? Filters(("M3U8 playlists (*.m3u8)", "*.m3u8"), ("M3U playlists (*.m3u)", "*.m3u"))
+        ? Filters(("M3U8 playlists (*.m3u8)", "*.m3u8"), ("M3U playlists (*.m3u)", "*.m3u"),
+            ("Podcast subscriptions (*.opml)", "*.opml"))
         : Filters(("M3U playlist (*.m3u8)", "*.m3u8"));
 
     internal static Gio.ListStore FavouriteImportFilters()
     {
         var store = Gio.ListStore.New(Gtk.FileFilter.GetGType());
         var filter = Gtk.FileFilter.New();
-        filter.SetName("Playlists (*.m3u, *.m3u8, *.pls)");
-        foreach (string pattern in new[] { "*.[mM]3[uU]", "*.[mM]3[uU]8", "*.[pP][lL][sS]" }) filter.AddPattern(pattern);
+        filter.SetName("Playlists and podcasts (*.m3u, *.m3u8, *.pls, *.opml)");
+        foreach (string pattern in new[] { "*.[mM]3[uU]", "*.[mM]3[uU]8", "*.[pP][lL][sS]", "*.[oO][pP][mM][lL]" }) filter.AddPattern(pattern);
         store.Append(filter);
         return store;
     }

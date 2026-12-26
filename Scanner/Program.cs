@@ -245,13 +245,20 @@ if (args is ["--sync-favourites", var folder])
     return 0;
 }
 
-if (args is ["--import-favourites"] or ["--export-favourites"])
+if (args is ["--import-favourites"] or ["--export-favourites"] or ["--import-opml"] or ["--export-opml"])
 {
     try
     {
         using var playlistInput = Console.OpenStandardInput();
         using var playlistOutput = Console.OpenStandardOutput();
-        if (args[0] == "--import-favourites")
+        if (args[0] == "--import-opml")
+        {
+            var imported = await PodcastOpml.ReadAsync(playlistInput);
+            var reply = new FavouriteReply(imported.Shows.Select(PodcastOpml.AsFavourite).Select(ScannerRow).ToArray(),
+                imported.Duplicates + imported.Invalid, false);
+            await JsonSerializer.SerializeAsync(playlistOutput, reply, ScannerJson.Default.FavouriteReply);
+        }
+        else if (args[0] == "--import-favourites")
         {
             var imported = await FavouritePlaylist.ReadAsync(playlistInput);
             var reply = new FavouriteReply(imported.Stations.Select(ScannerRow).ToArray(), imported.Skipped,
@@ -263,7 +270,8 @@ if (args is ["--import-favourites"] or ["--export-favourites"])
             var data = await FavouritePlaylist.ReadDocumentAsync(playlistInput);
             var entries = JsonSerializer.Deserialize(data, ScannerJson.Default.StationArray) ??
                 throw new InvalidDataException("No favourites were supplied.");
-            await playlistOutput.WriteAsync(FavouritePlaylist.Export(entries));
+            await playlistOutput.WriteAsync(args[0] == "--export-opml"
+                ? PodcastOpml.Export(PodcastOpml.FromFavourites(entries)) : FavouritePlaylist.Export(entries));
         }
         return 0;
     }

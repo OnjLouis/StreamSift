@@ -91,6 +91,38 @@ if (args.Length > 0)
 }
 
 int checks = SharedFavouritesChecks.Run();
+using (var opml = new MemoryStream(Encoding.UTF8.GetBytes("""
+    <opml version="2.0"><body><outline text="News">
+      <outline type="rss" text="A &amp; B — 日本語" xmlUrl="https://example.com/one.xml"/>
+      <outline title="Duplicate" xmlUrl="https://EXAMPLE.com/one.xml"/>
+      <outline type="atom" title="Second" xmlUrl="https://example.com/two.xml"/>
+      <outline text="Private" xmlUrl="https://127.0.0.1/secret"/>
+      <outline text="Secret" xmlUrl="https://example.com/feed?token=hidden"/>
+    </outline></body></opml>
+    """)))
+{
+    var imported = await PodcastOpml.ReadAsync(opml);
+    Require(imported.Shows.Length == 2 && imported.Duplicates == 1 && imported.Invalid == 2 &&
+        imported.Shows[0].Title == "A & B — 日本語", "Nested OPML imports public feeds and counts rejected entries.");
+    var existing = imported.Shows[0] with { Title = "My saved title" };
+    var merged = imported.Merge([existing], 256);
+    Require(merged.Shows.Length == 2 && merged.Shows[0] == existing && merged.Added == 1 &&
+        merged.Duplicates == 2, "OPML preserves existing subscriptions and skips duplicates.");
+    using var exported = new MemoryStream(PodcastOpml.Export(merged.Shows));
+    Require((await PodcastOpml.ReadAsync(exported)).Shows.SequenceEqual(merged.Shows),
+        "OPML round trip preserves order, escaped text and Unicode.");
+    Require(imported.Merge([existing], 1).OverLimit == 1, "OPML respects the subscription limit.");
+    foreach (string bad in new[] { "<opml><body>", "<rss/>", "<!DOCTYPE opml><opml><body/></opml>" })
+    {
+        try
+        {
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(bad));
+            await PodcastOpml.ReadAsync(input);
+            throw new Exception("Accepted invalid OPML.");
+        }
+        catch (InvalidDataException) { checks++; }
+    }
+}
 Require(SearchSequence.CanSearchStation("#ThePlaylist") && SearchSequence.CanSearchStation("#StroongeCast") &&
     SearchSequence.CanSearchStation("#The_Playlist") && !SearchSequence.CanSearchStation("#") &&
     SearchSequence.StationText("#StroongeCast") == "StroongeCast" &&

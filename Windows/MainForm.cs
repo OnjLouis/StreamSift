@@ -1011,6 +1011,11 @@ internal sealed partial class MainForm : AppearanceForm
     private void Play(Station[] selection, bool random = false)
     {
         if (selection.Length == 0) return;
+        if (selection is [var feed] && PodcastOpml.IsFeed(feed))
+        {
+            _ = FindAsync(newInput: feed.Url.AbsoluteUri, selectedPodcast: new(feed.Name, null, feed.Url));
+            return;
+        }
         if (selection is [var station] && FmdxReceiver.FromStation(station) is { } receiver)
         {
             PlayFmReceiver(this, receiver, _ => { });

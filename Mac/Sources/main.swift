@@ -1068,6 +1068,11 @@ import UniformTypeIdentifiers
 
     private func play(_ selection: [Station], random: Bool = false) {
         guard let first = selection.first, window.attachedSheet == nil else { return }
+        if selection.count == 1, first.format == "Podcast feed" {
+            startSearch(mode: .passive, newInput: first.url,
+                        podcast: PodcastShow(title: first.name, publisher: nil, feed: first.url))
+            return
+        }
         if selection.count == 1, let receiver = FMReceiver.from(first) {
             startFMPlayback(receiver)
             return
@@ -1864,7 +1869,7 @@ extension StreamSiftApp {
         let panel = NSOpenPanel()
         panel.title = "Import Favourites"
         panel.directoryURL = playlistsAndFavouritesFolder
-        panel.allowedContentTypes = ["m3u", "m3u8", "pls"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
+        panel.allowedContentTypes = ["m3u", "m3u8", "pls", "opml"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             transferringFavourites = true
@@ -1874,11 +1879,15 @@ extension StreamSiftApp {
                     self.transferringFavourites = false
                     do {
                         let list = try converted.get()
-                        let key = list.isStreamSiftExport ? "" : Favourites.playlistKey(for: url)
+                        let podcasts = url.pathExtension.lowercased() == "opml"
+                        let key = podcasts ? "Podcasts" : list.isStreamSiftExport ? "" : Favourites.playlistKey(for: url)
                         let updated = Favourites.adding(list.stations, to: self.favouriteGroups, key: key,
-                                                       skipExisting: list.isStreamSiftExport)
+                                                       skipExisting: podcasts || list.isStreamSiftExport)
                         if updated.added > 0 { try self.saveFavourites(updated.groups) }
-                        self.setStatus(list.summary(added: updated.added))
+                        if podcasts {
+                            let missed = list.skipped + list.stations.count - updated.added
+                            self.setStatus("Added \(updated.added) podcast subscriptions. Skipped \(missed) entries.")
+                        } else { self.setStatus(list.summary(added: updated.added)) }
                     } catch { self.showMessage("Import Favourites", error.localizedDescription) }
                 }
             }
@@ -1890,8 +1899,11 @@ extension StreamSiftApp {
         let panel = NSSavePanel()
         panel.title = "Export Favourites"
         panel.directoryURL = playlistsAndFavouritesFolder
-        panel.nameFieldStringValue = "StreamSift Favourites.m3u8"
-        panel.allowedContentTypes = [UTType(filenameExtension: "m3u8")].compactMap { $0 }
+        let feeds = favourites.filter { $0.format == "Podcast feed" }
+        let onlyPodcasts = feeds.count == favourites.count
+        panel.nameFieldStringValue = onlyPodcasts ? "StreamSift Podcasts.opml" : "StreamSift Favourites.m3u8"
+        let types = onlyPodcasts ? ["opml"] : feeds.isEmpty ? ["m3u8"] : ["m3u8", "opml"]
+        panel.allowedContentTypes = types.compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             transferringFavourites = true
@@ -1901,7 +1913,8 @@ extension StreamSiftApp {
                 DispatchQueue.main.async {
                     self.transferringFavourites = false
                     switch written {
-                    case .success: self.setStatus("Favourites exported.")
+                    case .success: self.setStatus(url.pathExtension.lowercased() == "opml" ?
+                                                  "Podcast subscriptions exported." : "Favourites exported.")
                     case .failure(let error): self.showMessage("Export Favourites", error.localizedDescription)
                     }
                 }
