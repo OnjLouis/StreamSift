@@ -20,7 +20,7 @@ namespace StreamSift.Mobile;
 [IntentFilter(new[] { MainActivity.MediaPlayFromSearch }, Categories = new[] { Intent.CategoryDefault })]
 [IntentFilter(new[] { Intent.ActionSend }, Categories = new[] { Intent.CategoryDefault },
     DataMimeTypes = new[] { "audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl",
-        "application/vnd.apple.mpegurl", "audio/x-scpls" })]
+        "application/vnd.apple.mpegurl", "audio/x-scpls", "text/x-opml", "application/x-opml+xml", "application/opml+xml" })]
 public sealed partial class MainActivity : Activity
 {
     internal const string MediaPlayFromSearch = "android.media.action.MEDIA_PLAY_FROM_SEARCH";

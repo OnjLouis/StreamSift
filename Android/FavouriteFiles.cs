@@ -96,10 +96,13 @@ internal sealed class FavouriteFiles(Context context)
                     settings.Edit()!.PutString(BackupDeviceKey, device)!.Apply();
                 }
                 backups = folder.Folder("Android " + device, backups);
-                folder.Write(backups, SessionStore.FavouriteBackupName(), snapshot.Contents);
-                foreach (var old in folder.Children(backups).Where(item => !item.IsFolder &&
+                var snapshots = folder.Children(backups).Where(item => !item.IsFolder &&
                     SessionStore.IsFavouriteBackupName(item.Name)).OrderByDescending(item => item.Name, StringComparer.Ordinal)
-                    .Skip(SessionStore.FavouriteBackupLimit))
+                    .ToArray();
+                bool unchanged = snapshots.FirstOrDefault() is { } latest &&
+                    MatchesBackup(folder, latest, snapshot.Contents);
+                if (!unchanged) folder.Write(backups, SessionStore.FavouriteBackupName(), snapshot.Contents);
+                foreach (var old in snapshots.Skip(unchanged ? SessionStore.FavouriteBackupLimit : SessionStore.FavouriteBackupLimit - 1))
                     folder.Delete(old);
             }
             catch (Exception error) when (IsFileError(error))
@@ -107,6 +110,20 @@ internal sealed class FavouriteFiles(Context context)
                 settings.Edit()!.PutBoolean("BackupFailed", true)!.Apply();
             }
         }
+    }
+
+    private static bool MatchesBackup(FavouriteDocumentTree folder, FavouriteDocumentTree.Entry latest, byte[] contents)
+    {
+        using var input = folder.Open(latest);
+        var buffer = new byte[8192];
+        int offset = 0;
+        while (offset < contents.Length)
+        {
+            int count = input.Read(buffer, 0, Math.Min(buffer.Length, contents.Length - offset));
+            if (count == 0 || !buffer.AsSpan(0, count).SequenceEqual(contents.AsSpan(offset, count))) return false;
+            offset += count;
+        }
+        return input.ReadByte() == -1;
     }
 
     internal bool TakeBackupFailure()
@@ -175,7 +192,7 @@ public sealed partial class MainActivity
             var files = await Task.Run(() => tree.Children(tree.Folder("Import")));
             int skipped = 0;
             foreach (var file in files.Where(item => !item.IsFolder &&
-                Path.GetExtension(item.Name).ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls")
+                Path.GetExtension(item.Name).ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls" or ".opml")
                 .OrderByDescending(item => item.Modified).Take(32))
             {
                 string receipt = FilesPreferences.ImportReceipt(location, file.Id);
@@ -187,11 +204,14 @@ public sealed partial class MainActivity
                         await using var input = tree.Open(file);
                         byte[] data = await FavouritePlaylist.ReadDocumentAsync(input);
                         string hash = Convert.ToHexString(SHA256.HashData(data));
-                        return (hash, hash == previous ? null : FavouritePlaylist.Parse(data));
+                        return (hash, hash == previous ? null : data);
                     });
                     if (IsDestroyed) return;
                     if (playlist == null) continue;
-                    FavouriteImporter.Import(playlist, file.Name, announceInitial: true);
+                    if (PodcastOpml.IsFile(file.Name))
+                        Announce(playback.Store.ImportSubscriptions(PodcastOpml.Parse(playlist)));
+                    else
+                        FavouriteImporter.Import(FavouritePlaylist.Parse(playlist), file.Name, announceInitial: true);
                     FilesPreferences.RememberImport(receipt, digest);
                 }
                 catch (Exception error) when (FavouriteFiles.IsFileError(error)) { skipped++; }

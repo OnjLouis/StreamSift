@@ -18,7 +18,7 @@ public sealed record FavouriteImport(Station[] Stations, int Skipped)
 public static class FavouritePlaylist
 {
     public const int MaxEntries = 512;
-    private const int MaxBytes = 2 * 1024 * 1024;
+    internal const int MaxBytes = 2 * 1024 * 1024;
     private const string FormatComment = "#STREAMSIFT-FORMAT:";
     private const string ExportComment = "#STREAMSIFT-FAVOURITES:1";
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -57,7 +57,7 @@ public static class FavouritePlaylist
 
     public static bool CanSave(Station? station, bool httpsOnly = false) =>
         station is { IsVideo: false, IsHls: false } && SafeText(station.Name, 512) && SafeText(station.Format, 32) &&
-        !station.Format.Equals("HLS", StringComparison.OrdinalIgnoreCase) &&
+        station.Format != PodcastOpml.FeedFormat && !station.Format.Equals("HLS", StringComparison.OrdinalIgnoreCase) &&
         StableAddress(station.Url, httpsOnly) &&
         !station.Url.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
 

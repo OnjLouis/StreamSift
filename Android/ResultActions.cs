@@ -13,6 +13,7 @@ namespace StreamSift.Mobile;
 public sealed partial class MainActivity
 {
     private const int ImportFavouritesDocument = 602, ExportFavouritesDocument = 603;
+    private const int ExportPodcastDocument = 604;
 #if !STREAMSIFT_GOOGLE_PLAY
     private const int SaveDocument = 601;
     private string? pendingFile;
@@ -193,10 +194,10 @@ public sealed partial class MainActivity
             if (resultCode == Result.Ok) await UseFavouriteFolder(requestCode, data);
             return;
         }
-        if (requestCode is ImportFavouritesDocument or ExportFavouritesDocument)
+        if (requestCode is ImportFavouritesDocument or ExportFavouritesDocument or ExportPodcastDocument)
         {
             if (resultCode == Result.Ok && data?.Data is { } document)
-                await TransferFavourites(document, requestCode == ExportFavouritesDocument);
+                await TransferFavourites(document, requestCode != ImportFavouritesDocument, requestCode == ExportPodcastDocument);
             return;
         }
 #if !STREAMSIFT_GOOGLE_PLAY
@@ -224,13 +225,27 @@ public sealed partial class MainActivity
 
     private void ChooseFavouriteDocument(bool export)
     {
+        if (export && playback.Store.ReadSubscriptions().Length != 0)
+        {
+            if (playback.Store.ReadFavourites().Length == 0) PickFavouriteDocument(true, podcasts: true);
+            else new AlertDialog.Builder(this).SetTitle("Export Favourites")!
+                .SetItems(["Favourites (.m3u8)", "Podcast subscriptions (.opml)"],
+                    (_, args) => PickFavouriteDocument(true, podcasts: args.Which == 1))!
+                .SetNegativeButton("Cancel", (_, _) => { })!.Show();
+            return;
+        }
+        PickFavouriteDocument(export, podcasts: false);
+    }
+
+    private void PickFavouriteDocument(bool export, bool podcasts)
+    {
         using var intent = new Intent(export ? Intent.ActionCreateDocument : Intent.ActionOpenDocument);
         intent.AddCategory(Intent.CategoryOpenable);
         // Match the provider's type for this extension so it preserves the filename.
         var playlistType = Android.Webkit.MimeTypeMap.Singleton?.GetMimeTypeFromExtension("m3u8") ?? "application/octet-stream";
-        intent.SetType(export ? playlistType : "*/*");
-        if (export) intent.PutExtra(Intent.ExtraTitle, SessionStore.FavouritesExportFilename);
-        try { StartActivityForResult(intent, export ? ExportFavouritesDocument : ImportFavouritesDocument); }
+        intent.SetType(podcasts ? "application/octet-stream" : export ? playlistType : "*/*");
+        if (export) intent.PutExtra(Intent.ExtraTitle, podcasts ? PodcastOpml.Filename : SessionStore.FavouritesExportFilename);
+        try { StartActivityForResult(intent, podcasts ? ExportPodcastDocument : export ? ExportFavouritesDocument : ImportFavouritesDocument); }
         catch (ActivityNotFoundException) { ReportFavouriteTransfer("The file picker is unavailable."); }
     }
 
@@ -247,39 +262,48 @@ public sealed partial class MainActivity
         }
         catch (Java.Lang.Exception) { }
         var segment = document.LastPathSegment;
-        return Path.GetExtension(segment)?.ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls" ? segment : null;
+        return Path.GetExtension(segment)?.ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls" or ".opml" ? segment : null;
     }
 
     private void OfferSharedFavouritePlaylist(Intent intent)
     {
-        if (intent.Type is not ("audio/x-mpegurl" or "audio/mpegurl" or "application/x-mpegurl"
+        bool podcasts = intent.Type is "text/x-opml" or "application/x-opml+xml" or "application/opml+xml";
+        if (!podcasts && intent.Type is not ("audio/x-mpegurl" or "audio/mpegurl" or "application/x-mpegurl"
             or "application/vnd.apple.mpegurl" or "audio/x-scpls")) return;
         var shared = OperatingSystem.IsAndroidVersionAtLeast(33)
             ? intent.GetParcelableExtra(Intent.ExtraStream, Java.Lang.Class.FromType(typeof(Android.Net.Uri))) as Android.Net.Uri
             : intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
         if (shared?.Scheme != "content") return;
-        new AlertDialog.Builder(this).SetTitle("Import Favourites")!
-            .SetMessage("Add the entries in this playlist to Favourites?")!
+        new AlertDialog.Builder(this).SetTitle(podcasts ? "Import Podcasts" : "Import Favourites")!
+            .SetMessage(podcasts ? "Add these feeds to your podcast subscriptions?" : "Add the entries in this playlist to Favourites?")!
             .SetNegativeButton("Cancel", (_, _) => { })!
-            .SetPositiveButton("Import", (_, _) => _ = TransferFavourites(shared, export: false))!.Show();
+            .SetPositiveButton("Import", (_, _) => _ = TransferFavourites(shared, export: false, podcasts))!.Show();
     }
 
-    private async Task TransferFavourites(Android.Net.Uri document, bool export)
+    private async Task TransferFavourites(Android.Net.Uri document, bool export, bool podcasts = false)
     {
         try
         {
             if (export)
             {
-                byte[] playlist = FavouritePlaylist.Export(playback.Store.ReadFavourites());
+                byte[] playlist = podcasts ? PodcastOpml.Export(playback.Store.ReadSubscriptions()) :
+                    FavouritePlaylist.Export(playback.Store.ReadFavourites());
                 await using (var output = ContentResolver!.OpenOutputStream(document, "wt") ?? throw new IOException())
                     await output.WriteAsync(playlist);
-                ReportFavouriteTransfer("Favourites exported.");
+                ReportFavouriteTransfer(podcasts ? "Podcast subscriptions exported." : "Favourites exported.");
                 return;
             }
 
             await using var input = ContentResolver!.OpenInputStream(document) ?? throw new IOException();
+            var name = FavouriteDocumentName(document);
+            if (podcasts || PodcastOpml.IsFile(name))
+            {
+                var feeds = await PodcastOpml.ReadAsync(input);
+                if (!IsDestroyed) ShowFavouriteImportReport("Import Podcasts", playback.Store.ImportSubscriptions(feeds));
+                return;
+            }
             var list = await FavouritePlaylist.ReadAsync(input);
-            if (!IsDestroyed) ShowFavouriteImportReport("Import Favourites", FavouriteImporter.Import(list, FavouriteDocumentName(document)));
+            if (!IsDestroyed) ShowFavouriteImportReport("Import Favourites", FavouriteImporter.Import(list, name));
         }
         catch (InvalidDataException error) { ShowFavouriteImportReport("Import Favourites", error.Message); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Java.Lang.Exception)

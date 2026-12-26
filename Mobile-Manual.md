@@ -59,6 +59,10 @@ Choose **Edit** to expand the groups and select items. Activate a group heading 
 
 Use **Favourites Actions** to import M3U, M3U8 or PLS, or export **StreamSift Favourites.m3u8**. The export includes all groups as one list. StreamSift adds supported HTTPS entries immediately and looks for verified HTTPS replacements for legacy HTTP links in the background. Choose **Import Results** for progress and reasons why entries were skipped. Deleting favourites cancels pending checks.
 
+Use the same import command for an OPML file from another podcast app. StreamSift adds public HTTPS feeds under **Searches and Podcasts → Podcasts**, keeps your existing subscriptions and reports skipped feeds. You can also put an OPML file in the **Import** folder. Use **Export Favourites** to save **StreamSift Podcasts.opml**. On Android, select the podcast format when both kinds of export are available. On iPhone and iPad, the file picker saves both lists together when you have favourites and subscriptions.
+
+On Apple Watch and Apple TV, enter a public HTTPS address ending in .opml in Search. Select a feed to see available episodes. The imported list is saved on that device and appears when you reopen Search.
+
 Reimporting a StreamSift export adds only addresses missing from all your groups to **Saved in StreamSift**. Named playlist imports keep their own membership. An address can appear in more than one group, with duplicates skipped within each group.
 
 To share favourites between devices, go to **Settings → Playlists and Favourites → Choose Playlists and Favourites Folder** and select the same synced folder on each device. After an edit, choose **Sync Favourites Now** on that device. Once the file provider has transferred the changes, do the same on the other device. The first sync combines the libraries. Later syncs ask before merging edits made on both devices. Automatic backups and playlist import folders are described under each device below.

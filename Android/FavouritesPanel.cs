@@ -132,7 +132,7 @@ public sealed partial class MainActivity
                 choices.Add(("Import Playlists", () => owner.ChooseFavouriteDocument(export: false)));
                 choices.Add(("Import Results", () =>
                     owner.ShowFavouriteImportReport("Import Results", owner.FavouriteImporter.RecentReports)));
-                if (entries.Length != 0)
+                if (entries.Length != 0 || Store.ReadSubscriptions().Length != 0)
                     choices.Add(("Export Favourites", () => owner.ChooseFavouriteDocument(export: true)));
                 choices.Add(("Restore Favourites Backup", owner.ChooseFavouriteBackup));
                 ShowActions("Favourites Actions", choices);

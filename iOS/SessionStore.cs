@@ -76,7 +76,7 @@ internal sealed class SessionStore(string directory)
     private const string TrackPositionsFile = "TrackPositions.json";
     private const string PlayedPodcastsFile = "PlayedPodcasts.json";
     private const string SubscriptionsFile = "PodcastSubscriptions.json";
-    private const int MaxSubscriptions = 256, MaxSubscriptionBytes = 768 * 1024;
+    private const int MaxSubscriptions = PodcastOpml.MaxSubscriptions, MaxSubscriptionBytes = 768 * 1024;
     private const int MaxTrackPositions = 100, MaxTrackPositionBytes = 16 * 1024;
     private const double MinimumTrackPosition = 1;
     private TrackPositionEntry[]? trackPositions;
@@ -88,21 +88,22 @@ internal sealed class SessionStore(string directory)
     private bool favouriteLibraryUnreadable;
     internal event Action? FavouritesChanged;
 
-    internal static bool CanSubscribe(PodcastShow? show) => show != null &&
-        SafeText(show.Title, 512) && (show.Publisher == null || SafeText(show.Publisher, 256)) &&
-        SafePodcastFeed(show.Feed);
+    internal static bool CanSubscribe(PodcastShow? show) => PodcastOpml.CanSubscribe(show);
 
     private static bool SafePodcastFeed(Uri? address) =>
-        address is { IsAbsoluteUri: true, Scheme: "https" } && address.AbsoluteUri.Length <= 2048 &&
-        address.Fragment.Length == 0 && SafeFeedQuery(address.Query) &&
-        PublicNetwork.TryUrl(address.AbsoluteUri, null, out _);
+        address != null && CanSubscribe(new("Podcast", null, address));
 
-    private static bool SafeFeedQuery(string query)
+    internal string ImportSubscriptions(PodcastImport imported)
     {
-        if (query.Length == 0) return true;
-        var fields = query[1..].Split('=', 2);
-        return fields is ["feed" or "xml_feed", { Length: > 0 and <= 128 } value] &&
-            value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+        var saved = Read(SubscriptionsFile, MaxSubscriptionBytes, SessionJson.Default.PodcastShowArray);
+        if (saved == null && File.Exists(Path.Combine(directory, SubscriptionsFile)) ||
+            saved != null && (saved.Length > MaxSubscriptions || saved.Any(show => !CanSubscribe(show))))
+            throw new InvalidDataException("The existing subscriptions could not be read.");
+        var merged = imported.Merge(saved ?? [], MaxSubscriptions);
+        if (merged.Added > 0 && !Write(SubscriptionsFile, merged.Shows,
+            MaxSubscriptionBytes, SessionJson.Default.PodcastShowArray))
+            throw new IOException("Could not save podcast subscriptions.");
+        return merged.Summary;
     }
 
     internal PodcastShow[] ReadSubscriptions() =>
@@ -362,11 +363,11 @@ internal sealed class SessionStore(string directory)
             var snapshots = Directory.EnumerateFiles(folder, $"{FavouriteBackupPrefix}*.json")
                 .Where(path => IsFavouriteBackupName(Path.GetFileName(path)))
                 .OrderByDescending(path => path, StringComparer.Ordinal).ToArray();
-            if (snapshots.FirstOrDefault() is { } latest && new FileInfo(latest).Length == data.Length &&
-                File.ReadAllBytes(latest).AsSpan().SequenceEqual(data)) return true;
+            bool unchanged = snapshots.FirstOrDefault() is { } latest && new FileInfo(latest).Length == data.Length &&
+                File.ReadAllBytes(latest).AsSpan().SequenceEqual(data);
 
-            if (!WriteAtomic(Path.Combine(folder, FavouriteBackupName()), data)) return false;
-            foreach (var old in snapshots.Skip(FavouriteBackupLimit - 1))
+            if (!unchanged && !WriteAtomic(Path.Combine(folder, FavouriteBackupName()), data)) return false;
+            foreach (var old in snapshots.Skip(unchanged ? FavouriteBackupLimit : FavouriteBackupLimit - 1))
             {
                 try { File.Delete(old); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }

@@ -81,7 +81,25 @@ internal static class MobileFavouriteChecks
                 store.ReadFavouriteGroups().Any(group =>
                     group.Key == "Remote Playlist" && group.Stations.Single().Url == next.Url),
                 "Pulling favourites preserves a local-only address and its playlist.");
-            return 20;
+            var feed = new PodcastShow("Existing", null, new Uri("https://example.com/feed"));
+            var other = new PodcastShow("Another", null, new Uri("https://example.com/another"));
+            Check(store.UpdateSubscription(feed, true), "The original podcast can be saved.");
+            var imported = new PodcastImport([feed with { Title = "Replacement" }, other], 0, 0);
+            store.ImportSubscriptions(imported);
+            Check(new SessionStore(root).ReadSubscriptions().SequenceEqual([other, feed]),
+                "Import adds feeds without replacing existing titles.");
+            Check(store.ImportSubscriptions(imported).Contains("Added 0") && store.ReadSubscriptions().Length == 2,
+                "Reimport is idempotent.");
+            var subscriptions = Path.Combine(root, "PodcastSubscriptions.json");
+            File.WriteAllText(subscriptions, "{invalid");
+            try
+            {
+                store.ImportSubscriptions(imported);
+                throw new Exception("Overwrote an unreadable podcast library.");
+            }
+            catch (InvalidDataException) { }
+            Check(File.ReadAllText(subscriptions) == "{invalid", "Damaged subscriptions are preserved.");
+            return 24;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
