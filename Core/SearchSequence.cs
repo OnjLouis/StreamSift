@@ -15,6 +15,8 @@ public sealed class SearchSequence(HttpClient client, string? cacheDirectory = n
         if (first == SearchMethod.Passive && LocalMedia.TryInput(input, out var local))
             return LocalMedia.FindAsync(local, cancel);
         if (!PublicNetwork.TryInput(input, out var address)) throw new ArgumentException("Invalid public address.");
+        // Never send a shared folder link to a fallback directory or browser.
+        if (DropboxFolder.Matches(address) || GoogleDrive.Matches(address)) { first = SearchMethod.Passive; fallback = false; }
         var plain = ImplicitHttpAlternative(input, address);
         return RunAsync(first, fallback, (method, token) => RunMethod(address, plain, method, token, verified), cancel, starting, allowBrowser);
     }

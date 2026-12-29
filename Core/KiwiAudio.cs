@@ -127,6 +127,10 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             throw new InvalidDataException("This is not a public KiwiSDR address.");
         using var client = PublicNetwork.CreateClient();
         bool isUber = receiver.Network == SdrDirectory.Uber, isPhantom = receiver.Network == SdrDirectory.Phantom;
+        bool isWeb888 = receiver.Network == SdrDirectory.Web888;
+        if (isWeb888 && !(await SdrDirectory.Web888Directory.GetAsync(client, token).ConfigureAwait(false))
+            .Any(entry => entry.Address == address))
+            throw new InvalidDataException("This Web-888 is no longer publicly listed.");
         KiwiBand currentBand;
         Uri target;
         if (isUber || isPhantom)
@@ -137,7 +141,10 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             currentBand = entries.FirstOrDefault(row => row.Address == address)?.Kiwi ??
                 throw new InvalidDataException("This receiver is no longer listed for public listening.");
             if (isUber)
-                target = await UberAudio.RequestListeningAsync(client, address, currentBand.Start, token).ConfigureAwait(false);
+            {
+                var (frequency, mode) = TuningMemory.Read(currentBand, UberAudio.Modes) ?? (currentBand.Start, KiwiMode.AM);
+                target = await UberAudio.RequestListeningAsync(client, address, frequency, mode, token).ConfigureAwait(false);
+            }
             else
             {
                 var statusUrl = new Uri(address, "status");
@@ -169,7 +176,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
                 address = new Uri(redirected, "/");
             }
             else status = await FmdxCatalogue.ReadDocumentAsync(response, "text/plain", token).ConfigureAwait(false);
-            currentBand = ReadStatus(Encoding.UTF8.GetString(status));
+            currentBand = ReadStatus(Encoding.UTF8.GetString(status), isWeb888);
             target = new Uri(address, $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}/SND");
         }
         var socket = new UriBuilder(target)
@@ -220,7 +227,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
              original.Scheme == "http" && target.Scheme == "https" && target.Port == 443);
     }
 
-    internal static KiwiBand ReadStatus(string text)
+    internal static KiwiBand ReadStatus(string text, bool web888 = false)
     {
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in text.Split('\n'))
@@ -228,8 +235,12 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             int equals = line.IndexOf('=');
             if (equals > 0) fields.TryAdd(line[..equals], line[(equals + 1)..].Trim());
         }
+        // Web-888 publishes the external channel capacity as tdoa_ch on older firmware.
+        var channelKey = web888 && !fields.ContainsKey("ext_api") &&
+            fields.GetValueOrDefault("sw_version")?.StartsWith("Web888_", StringComparison.Ordinal) == true
+            ? "tdoa_ch" : "ext_api";
         if (fields.GetValueOrDefault("status") != "active" || fields.GetValueOrDefault("offline") != "no" ||
-            !int.TryParse(fields.GetValueOrDefault("ext_api"), out int api) || api <= 0)
+            !int.TryParse(fields.GetValueOrDefault(channelKey), out int api) || api <= 0)
             throw new InvalidDataException("This KiwiSDR does not currently offer public app playback.");
         if (int.TryParse(fields.GetValueOrDefault("users"), out int users) &&
             int.TryParse(fields.GetValueOrDefault("users_max"), out int available) && users >= available)
@@ -420,12 +431,15 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
 
     private async Task BeginTuningAsync(CancellationToken token)
     {
+        var restore = TuningMemory.Read(band, SessionModes);
         var saved = Volatile.Read(ref lastTuning);
-        if (saved != null && saved.Receiver == receiverAddress && band.Contains(saved.Frequency) && SessionModes.Contains(saved.Mode))
+        if (saved != null && saved.Receiver == receiverAddress && restore == (saved.Frequency, saved.Mode))
         {
             var filter = saved.Passband is { } passband && passband.IsValid(CutoffLimitHz) ? passband : null;
             await SendTuningAsync(saved.Frequency, saved.Mode, saved.Narrow, token, filter, remember: false).ConfigureAwait(false);
         }
+        else if (restore is { } dial)
+            await SendTuningAsync(dial.Frequency, dial.Mode, false, token, remember: false).ConfigureAwait(false);
         else await SendTuningAsync(band.Start, KiwiMode.AM, false, token, remember: false).ConfigureAwait(false);
         configured = true;
     }
@@ -473,7 +487,11 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             mode = nextMode;
             NarrowBandwidth = useNarrow;
             customPassband = nextPassband;
-            if (remember) Volatile.Write(ref lastTuning, new(receiverAddress, mhz, nextMode, useNarrow, nextPassband));
+            if (remember)
+            {
+                Volatile.Write(ref lastTuning, new(receiverAddress, mhz, nextMode, useNarrow, nextPassband));
+                if (frequency.HasValue || selectedMode.HasValue) TuningMemory.Save(mhz, nextMode);
+            }
         }
         finally { sends.Release(); }
     }
@@ -485,3 +503,46 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
     }
 }
 #endif
+
+internal static class TuningMemory
+{
+    internal static string Folder { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamSift", "Tunings");
+
+    // The first command on a new connection uses the last deliberate dial change.
+    // Receiver URLs and receiver-specific filters never go into the shared preset.
+    internal static (decimal Frequency, KiwiMode Mode)? Read(KiwiBand band, IReadOnlyList<KiwiMode> modes)
+    {
+        try
+        {
+            var path = Path.Combine(Folder, "LastDial");
+            if (!File.Exists(path) || new FileInfo(path).Length > 64) return null;
+            var parts = File.ReadAllText(path).Split(' ');
+            if (parts.Length == 2 && int.TryParse(parts[0], out int hz) && hz > 0 &&
+                band.Contains(hz / 1000000m) && Enum.TryParse<KiwiMode>(parts[1], out var mode))
+            {
+                if (mode == KiwiMode.NFM && modes.Contains(KiwiMode.NBFM)) mode = KiwiMode.NBFM;
+                else if (mode == KiwiMode.NBFM && modes.Contains(KiwiMode.NFM)) mode = KiwiMode.NFM;
+                if (modes.Contains(mode)) return (hz / 1000000m, mode);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    internal static void Save(decimal mhz, KiwiMode mode)
+    {
+        var path = Path.Combine(Folder, "LastDial");
+        var temp = path + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(temp, FormattableString.Invariant($"{mhz * 1000000:0} {mode}"));
+            File.Move(temp, path, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(temp); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+}

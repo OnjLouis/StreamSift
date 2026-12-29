@@ -72,6 +72,38 @@ internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action 
     internal int ModePosition => Enumerable.Range(0, ModeCount).FirstOrDefault(index => Modes[index] == Mode);
     internal string ModeAt(int position) => Modes[position].ToString();
 
+    internal FrequencyEntry[] Find(string query, int category, int order, bool now, bool favourites, string? country) =>
+        session == null ? [] : FrequencyDirectory.Find(session.Band.Minimum, session.Band.Maximum,
+            Modes.Select(m => m.ToString()), query, category, order, now, favourites, country: country, compact: FrequencyDirectory.CompactView);
+
+    internal static int Browse(FrequencyEntry[] rows, int selected, int direction)
+    {
+        if (rows.Length == 0) return -1;
+        string? current = (uint)selected < rows.Length ? rows[selected].Key : null;
+        if (direction == 0)
+        {
+            var choices = Enumerable.Range(0, rows.Length).Where(index => rows[index].Key != current)
+                .DistinctBy(index => rows[index].Key).ToArray();
+            return choices.Length == 0 ? -1 : choices[Random.Shared.Next(choices.Length)];
+        }
+        int cursor = current == null ? (direction > 0 ? -1 : 0) : selected;
+        for (int step = 0; step < rows.Length; step++)
+        {
+            cursor = (cursor + direction + rows.Length) % rows.Length;
+            if (rows[cursor].Key != current) return cursor;
+        }
+        return -1;
+    }
+
+    internal bool TuneListing(FrequencyEntry row)
+    {
+        Refresh();
+        if (session == null || !session.Band.Contains(row.Dial) ||
+            !Enum.TryParse<KiwiMode>(row.Mode, out var mode) || !Modes.Contains(mode)) return false;
+        Select(row.Dial, mode, centerScale: true);
+        return true;
+    }
+
     internal void Attach()
     {
         attached = true;

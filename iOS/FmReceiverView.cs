@@ -36,7 +36,29 @@ internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess?
     }
 
     internal static readonly (string? Value, string Label)[] ProviderChoices =
-        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("KiwiSDR", "KiwiSDR"), ("UberSDR", "UberSDR"), ("PhantomSDR", "PhantomSDR"), (OpenWebRxPage.Provider, OpenWebRxPage.Provider)];
+        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("KiwiSDR", "KiwiSDR"), ("UberSDR", "UberSDR"), ("PhantomSDR", "PhantomSDR"), ("Web-888", "Web-888"), (OpenWebRxPage.Provider, OpenWebRxPage.Provider)];
+
+    internal string? ActiveDescription(IEnumerable<FmdxReceiver> catalogue)
+    {
+        var labels = new List<string>();
+        if (Provider != null) labels.Add(Provider);
+        if (Country is { } country)
+            labels.Add(catalogue.FirstOrDefault(row => row.Country == country) is { } match ? CountryName(match) : country);
+        if (Access != null) labels.Add(Access switch
+        {
+            FmdxGuestAccess.Allowed => "Allows guest tuning",
+            FmdxGuestAccess.Denied => "Does not allow guest tuning",
+            _ => "Tuning access unknown"
+        });
+        if (Order != FmReceiverOrder.Name) labels.Add(Order switch
+        {
+            FmReceiverOrder.NameDescending => "Name Z to A",
+            FmReceiverOrder.Country => "Country A to Z",
+            FmReceiverOrder.City => "City A to Z",
+            _ => "Guest tuning allowed first"
+        });
+        return labels.Count == 0 ? null : string.Join(". ", labels);
+    }
 
     internal static string CountryName(FmdxReceiver row) =>
         row.CountryName.Length > 0 ? row.CountryName : row.Country.Length > 0 ? row.Country : "Country not listed";

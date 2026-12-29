@@ -88,6 +88,31 @@ internal static class MobilePlaybackChecks
             Require(store.ClearAlarm() && new SessionStore(directory).ReadAlarm() == null, "A cancelled alarm stays cancelled");
             var track = row with { Name = "Café, evening mix", IsTrack = true, Format = "MP2", Url = new Uri("https://audio.example/track.mp2") };
             var second = track with { Url = new Uri("https://audio.example/second.mp2") };
+            foreach (var link in new[] {
+                "https://dl.dropboxusercontent.com/scl/fo/example123/h/Test%20Files/one.mp2?rlkey=share_123&raw=1",
+                "https://drive.usercontent.google.com/uc?id=example12345&export=download" })
+            {
+                var shared = track with { Url = new Uri(link), ScanTitle = "transient" };
+                store.SaveTrackPosition(shared, 125);
+                store.WritePlace(new SavedPlace(Guid.Empty, default, null, shared, 125, true), [shared, second]);
+                var restored = new SessionStore(directory);
+                Require(restored.ReadPlace() is { Media.ScanTitle: null, Seconds: 125, WasPlaying: true, QueueSlot: 0 } cloudPlace &&
+                    cloudPlace.Media.Url == shared.Url && restored.TrackPosition(shared) == 125 && !SessionStore.CanSave(shared),
+                    "A stable shared file resumes locally without enabling playlist export or retaining a cloud queue.");
+                store.WritePlace(new SavedPlace(Guid.Empty, default, null, shared, 130, false));
+                Require(new SessionStore(directory).ReadPlace() is { Media: not null, Seconds: 130, WasPlaying: false },
+                    "Paused shared files must remain paused.");
+                foreach (string invalid in new[] { link + "&token=secret", link + "#fragment", link.Replace("https:", "http:"),
+                    link.Replace(".com/", ".com.example/"), link.Replace("https://", "https://user@") })
+                {
+                    var temporary = shared with { Url = new Uri(invalid) };
+                    store.SaveTrackPosition(temporary, 78);
+                    store.WritePlace(new SavedPlace(Guid.Empty, default, null, temporary, 78, true));
+                    Require(new SessionStore(directory).ReadPlace() is { Media: null, WasPlaying: false } &&
+                        store.TrackPosition(temporary) == 0, "Temporary or untrusted links cannot be restored.");
+                }
+                store.SaveTrackPosition(shared, 0);
+            }
             store.SaveTrackPosition(track, 72.5);
             store.SaveTrackPosition(second, 140);
             store.SaveTrackPosition(row, 900);

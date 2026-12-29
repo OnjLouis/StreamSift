@@ -1068,11 +1068,16 @@ try
             return Task.FromResult<IReadOnlyList<string?>>([]);
         }
     };
+    int beforeWarmup = handler.Seen.Count;
+    await lookup.WarmRadioBrowserAsync(CancellationToken.None);
+    await lookup.WarmRadioBrowserAsync(CancellationToken.None);
+    Require(handler.Seen.Skip(beforeWarmup).SequenceEqual([directoryApi]),
+        "Startup downloads only the public directory once, without probing or playing any stations.");
     int beforeDirectory = handler.Seen.Count;
     var listed = await lookup.FindAsync(new Uri(directoryHome), CancellationToken.None);
     Require(listed.Stations is [{ Name: "Named local news", Format: "MP3" }] &&
         listed.Stations[0].Url.AbsolutePath == "/main-mount" &&
-        handler.Seen.Skip(beforeDirectory).SequenceEqual(new[] {directoryApi,
+        handler.Seen.Skip(beforeDirectory).SequenceEqual(new[] {
             "https://radio.example/main-mount", "https://radio.example/current-edge"}),
         "Directory mode must confirm the exact host and channel, preserve the name and retain the playable redirect.");
     int beforeCached = handler.Seen.Count;
@@ -1179,19 +1184,71 @@ try
     Require(warmXiph.Stations.Count == 1 && handler.Seen.Skip(beforeWarmXiph).SequenceEqual([xiphMount]),
         "Reuse the public Icecast catalogue cache and keep station queries local.");
     var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v2.json.gz");
+    const string soma = "https://ice1.somafm.com/spacestation-128-mp3";
+    handler.Audio(soma, mp3);
+    int beforeOpenStations = handler.Seen.Count;
+    var curated = await lookup.FindByNameAsync("Space Station Soma", CancellationToken.None);
+    Require(curated.Stations is [{ Name: "Space Station Soma" }] &&
+        curated.Stations[0].FoundOn.AbsoluteUri == "https://github.com/niftyopen/OpenStations" &&
+        handler.Seen.Skip(beforeOpenStations).SequenceEqual([soma]),
+        "OpenStations is searched locally and still requires a verified stream.");
+    var publicRef = FavouritePlaylist.Parse("https://edge.iono.fm/xice/362_medium.aac?ref=https%3A%2F%2Fwww.pretoriafm.co.za%2F"u8);
+    Require(publicRef.Stations.Length == 1 &&
+        FavouritePlaylist.Parse("https://edge.iono.fm/live?ref=https%3A%2F%2Fexample.org%2F%3Ftoken%3Dsecret"u8).Stations.Length == 0 &&
+        FavouritePlaylist.Parse("https://edge.iono.fm/live?ref=https%3A%2F%2Flocalhost%2F"u8).Stations.Length == 0 &&
+        FavouritePlaylist.Parse("https://edge.iono.fm/live?ref=token"u8).Stations.Length == 0,
+        "A public site origin can identify a radio stream, but ref must not become an arbitrary token field.");
+    var fileDefaults = ResultView.ForSearch(true);
+    Require(fileDefaults.ActiveDescription(fileDefaults, true) == null &&
+        new ResultView("AAC", ResultOrder.BitrateDescending).ActiveDescription(default, false) == "AAC. Bitrate, highest first" &&
+        new ResultView(null, ResultOrder.PlayedFirst).ActiveDescription(default, true) == "Played first" &&
+        new ResultView(null, ResultOrder.Search).ActiveDescription(fileDefaults, true) == "Listed order",
+        "Describe only non-default format and sort choices, using each result list's own reset order.");
     var previousXiph = File.ReadAllBytes(xiphCache);
+    File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));
+    handler.Text(xiphExport, "<directory></directory>", "application/xml");
+    var emptyRefresh = await lookup.FindByNameAsync("Xiph only radio", CancellationToken.None);
+    Require(emptyRefresh.Stations is [{ Name: "Xiph only radio" }] &&
+        File.ReadAllBytes(xiphCache).SequenceEqual(previousXiph),
+        "An empty directory refresh must not erase working stations from the last complete catalogue.");
+    var stationCache = Path.Combine(directoryCache.FullName, "radio-browser-v1.json.gz");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow.AddDays(-2));
+    handler.Fail(directoryApi, HttpStatusCode.ServiceUnavailable);
+    handler.Fail(new UriBuilder(directoryApi) { Host = "de2.api.radio-browser.info" }.Uri.AbsoluteUri, HttpStatusCode.BadGateway);
+    int beforeOutage = handler.Seen.Count;
+    var outage = await lookup.FindByNameAsync("Named local news", CancellationToken.None);
+    Require(outage.Stations is [{ Name: "Named local news" }] &&
+        handler.Seen.Skip(beforeOutage).Contains("https://radio.example/main-mount") &&
+        File.GetLastWriteTimeUtc(stationCache) < DateTime.UtcNow.AddDays(-1),
+        "Recheck a previously listed stream during a directory outage without marking the old catalogue fresh.");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow.AddDays(-60));
+    var tooOld = await lookup.FindByNameAsync("Named local news", CancellationToken.None);
+    Require(tooOld.Stations.Count == 0, "An obsolete directory must not be reused indefinitely.");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow);
+
     File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));
     handler.Text(xiphExport, """
         <!DOCTYPE directory SYSTEM "https://dir.xiph.org/never-fetch.dtd"><directory/>
         """, "application/xml");
     int beforeInvalidXiph = handler.Seen.Count;
     var invalidXiph = await lookup.FindByNameAsync("Xiph only radio", CancellationToken.None);
-    Require(invalidXiph.Stations.Count == 0 && invalidXiph.Unreachable == 1 &&
-        handler.Seen.Skip(beforeInvalidXiph).SequenceEqual([xiphExport]) &&
+    Require(invalidXiph.Stations is [{ Name: "Xiph only radio" }] &&
+        handler.Seen.Skip(beforeInvalidXiph).SequenceEqual([xiphExport, xiphMount]) &&
         File.ReadAllBytes(xiphCache).SequenceEqual(previousXiph),
-        "Reject external XML declarations and preserve the last valid public catalogue.");
+        "Reject external XML declarations, preserve the last valid catalogue and verify only its cached match.");
 
     // Files from the released version may predate the new writer-side validation.
+    handler.Text(directoryApi, """
+        [{"homepage":"https://news.example/","name":"Matched before timeout","url":"https://radio.example/other-live"},
+         {"homepage":"https://news.example/","name":"Matched before timeout","url":"http://127.0.0.1/private"},
+        """ + new string(' ', 50000), "application/json");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow.AddDays(-60));
+    var beforeCutoff = File.ReadAllBytes(stationCache);
+    var interrupted = await lookup.FindByNameAsync("Matched before timeout", CancellationToken.None);
+    Require(interrupted.Stations is [{ Name: "Matched before timeout" }] &&
+        File.ReadAllBytes(stationCache).SequenceEqual(beforeCutoff),
+        "A truncated catalogue can still verify complete public matches without replacing the saved catalogue.");
+
     var oldCachePath = Path.Combine(directoryCache.FullName, "radio-browser-v1.json.gz");
     using (var file = File.Create(oldCachePath))
     using (var zip = new GZipStream(file, CompressionMode.Compress))

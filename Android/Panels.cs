@@ -299,23 +299,30 @@ public sealed partial class MainActivity
                 dialog?.Dismiss();
                 subscription.Apply();
             }));
+        content.AddView(Button("Reset Filters and Sort", () =>
+        {
+            dialog?.Dismiss();
+            ApplySelection(defaultView);
+        }));
         dialog = new AlertDialog.Builder(this).SetTitle("Filter and Sort")!.SetView(Scroll(content))!
             .SetNeutralButton("Refresh Results", (_, _) => _ = RefreshResultsAsync())!
             .SetNegativeButton("Cancel", (_, _) => { })!
             .SetPositiveButton("Apply", (_, _) =>
-            {
-                var order = orders[orderIndex];
-                bool orderChanged = order != view.Order;
-                view = new ResultView(formatIndex == 0 ? null : formats[formatIndex], order);
-                ApplyResults();
-                var first = orderChanged ? rows.FirstOrDefault() : null;
-                if (first != null)
-                    focused = SessionStore.CanSave(first) ? first.Url : null;
-                else if (!rows.Any(row => row.Url == focused))
-                    focused = rows.FirstOrDefault(SessionStore.CanSave)?.Url;
-                SaveBrowse();
-                FocusResult(first?.Url ?? focused);
-            })!.Show();
+                ApplySelection(new ResultView(formatIndex == 0 ? null : formats[formatIndex], orders[orderIndex])))!.Show();
+
+        void ApplySelection(ResultView selected)
+        {
+            bool orderChanged = selected.Order != view.Order;
+            view = selected;
+            ApplyResults();
+            var first = orderChanged ? rows.FirstOrDefault() : null;
+            if (first != null)
+                focused = SessionStore.CanSave(first) ? first.Url : null;
+            else if (!rows.Any(row => row.Url == focused))
+                focused = rows.FirstOrDefault(SessionStore.CanSave)?.Url;
+            SaveBrowse();
+            FocusResult(first?.Url ?? focused);
+        }
     }
 
     private void Choose(string title, string[] choices, int selected, Action<int> apply)
@@ -553,6 +560,7 @@ public sealed partial class MainActivity
         }
 
         var dialog = OpenPanel("Now Playing", content, returnFocus, handleDismiss: returnFromTune);
+        if (tuningDialogs.Count > 0) TrackTuning(dialog);
         playback.Changed += RefreshQueueOptions;
         RefreshQueueOptions();
         dialog.DismissEvent += (_, _) =>

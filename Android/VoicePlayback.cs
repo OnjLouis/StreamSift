@@ -76,7 +76,7 @@ internal sealed partial class AndroidPlayback
             Station? station = quick.FirstOrDefault();
             if (station == null)
             {
-                var search = new SearchSequence(client, Path.Combine(context.CacheDir!.AbsolutePath, "voice-directory"));
+                var search = new SearchSequence(client, Path.Combine(context.CacheDir!.AbsolutePath, "stations"));
                 var result = await search.FindStationAsync(query, lookup.Token, preferHttpsPlayback: true);
                 var candidates = result.Result.Stations.Where(IsVoiceRadio).ToArray();
                 station = candidates.FirstOrDefault(row => VoiceStationKey(row.Name) == key);

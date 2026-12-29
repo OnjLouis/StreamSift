@@ -42,6 +42,8 @@ public sealed record SearchResult(IReadOnlyList<Station> Stations, int Requests,
     bool EntryWasWebsite = false, bool EntryWasFileIndex = false, bool PreferListedOrder = false,
     string? ListingNotice = null)
 {
+    public IReadOnlyList<MediaFolder> Folders { get; init; } = [];
+    internal Uri? ListingAddress { get; init; }
     public IReadOnlyList<PodcastShow> PodcastShows { get; init; } = [];
     public PodcastShow? Podcast { get; init; }
     internal bool ExactPodcastMatch { get; init; }
@@ -212,13 +214,14 @@ public sealed class Discovery(HttpClient client)
                     if (item.Link.VideoMaster is Uri master && verifiedVideoMasters.Contains(master)) continue;
                     if (SomaMount(uri) is string mount && results.TryGetValue(mount, out var existing) &&
                         (existing.Url.Scheme == "https" || uri.Scheme == "http")) continue;
+                    bool drive = entry && observed == null && GoogleDrive.Matches(start);
                     bool demoPlaylist = PublicDemos.IsPlaylist(item.Link.Kind);
                     using var response = await Fetch(uri, () =>
                     {
                         if (requests == requestLimit) throw new HttpRequestException("Request limit reached.");
                         requests++;
                         progress?.Report(requests + serverRequests);
-                    }, token, item.Link.TuneInId, followRedirects: !demoPlaylist, demoGroup: item.Link.DemoGroup);
+                    }, token, item.Link.TuneInId, followRedirects: !demoPlaylist && !drive, demoGroup: item.Link.DemoGroup);
                     var final = response.RequestMessage?.RequestUri ?? uri;
                     var status = observed == null && entry && item.Link.TuneInId == null
                         ? ServerListings.AdvertisedStatus(final, Header(response, "Server"), Header(response, "icy-notice2")) : null;
@@ -226,6 +229,7 @@ public sealed class Discovery(HttpClient client)
                         Queue(new Link(status, final, LinkKind.ServerStatus), 1);
                     if (!response.IsSuccessStatusCode)
                     {
+                        if (drive) fileIndex = GoogleDrive.Unavailable;
                         // A streaming server can publish JSON even when it does not serve an HTML index.
                         if (status == null) failures++;
                         if (item.Link.Kind == LinkKind.ArchiveItem)
@@ -241,6 +245,20 @@ public sealed class Discovery(HttpClient client)
                         ? (int?)kbps : null;
                     await using var body = await response.Content.ReadAsStreamAsync(token);
 
+                    if (drive)
+                    {
+                        fileIndex = kind == "text/html"
+                            ? GoogleDrive.Read(await Read(body, MetadataLimit + 1, token), final, token)
+                            : GoogleDrive.Unavailable;
+                        continue;
+                    }
+                    if (entry && observed == null && DropboxFolder.Matches(start))
+                    {
+                        fileIndex = DropboxFolder.Matches(final) && kind == "text/html"
+                            ? DropboxFolder.Read(await Read(body, MetadataLimit + 1, token), final, token)
+                            : DropboxFolder.Unavailable;
+                        continue;
+                    }
                     if (demoPlaylist)
                     {
                         var content = await Read(body, MetadataLimit + 1, token);
@@ -432,7 +450,7 @@ public sealed class Discovery(HttpClient client)
         if (fileIndex != null)
             return new(fileIndex.Tracks, requests, failures, fileIndex.Truncated || deadline.IsCancellationRequested,
                 EntryWasWebsite: true, EntryWasFileIndex: true, PreferListedOrder: fileIndex.PreferListedOrder,
-                ListingNotice: fileIndex.Notice) { Podcast = fileIndex.Podcast };
+                ListingNotice: fileIndex.Notice) { ListingAddress = start, Folders = fileIndex.Folders, Podcast = fileIndex.Podcast };
         var ordered = usedServerListing ? results.Values.OrderBy(s => s.Name, StringComparer.InvariantCultureIgnoreCase) :
             results.Values.OrderBy(s => s.IsVideo).ThenBy(s => s.IsHls).ThenBy(s => s.Url.Scheme != "https");
         return new(ordered.ToArray(), requests + serverRequests, failures,
@@ -752,7 +770,8 @@ public sealed class Discovery(HttpClient client)
             if (demoGroup != null)
                 request.Content = new FormUrlEncodedContent([new("id", demoGroup), new("mode", "2")]);
             request.Headers.UserAgent.ParseAdd("StreamSift/0.1");
-            request.Headers.Accept.ParseAdd("*/*");
+            if (GoogleDrive.Matches(uri)) request.Headers.AcceptLanguage.ParseAdd("en");
+            request.Headers.Accept.ParseAdd(DropboxFolder.Matches(uri) || GoogleDrive.Matches(uri) ? "text/html" : "*/*");
             if (byteRange != null)
             {
                 request.Headers.Range = byteRange;

@@ -135,22 +135,23 @@ internal sealed class MobilePreferences(Context context)
     }
 
     internal string[] History() => (data.GetString(SearchHistory, "") ?? "")
-        .Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(CanRemember).Take(10).ToArray();
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(value => Key(value) != null).Take(10).ToArray();
 
     internal void ClearHistory() => data.Edit()!.Remove(SearchHistory)!.Apply();
 
     internal void Remember(string input)
     {
         input = input.Trim();
-        if (!CanRemember(input)) return;
+        if (Key(input) == null) return;
         var entries = History().Where(value => Key(value) != Key(input)).Prepend(input).Take(10);
         data.Edit()!.PutString(SearchHistory, string.Join('\n', entries))!.Apply();
     }
 
-    internal static bool CanRemember(string input) => Key(input.Trim()) != null;
+    internal static bool CanRemember(string input) => !input.Contains('?') && Key(input.Trim()) != null;
 
     private static string? Key(string value)
     {
+        if (MediaFolder.IsShareSearch(value)) return "folder:" + value;
         if (value.Length is 0 or > 1024 || value.Any(c => char.IsControl(c) || c is '?' or '#' or '\\')) return null;
         if (SearchSequence.CanSearchStation(value)) return "name:" + value.ToUpperInvariant();
         return PublicNetwork.TryInput(value, out var url)

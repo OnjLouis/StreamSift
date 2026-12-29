@@ -6,18 +6,18 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace StreamSift.Mobile;
 
-internal sealed record SavedResults(Guid Id, string Input, Station[] Stations, bool FileIndex, PodcastShow? Podcast = null)
+internal sealed record SavedResults(Guid Id, string Input, Station[] Stations, bool FileIndex, PodcastShow? Podcast = null, bool PreferListedOrder = false)
 {
     private const int MaxResults = 2048;
 
     internal static SavedResults? Capture(string input, IEnumerable<Station> stations, bool fileIndex, Guid? id = null,
-        PodcastShow? podcast = null)
+        PodcastShow? podcast = null, bool preferListedOrder = false)
     {
         var safe = stations.Where(SessionStore.CanSave).DistinctBy(row => row.Url).Take(MaxResults)
             .Select(SessionStore.WithoutScanTitle).ToArray();
         if (safe.Length == 0) return null;
         var show = SessionStore.CanSubscribe(podcast) && safe.Any(row => row.IsPodcastEpisode) ? podcast : null;
-        return new SavedResults(id ?? Guid.NewGuid(), input.Trim(), safe, fileIndex, show);
+        return new SavedResults(id ?? Guid.NewGuid(), input.Trim(), safe, fileIndex, show, preferListedOrder);
     }
 }
 
@@ -155,7 +155,7 @@ internal sealed class SessionStore(string directory)
     private static (string? Key, string? Legacy) TrackKeys(Station? row)
     {
         if (row is not { IsTrack: true, IsVideo: false, IsHls: false }) return default;
-        string? urlKey = CanSave(row) ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri))) : null;
+        string? urlKey = CanSave(row) || SharedTrack(row) != null ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri))) : null;
         // Existing history used a hash of the enclosure URL. Keep it readable as episodes gain a feed identity.
         return row is { IsPodcastEpisode: true, PodcastEpisodeKey: { Length: 64 } key } && key.All(Uri.IsHexDigit)
             ? (key, urlKey) : (urlKey, null);
@@ -463,7 +463,7 @@ internal sealed class SessionStore(string directory)
     {
         var saved = Read(ResultsFile, MaxResultsBytes, SessionJson.Default.SavedResults);
         if (saved is not { Input: not null, Stations: not null }) return null;
-        var restored = SavedResults.Capture(saved.Input, saved.Stations, saved.FileIndex, saved.Id, saved.Podcast);
+        var restored = SavedResults.Capture(saved.Input, saved.Stations, saved.FileIndex, saved.Id, saved.Podcast, saved.PreferListedOrder);
         if (restored is not { Podcast: null, Stations: [var first, ..] } || !first.IsPodcastEpisode ||
             restored.Stations.Any(row => !row.IsPodcastEpisode || row.FoundOn != first.FoundOn))
             return restored;
@@ -509,7 +509,7 @@ internal sealed class SessionStore(string directory)
             SaveTrackPosition(episode, place.Seconds);
         if (!placeRead) ReadPlace();
         var safe = Sanitize(place with { QueueSlot = 0 });
-        if (playbackQueue != null && !safe.FavouritesQueue && safe.Media is { } media)
+        if (playbackQueue != null && !safe.FavouritesQueue && safe.Media is { } media && CanSave(media))
             safe = safe with { QueueSlot = WritePlaybackQueue(playbackQueue, media) };
         if (safe == writtenPlace || !Write(PlaceFile, safe, MaxPlaceBytes, SessionJson.Default.SavedPlace)) return;
 
@@ -559,9 +559,35 @@ internal sealed class SessionStore(string directory)
 
     internal static Station WithoutScanTitle(Station row) => row.IsTrack ? row with { ScanTitle = null } : FavouritePlaylist.SafeSource(row);
 
+    // Only the local playback checkpoint may keep these canonical share links.
+    // Never store redirect destinations, extra parameters or a folder full of links.
+    private static Station? SharedTrack(Station? row)
+    {
+        if (row is not { IsTrack: true, IsVideo: false, IsHls: false, LocalOnly: false,
+                Url: { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true, UserInfo: "", Fragment: "" } url } ||
+            !SafeText(row.Name, 512) || !SafeText(row.Format, 64) || url.AbsoluteUri.Length > 2048 ||
+            !PublicNetwork.TryUrl(url.AbsoluteUri, null, out _)) return null;
+
+        Uri source;
+        if (url.Host == "dl.dropboxusercontent.com" && url.AbsolutePath.StartsWith("/scl/fo/", StringComparison.Ordinal) &&
+            url.Segments.Length >= 6 && System.Text.RegularExpressions.Regex.IsMatch(url.Query, @"\A\?rlkey=[a-zA-Z0-9_-]{1,128}&raw=1\z"))
+        {
+            source = new UriBuilder(new Uri(url, ".")) { Host = "www.dropbox.com",
+                Query = url.Query[1..url.Query.IndexOf('&')] + "&dl=0" }.Uri;
+        }
+        else if (url.Host == "drive.usercontent.google.com" && url.AbsolutePath == "/uc" &&
+            System.Text.RegularExpressions.Regex.IsMatch(url.Query, @"\A\?id=[a-zA-Z0-9_-]{10,128}&export=download\z"))
+        {
+            string id = url.Query[4..url.Query.IndexOf('&')];
+            source = new Uri($"https://drive.google.com/file/d/{id}/view");
+        }
+        else return null;
+        return new Station(row.Name, url, row.Format, null, source, false, IsTrack: true);
+    }
+
     private static SavedPlace Sanitize(SavedPlace place)
     {
-        var row = CanSave(place.Media) ? WithoutScanTitle(place.Media!) : null;
+        var row = CanSave(place.Media) ? WithoutScanTitle(place.Media!) : SharedTrack(place.Media);
         return place with
         {
             Focus = StableAddress(place.Focus) ? place.Focus : null,

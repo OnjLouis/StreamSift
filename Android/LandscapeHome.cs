@@ -68,17 +68,27 @@ public sealed partial class MainActivity
             }
             presentation = mode;
         }
+        bool browsing = !show && search == null && folders.Any(folder => !folder.Up);
+        browseFolders.Visibility = browsing ? ViewStates.Visible : ViewStates.Gone;
         spectrumSwitch.Visibility = canShow ? ViewStates.Visible : ViewStates.Gone;
         spectrumSwitch.Text = show ? "Show Results" : "Show Visualiser";
         spectrumPanel.Visibility = show ? ViewStates.Visible : ViewStates.Gone;
-        searchBar.Visibility = searchStatus.Visibility = refreshLayout.Visibility = show ? ViewStates.Gone : ViewStates.Visible;
+        searchBar.Visibility = searchStatus.Visibility = show ? ViewStates.Gone : ViewStates.Visible;
+        refreshLayout.Visibility = show || browsing && found.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
         UpdateResultActions();
         RefreshSpectrumCapture();
     }
 
-    private void UpdateResultActions() => resultActions.Visibility =
-        presentation == HomePresentation.LandscapeSpectrum || (found.Length == 0 && podcastBrowse == null)
-            ? ViewStates.Gone : ViewStates.Visible;
+    private void UpdateResultActions()
+    {
+        bool parent = folders.FirstOrDefault()?.Up == true;
+        upFolder.Visibility = parent ? ViewStates.Visible : ViewStates.Gone;
+        upFolder.Enabled = search == null;
+        SetFolderBack(parent && presentation != HomePresentation.LandscapeSpectrum);
+        filter.Visibility = random.Visibility = parent && found.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
+        resultActions.Visibility = presentation == HomePresentation.LandscapeSpectrum ||
+            (found.Length == 0 && podcastBrowse == null && !parent) ? ViewStates.Gone : ViewStates.Visible;
+    }
 
     private void RefreshSpectrumCapture()
     {

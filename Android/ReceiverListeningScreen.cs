@@ -43,6 +43,7 @@ public sealed partial class MainActivity
             AddKiwiListeningControls(body, kiwi, Connected, Connecting, Report);
         body.AddView(feedback);
         dialog = OpenFmPage("Listening Options", Scroll(body), anchor, out _, signal);
+        TrackTuning(dialog);
         refresh = new Java.Lang.Runnable(Refresh);
         signal.Click += (_, _) => ReadSignal(true);
         narrow.Click += async (_, _) =>
@@ -189,6 +190,7 @@ public sealed partial class MainActivity
                     (sender as IDialogInterface)?.Dismiss();
                 })!.SetNegativeButton("Cancel", (_, _) => { })!.Show()!;
             picker.DismissEvent += (_, _) => RestorePanelFocus(preset);
+            TrackTuning(picker);
         };
         lower.ProgressChanged += (_, _) => EditCutoff();
         upper.ProgressChanged += (_, _) => EditCutoff();
@@ -258,6 +260,7 @@ public sealed partial class MainActivity
                         (sender as IDialogInterface)?.Dismiss();
                     })!.SetNegativeButton("Cancel", (_, _) => { })!.Show()!;
                 picker.DismissEvent += (_, _) => RestorePanelFocus(chooseDecoder);
+                TrackTuning(picker);
             };
         }
 

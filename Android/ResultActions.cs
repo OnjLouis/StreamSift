@@ -406,7 +406,7 @@ public sealed partial class MainActivity
             string details = string.Join(", ", new string?[]
             {
                 location ?? (station.IsTrack ? "Track" : "Live stream"),
-                station.Format,
+                location != null && station.Format == FmdxReceiver.MediaFormat ? "FM-DX" : station.Format,
                 station.Bitrate is int bitrate ? $"{bitrate} kbps" : null,
                 station.Listeners is int listeners ? ResultView.ListenerLabel(listeners) : null,
                 station.FileSizeLabel is string size ? $"Size {size}" : null,

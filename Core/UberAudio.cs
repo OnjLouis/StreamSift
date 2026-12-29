@@ -22,7 +22,7 @@ internal sealed class UberAudio : IDisposable
         decoder = OpusCodecFactory.CreateDecoder(Rate, Channels);
     }
 
-    internal static async Task<Uri> RequestListeningAsync(HttpClient client, Uri address, decimal mhz, CancellationToken token)
+    internal static async Task<Uri> RequestListeningAsync(HttpClient client, Uri address, decimal mhz, KiwiMode mode, CancellationToken token)
     {
         string session = Guid.NewGuid().ToString();
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(address, "connection"))
@@ -35,17 +35,19 @@ internal sealed class UberAudio : IDisposable
         if (json.RootElement.ValueKind != JsonValueKind.Object ||
             !json.RootElement.TryGetProperty("allowed", out var allowed) || allowed.ValueKind != JsonValueKind.True)
             throw new InvalidDataException("This UberSDR is not accepting guest listeners.");
-        return new Uri(address, $"ws?frequency={(int)(mhz * 1000000m)}&mode=am&format=opus&version=2&user_session_id={session}");
+        return new Uri(address, $"ws?frequency={(int)(mhz * 1000000m)}&mode={WireMode(mode)}&format=opus&version=2&user_session_id={session}");
     }
+
+    private static string WireMode(KiwiMode mode) => mode switch
+    {
+        KiwiMode.CW => "cwu",
+        KiwiMode.NBFM => "nfm",
+        _ => mode.ToString().ToLowerInvariant()
+    };
 
     internal static string Tune(decimal mhz, KiwiMode mode, int low, int high)
     {
-        string name = mode switch
-        {
-            KiwiMode.CW => "cwu",
-            KiwiMode.NBFM => "nfm",
-            _ => mode.ToString().ToLowerInvariant()
-        };
+        string name = WireMode(mode);
         return FormattableString.Invariant($"{{\"type\":\"tune\",\"frequency\":{(int)(mhz * 1000000m)},\"mode\":\"{name}\",\"bandwidthLow\":{low},\"bandwidthHigh\":{high}}}");
     }
 

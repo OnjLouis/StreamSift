@@ -44,9 +44,15 @@ public sealed partial class MainActivity : Activity
     private (Uri Url, bool IsTrack)? playingResult;
     private ResultAdapter adapter = null!;
     private Station[] found = [], rows = [];
-    private ResultView view;
+    private ResultView view, defaultView;
+    private Android.Content.Res.ColorStateList? filterBackground, filterText;
     private Guid resultsId;
     private Uri? focused;
+    private ImageButton upFolder = null!;
+    private ScrollView browseFolders = null!;
+    private FolderTrail folderTrail = new();
+    private Button? selectedFolder;
+    private IReadOnlyList<MediaFolder> folders = [];
     private bool fileIndex;
     private bool firstResume = true;
     private string summary = "";
@@ -76,13 +82,22 @@ public sealed partial class MainActivity : Activity
         playback = PlaybackService.For(this);
         preferences = playback.Preferences;
         BuildHome();
+        if (savedInstanceState == null)
+        {
+            _ = DirectoryDiscovery.PrepareRadioBrowserAsync(Path.Combine(CacheDir!.AbsolutePath, "stations"));
+            _ = Task.Run(FrequencyDirectory.CheckForUpdates);
+        }
         if (LastNonConfigurationInstance is RetainedScreen retained)
         {
             address.Text = retained.Query;
             found = retained.Found;
             view = retained.View;
+            defaultView = retained.DefaultView;
             resultsId = retained.ResultsId;
             focused = retained.Focused;
+            folderTrail = retained.Trail;
+            folders = retained.Folders;
+            ShowFolders();
             fileIndex = retained.FileIndex;
             summary = retained.Summary;
             ApplyResults();
@@ -92,6 +107,7 @@ public sealed partial class MainActivity : Activity
         }
         else RestoreResults();
         playback.Changed += UpdatePlayback;
+        playback.Paused += CloseTuning;
         playback.PodcastCompleted += UpdatePlayedEpisode;
         playback.FavouritesChanged += RefreshOpenedFavourites;
         playback.RevealRelativeItem += ScrollToPlayingRow;
@@ -125,8 +141,11 @@ public sealed partial class MainActivity : Activity
         internal readonly string? Query = activity.address.Text;
         internal readonly Station[] Found = activity.found;
         internal readonly ResultView View = activity.view;
+        internal readonly ResultView DefaultView = activity.defaultView;
         internal readonly Guid ResultsId = activity.resultsId;
         internal readonly Uri? Focused = activity.focused;
+        internal readonly FolderTrail Trail = activity.folderTrail;
+        internal readonly IReadOnlyList<MediaFolder> Folders = activity.folders;
         internal readonly bool FileIndex = activity.fileIndex;
         internal readonly string Summary = activity.summary;
         internal readonly bool SettingsOpen = activity.settingsOpen;
@@ -166,6 +185,7 @@ public sealed partial class MainActivity : Activity
 
     protected override void OnDestroy()
     {
+        SetFolderBack(false);
         favouriteImporter?.Dispose();
         search?.Cancel();
 #if !STREAMSIFT_GOOGLE_PLAY
@@ -177,6 +197,7 @@ public sealed partial class MainActivity : Activity
         if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
         refreshPanel = null;
         playback.Changed -= UpdatePlayback;
+        playback.Paused -= CloseTuning;
         playback.PodcastCompleted -= UpdatePlayedEpisode;
         playback.FavouritesChanged -= RefreshOpenedFavourites;
         playback.RevealRelativeItem -= ScrollToPlayingRow;
@@ -240,6 +261,8 @@ public sealed partial class MainActivity : Activity
         address.TextChanged += (_, _) => UpdateSearchButtons();
         UpdateSearchButtons();
         filter = Button("Filter and Sort", ShowOptions);
+        filterBackground = filter.BackgroundTintList;
+        filterText = filter.TextColors;
         random = Button("Play Random", () => playback.PlayRandom(rows, row =>
         {
             if (search == null)
@@ -249,6 +272,12 @@ public sealed partial class MainActivity : Activity
         clearResults.ContentDescription = "Clear Results";
         clearResults.TooltipText = "Clears the displayed and saved results.";
         resultActions = Bar(equalHeights: true, filter, random, clearResults);
+        upFolder = ToolbarButton(Resource.Drawable.ic_folder_up, "Up one level", () =>
+        {
+            if (folders.FirstOrDefault() is { Up: true } parent) OpenFolder(parent);
+        });
+        upFolder.Visibility = ViewStates.Gone;
+        resultActions.AddView(upFolder, 2, new LinearLayout.LayoutParams(Dp(48), Dp(48)) { Gravity = GravityFlags.CenterVertical });
         resultActions.Visibility = ViewStates.Gone;
         resultColumn.AddView(resultActions);
         status = Text("Ready to search");
@@ -264,6 +293,9 @@ public sealed partial class MainActivity : Activity
         searchStatus.AddView(searchIndicator, new LinearLayout.LayoutParams(Dp(24), Dp(24)) { MarginEnd = Dp(8) });
         searchStatus.AddView(status, new LinearLayout.LayoutParams(0, LayoutParams.WrapContent, 1));
         resultColumn.AddView(searchStatus);
+        browseFolders = new ScrollView(this);
+        browseFolders.Visibility = ViewStates.Gone;
+        resultColumn.AddView(browseFolders);
         list = new ListView(this) { ContentDescription = "Results", ItemsCanFocus = true };
         list.ScrollStateChanged += (_, args) =>
         {
@@ -334,6 +366,67 @@ public sealed partial class MainActivity : Activity
         });
     }
 
+    private FolderBack? folderBack;
+
+    private sealed class FolderBack(MainActivity owner) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => owner.upFolder.PerformClick();
+    }
+
+    private void SetFolderBack(bool enabled)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33) || enabled == (folderBack != null)) return;
+        if (enabled)
+        {
+            folderBack = new FolderBack(this);
+            OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(Android.Window.IOnBackInvokedDispatcher.PriorityDefault, folderBack);
+        }
+        else
+        {
+            OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(folderBack!);
+            folderBack = null;
+        }
+    }
+
+    [Obsolete("For Android versions before 13.")]
+    public override void OnBackPressed()
+    {
+        if (upFolder.IsShown) upFolder.PerformClick();
+        else base.OnBackPressed();
+    }
+
+    private void OpenFolder(MediaFolder folder)
+    {
+        if (search != null) return;
+        address.Text = folder.Url.AbsoluteUri;
+        _ = Find(navigation: folder);
+    }
+
+    private void ShowFolders()
+    {
+        browseFolders.RemoveAllViews();
+        selectedFolder = null;
+        int first = folders.FirstOrDefault()?.Up == true ? 1 : 0;
+        if (folders.Count == first) return;
+        var items = Column();
+        int selected = folderTrail.Selection(folders);
+        browseFolders.LayoutParameters = found.Length == 0
+            ? new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1)
+            : new LinearLayout.LayoutParams(LayoutParams.MatchParent, Dp(Math.Min(3, folders.Count - first) * 48));
+        for (int i = first; i < folders.Count; i++)
+        {
+            var folder = folders[i];
+            var item = Button(folder.Name, () => OpenFolder(folder));
+            item.ContentDescription = folder.ToString();
+            item.SetCompoundDrawablesRelativeWithIntrinsicBounds(Resource.Drawable.ic_folder, 0, 0, 0);
+            item.Gravity = GravityFlags.Start | GravityFlags.CenterVertical;
+            item.CompoundDrawablePadding = Dp(10);
+            if (i == selected) selectedFolder = item;
+            items.AddView(item);
+        }
+        browseFolders.AddView(items);
+    }
+
     private void ClearDisplayedResults()
     {
         if (search != null) return;
@@ -341,7 +434,9 @@ public sealed partial class MainActivity : Activity
         podcastBrowse = null;
         displayedPodcast = null;
         lastSearchInput = null;
-        view = default;
+        folders = [];
+        browseFolders.Visibility = ViewStates.Gone;
+        view = defaultView = default;
         resultsId = Guid.Empty;
         focused = null;
         fileIndex = false;
@@ -367,7 +462,8 @@ public sealed partial class MainActivity : Activity
         found = saved.Stations;
         fileIndex = saved.FileIndex;
         var place = playback.Place;
-        view = place?.ResultsId == saved.Id ? place.View.RetainAvailable(found, fileIndex, podcastHistory: true) : ResultView.ForSearch(fileIndex);
+        defaultView = ResultView.ForSearch(fileIndex, saved.PreferListedOrder || found.All(row => row.IsPodcastEpisode));
+        view = place?.ResultsId == saved.Id ? place.View.RetainAvailable(found, fileIndex, podcastHistory: true) : defaultView;
         focused = place?.ResultsId == saved.Id ? place.Focus : null;
         summary = ResultSummary();
         ApplyResults();
@@ -394,7 +490,7 @@ public sealed partial class MainActivity : Activity
         finally { refreshLayout.Refreshing = false; }
     }
 
-    private async Task Find(string? refreshInput = null, PodcastShow? selectedPodcast = null)
+    private async Task Find(string? refreshInput = null, PodcastShow? selectedPodcast = null, MediaFolder? navigation = null)
     {
         if (search != null) return;
         bool refreshing = refreshInput != null && selectedPodcast == podcastBrowse?.Selected;
@@ -416,6 +512,7 @@ public sealed partial class MainActivity : Activity
 
         if (!keepResults)
         {
+            folders = [];
             podcastBrowse = null;
             displayedPodcast = null;
         }
@@ -466,7 +563,9 @@ public sealed partial class MainActivity : Activity
         {
             using var client = PublicNetwork.CreateClient(readStreamTitles: true);
             var sequence = new SearchSequence(client, Path.Combine(CacheDir!.AbsolutePath, "stations"));
-            var result = await Task.Run(async () => selectedPodcast is { } currentShow
+            if (navigation != null) folderTrail.Open(navigation);
+            var cached = folderTrail.Begin(navigation != null, refreshing);
+            var result = cached ?? await Task.Run(async () => selectedPodcast is { } currentShow
                 ? await sequence.FindPodcastEpisodesAsync(currentShow.Feed, operation.Token, preferHttpsPlayback: true)
                 : byName
                     ? (await sequence.FindStationAsync(input, operation.Token, preferHttpsPlayback: true,
@@ -503,18 +602,22 @@ public sealed partial class MainActivity : Activity
                 podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
             displayedPodcast = result.Podcast ?? selectedPodcast;
             found = audio;
+            folders = folderTrail.Remember(result);
+            ShowFolders();
             fileIndex = result.EntryWasFileIndex;
-            view = refreshing ? view.RetainAvailable(found, fileIndex, podcastHistory: true) : ResultView.ForSearch(fileIndex, result.PreferListedOrder);
+            defaultView = ResultView.ForSearch(fileIndex, result.PreferListedOrder);
+            view = refreshing ? view.RetainAvailable(found, fileIndex, podcastHistory: true) : defaultView;
             var keepFocus = refreshing ? focused : null;
-            summary = found.Length == 0
+            summary = found.Length == 0 && folders.Count == 1 && folders[0].Up && result.ListingNotice != null ?
+                result.ListingNotice : found.Length == 0 && folders.Count > 0 ? MediaFolder.Caption(folders) + "." : found.Length == 0
                 ? result.ListingNotice ?? "No playable streams or files found."
                 : ResultSummary();
             if (selectedPodcast != null) summary = selectedPodcast.Title + ". " + summary;
-            summary += $" Checked {result.Requests} {(result.Requests == 1 ? "address" : "addresses")}.";
-            if (result.LimitReached) summary += " Search limit reached.";
-            if (found.Length > 0) preferences.Remember(input);
+            if (cached == null) summary += $" Checked {result.Requests} {(result.Requests == 1 ? "address" : "addresses")}.";
+            if (result.LimitReached) summary += " " + (result.ListingNotice ?? "Search limit reached.");
+            if (navigation == null && !refreshing && (found.Length > 0 || folders.Any(item => !item.Up))) preferences.Remember(input);
             var saved = MobilePreferences.CanRemember(input)
-                ? SavedResults.Capture(input, found, fileIndex, podcast: displayedPodcast)
+                ? SavedResults.Capture(input, found, fileIndex, podcast: displayedPodcast, preferListedOrder: result.PreferListedOrder)
                 : null;
             resultsId = saved != null && playback.Store.WriteResults(saved) ? saved.Id : Guid.Empty;
             if (saved == null) playback.Store.ClearResults();
@@ -523,8 +626,16 @@ public sealed partial class MainActivity : Activity
                 rows.FirstOrDefault(SessionStore.CanSave)?.Url;
             SaveBrowse();
             if (refreshing) status.Text = "Refresh finished. " + status.Text;
+            else if ((rows.Length == 0 || folderTrail.ReturnTo != null) && folders.Count > 0 && selectedFolder is { } targetFolder)
+                browseFolders.Post(() =>
+                {
+                    browseFolders.ScrollTo(0, targetFolder.Top);
+                    targetFolder.RequestFocus();
+                    if (TouchExploration) targetFolder.PerformAccessibilityAction((Android.Views.Accessibility.Action)AccessibilityFocus, null);
+                });
+            else if (rows.Length == 0 && folders.FirstOrDefault()?.Up == true) upFolder.Post(() => RestorePanelFocus(upFolder));
             else if (!showedResults) FocusResult(rows.FirstOrDefault()?.Url);
-            Feedback(rows.Length > 0 ? Resource.Raw.done : Resource.Raw.error);
+            Feedback(rows.Length > 0 || folders.Count > 0 ? Resource.Raw.done : Resource.Raw.error);
         }
         catch (OperationCanceledException)
         {
@@ -566,6 +677,7 @@ public sealed partial class MainActivity : Activity
 
     private void ApplyResults(bool preserveUnchanged = false)
     {
+        UpdateResultOptionsTitle();
         var nextRows = view.Apply(found, isPlayed: playback.Store.IsPodcastPlayed);
         bool changed = !preserveUnchanged || !rows.SequenceEqual(nextRows);
         rows = nextRows;

@@ -6,6 +6,33 @@ internal static class KiwiStepPlanChecks
     internal static int Run()
     {
         int checks = 0;
+        var slots = FrequencyDirectory.Find(1, 30, ["USB"], "17.919", 0, 0, false, false);
+        var compact = FrequencyDirectory.Find(1, 30, ["USB"], "17.919", 0, 0, false, false, compact: true);
+        Check(slots.Length > 1 && compact.Length == 1 && compact[0].Details.Contains("Barrow"), "Compact aviation listings retain details");
+        Check(KiwiTuning.Browse(slots, 0, 0) == -1 && KiwiTuning.Browse(slots, 0, 1) == -1, "Do not retune the same channel");
+        var other = FrequencyDirectory.Find(1, 30, ["USB"], "DDK3", 0, 0, false, false)[0];
+        FrequencyEntry[] queue = [.. slots, other];
+        foreach (int direction in new[] { -1, 0, 1 })
+            Check(KiwiTuning.Browse(queue, 0, direction) == slots.Length, "Previous, random and next skip repeated listings");
+        var copies = compact[0].DetailLines;
+        Check(copies.Length == slots.Length && copies.Zip(slots).All(pair =>
+            pair.First.StartsWith(pair.Second.Label) && pair.First.Contains("MHz USB") &&
+            pair.First.Contains("UTC") && !pair.First.Contains('\n')), "Copy each transmitter and its schedule separately");
+        Check(other.DetailLines[0] == other.Label && other.DetailLines.Any(line => line.Contains("1.9 kHz")),
+            "A single listing has a copyable station and separate weather fax instructions");
+        int aviation = Array.IndexOf(FrequencyDirectory.Categories, "Aviation");
+        foreach (bool grouped in new[] { true, false })
+        {
+            var filtered = FrequencyDirectory.Find(1, 30, ["AM", "USB", "LSB"], "", aviation, 0, false, false, compact: grouped);
+            int selected = -1;
+            for (int i = 0; i < 100; i++)
+            {
+                int next = KiwiTuning.Browse(filtered, selected, 0);
+                Check(next >= 0 && filtered[next].Category == "Aviation" &&
+                    (selected == -1 || filtered[next].Key != filtered[selected].Key), "Random stays within Aviation");
+                selected = next;
+            }
+        }
         var plan = KiwiStepPlan.Default;
         Check(plan.StepFor(.531m, KiwiMode.AM) == 9, "531 kHz defaults to the 9 kHz broadcast raster");
         Check(plan.StepFor(.590m, KiwiMode.AM) == 9, "An ambiguous frequency does not change the fallback step");

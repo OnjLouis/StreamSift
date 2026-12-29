@@ -286,6 +286,8 @@ internal sealed partial class AndroidPlayback
         }
     }
 
+    internal event Action? Paused;
+
     internal void Pause()
     {
         CancelCastLookup();
@@ -294,9 +296,9 @@ internal sealed partial class AndroidPlayback
         if (Casting)
         {
             PauseCast();
-            return;
         }
-        PausePlayback(retainAudioFocus: false);
+        else PausePlayback(retainAudioFocus: false);
+        Paused?.Invoke();
     }
 
     private void PausePlayback(bool retainAudioFocus)

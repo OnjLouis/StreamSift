@@ -25,6 +25,13 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
     internal static ResultView ForSearch(bool fileIndex, bool preferListedOrder = false) =>
         new(Order: fileIndex && !preferListedOrder ? ResultOrder.NameAscending : ResultOrder.Search);
 
+    internal string? ActiveDescription(ResultView defaults, bool tracks)
+    {
+        if (Order == defaults.Order) return Format;
+        string order = OrderLabel(Order, tracks);
+        return Format == null ? order : $"{Format}. {order}";
+    }
+
     internal static string[] Formats(IReadOnlyList<Station> stations) =>
         stations.Select(s => s.Format).Distinct(Names).OrderBy(format => format, Names).ToArray();
 

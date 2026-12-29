@@ -9,9 +9,18 @@ public sealed partial class MainActivity
 
     private void UpdateResultOptionsTitle()
     {
-        filter.Text = SubscriptionAction() is { Title: "Subscribe" }
-            ? "Filter, Sort & Subscribe"
-            : "Filter and Sort";
+        string label = SubscriptionAction()?.Title switch
+        {
+            "Subscribe" => "Filter, Sort & Subscribe",
+            "Unsubscribe" => "Sort & Subscription",
+            _ => "Filter and Sort"
+        };
+        string? active = view.ActiveDescription(defaultView, found.Any(row => row.IsTrack));
+        filter.Text = active == null ? label : "✓ " + label;
+        filter.ContentDescription = active == null ? label : $"{label}. {active}";
+        filter.TooltipText = filter.ContentDescription;
+        filter.BackgroundTintList = active == null ? filterBackground : GetColorStateList(Resource.Color.transport_fill);
+        filter.SetTextColor(active == null ? filterText! : GetColorStateList(Resource.Color.transport_text));
     }
 
     private void OpenSubscribedPodcast(PodcastShow show)

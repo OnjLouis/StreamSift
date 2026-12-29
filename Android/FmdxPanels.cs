@@ -10,6 +10,20 @@ namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
+    private readonly List<Dialog> tuningDialogs = [];
+
+    private void TrackTuning(Dialog dialog)
+    {
+        tuningDialogs.Add(dialog);
+        dialog.DismissEvent += (_, _) => tuningDialogs.Remove(dialog);
+    }
+
+    private void CloseTuning()
+    {
+        foreach (var dialog in tuningDialogs.ToArray().Reverse())
+            if (dialog.IsShowing) dialog.Dismiss();
+    }
+
     private readonly ReceiverCatalogue fmCatalogue = new();
     private readonly Dictionary<Uri, (FmdxGuestAccess Access, DateTimeOffset Expires)> fmAccess = [];
     private readonly HashSet<Uri> fmChecks = [];
@@ -196,6 +210,10 @@ public sealed partial class MainActivity
         {
             int previous = list.FirstVisiblePosition;
             rows = fmView.Apply(catalogue, filter.Text ?? "", GuestAccess);
+            string? applied = fmView.ActiveDescription(catalogue);
+            options.ContentDescription = applied == null ? "Filter and Sort Receivers" : $"Filter and Sort Receivers. {applied}";
+            options.SetImageResource(applied == null ? Resource.Drawable.fm_filter : Resource.Drawable.fm_filter_active);
+            options.TooltipText = options.ContentDescription;
             entries = rows.Select(receiver => receiver.ToStation()).ToArray();
             adapter.NotifyDataSetChanged();
             if (rows.Length > 0) list.SetSelection(Math.Clamp(previous, 0, rows.Length - 1));
@@ -304,6 +322,8 @@ public sealed partial class MainActivity
         var countries = FmReceiverView.Countries(catalogue);
         string CountryName() => countries.FirstOrDefault(item => item.Code == fmView.Country).Name ?? "All countries";
         var types = FmReceiverView.ProviderChoices;
+        var reset = Button("Reset Filters and Sort", () => { });
+        body.AddView(reset);
         AddHeading(body, "Receiver Type");
         AddOptions(types.Select(type => type.Label).ToArray(), Array.FindIndex(types, type => type.Value == fmView.Provider),
             selected => fmView = fmView with { Provider = types[selected].Value });
@@ -335,6 +355,12 @@ public sealed partial class MainActivity
         body.AddView(Text($"Checks up to {GuestCheckBatch} receivers in the selected country and search results. Run again to check more."));
         var done = Button("Done", () => { });
         var dialog = OpenFmPage("Filter and Sort Receivers", Scroll(body), anchor, out _, done);
+        reset.Click += (_, _) =>
+        {
+            fmView = default;
+            changed();
+            dialog.Dismiss();
+        };
         done.Click += (_, _) => dialog.Dismiss();
 
         void AddOptions(string[] labels, int selected, Action<int> apply)
@@ -459,6 +485,7 @@ public sealed partial class MainActivity
         View[] controls = [step, frequency, field, apply];
         SetAvailable(false);
         var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(content), tuneButton, out var heading, signal, nowPlaying);
+        TrackTuning(dialog);
 
         MobileReceiverTuning? tuning = null;
         signal.Click += (_, _) =>

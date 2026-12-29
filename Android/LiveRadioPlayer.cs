@@ -55,6 +55,7 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
                     using var client = PublicNetwork.CreateClient();
                     return await FmdxTuner.TitleAsync(client, receiver, token);
                 }, kiwi: receiver.HasSessionTuning);
+            if (receiver.HasSessionTuning) _ = WatchSchedule(lifetime.Token);
             address = fmRelay.Address;
             sourceFactory.PrivateRelay = address;
         }
@@ -66,6 +67,21 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
         player.SetMediaItem(item.Build()!);
         player.Prepare();
         player.Play();
+    }
+
+    private async Task WatchSchedule(CancellationToken token)
+    {
+        var schedule = new ScheduleTitle();
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(1000, token);
+                if (ConnectedReceiver is { } session)
+                    owner.RadioTitle(this, schedule.Read(session.Frequency, session.Mode.ToString()));
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     internal void Release()

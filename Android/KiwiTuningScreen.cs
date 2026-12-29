@@ -7,6 +7,213 @@ namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
+    private static string lastFrequencyQuery = "";
+
+    private sealed class FrequencyRows(MainActivity owner, int resource, string[] rows)
+        : ArrayAdapter<string>(owner, resource, rows)
+    {
+        public override View GetView(int position, View? convertView, ViewGroup? parent)
+        {
+            var item = base.GetView(position, convertView, parent)!;
+            item.SetPaddingRelative(item.PaddingStart, owner.Dp(10), item.PaddingEnd, owner.Dp(10));
+            if (item.LayoutParameters is { } layout) layout.Height = ViewGroup.LayoutParams.WrapContent;
+            item.SetMinimumHeight(owner.Dp(48));
+            return item;
+        }
+    }
+
+    private void ShowFrequencyDirectory(KiwiTuning tuning, FmdxReceiver receiver, View anchor)
+    {
+        var body = PanelContent();
+        FrequencyDirectory.CheckForUpdates();
+        var filter = new EditText(this) { Hint = "Station, country, language, mode or frequency" };
+        filter.SetSingleLine(true);
+        var options = Button("Filter and sort", () => { });
+        var summary = Text("");
+        var list = new ListView(this);
+        body.AddView(filter);
+        body.AddView(summary);
+        body.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+        int selected = -1;
+        FrequencyEntry[] rows = [];
+        var previousFrequency = Button("Previous", () => { });
+        var randomFrequency = Button("Random", () => { });
+        var nextFrequency = Button("Next", () => { });
+        previousFrequency.ContentDescription = "Previous frequency";
+        randomFrequency.ContentDescription = "Random frequency";
+        nextFrequency.ContentDescription = "Next frequency";
+        body.AddView(Bar(previousFrequency, randomFrequency, nextFrequency));
+        var page = OpenFmPage("Frequency Directory", body, anchor, out _, options);
+        TrackTuning(page);
+        previousFrequency.Click += (_, _) => Browse(-1);
+        randomFrequency.Click += (_, _) => Browse(0);
+        nextFrequency.Click += (_, _) => Browse(1);
+        var (type, order, now, stars) = FrequencyDirectory.ReadFilters();
+        var country = FrequencyDirectory.ReceiverCountry(receiver.CountryName, receiver.Country, receiver.City);
+        bool local = country != null && FrequencyDirectory.ReceiverCountryOnly;
+        list.ChoiceMode = ChoiceMode.Single;
+        void UpdateButtons()
+        {
+            previousFrequency.Enabled = randomFrequency.Enabled = nextFrequency.Enabled =
+                KiwiTuning.Browse(rows, selected, 1) >= 0;
+        }
+        void Reveal(bool focus)
+        {
+            int index = selected;
+            if (index < 0) return;
+            var snapshot = rows;
+            list.Post(() =>
+            {
+                if (!page.IsShowing || rows != snapshot || selected != index) return;
+                var sample = list.Adapter!.GetView(index, null, list)!;
+                sample.Measure(View.MeasureSpec.MakeMeasureSpec(list.Width, MeasureSpecMode.Exactly), 0);
+                list.SetSelectionFromTop(index, Math.Max(0, (list.Height - sample.MeasuredHeight) / 2));
+                if (focus) list.PostOnAnimation(new Java.Lang.Runnable(() =>
+                {
+                    if (page.IsShowing && rows == snapshot && selected == index &&
+                        list.GetChildAt(index - list.FirstVisiblePosition) is { } item)
+                        RestorePanelFocus(item);
+                }));
+            });
+        }
+        void Browse(int direction)
+        {
+            int index = KiwiTuning.Browse(rows, selected, direction);
+            if (index >= 0 && Tune(index)) Reveal(direction == 0);
+        }
+        bool Tune(int index)
+        {
+            var row = rows[index];
+            if (!tuning.TuneListing(row))
+            {
+                summary.Text = "Reconnect this receiver to tune.";
+                list.ClearChoices();
+                if (selected >= 0) list.SetItemChecked(selected, true);
+                return false;
+            }
+            summary.Text = $"{row.Dial:0.######} MHz {row.Mode}";
+            selected = index;
+            list.SetItemChecked(index, true);
+            UpdateButtons();
+            return true;
+        }
+        void Reload(bool opening = false)
+        {
+            rows = tuning.Find(filter.Text ?? "", type, order, now, stars, local ? country : null);
+            summary.Text = $"{rows.Length} · {FrequencyDirectory.Categories[type]} · {(local ? country : FrequencyDirectory.Source)} · UTC";
+            list.Adapter = new FrequencyRows(this, global::Android.Resource.Layout.SimpleListItemSingleChoice,
+                rows.Select(row => row.Label).ToArray());
+            selected = FrequencyDirectory.CurrentIndex(rows, tuning.Frequency, tuning.Mode.ToString());
+            UpdateButtons();
+            if (selected < 0) return;
+            list.SetItemChecked(selected, true);
+            if (opening) Reveal(true);
+        }
+        filter.Text = lastFrequencyQuery;
+        filter.TextChanged += (_, _) => { lastFrequencyQuery = filter.Text ?? ""; Reload(); };
+        options.Click += (_, _) =>
+        {
+            var controls = PanelContent();
+            var live = new CheckBox(this) { Text = "Scheduled now", Checked = now };
+            var saved = new CheckBox(this) { Text = "Favourites only", Checked = stars };
+            var nearby = new CheckBox(this)
+            {
+                Text = country == null ? "Receiver country unknown" : $"Receiver country only ({country})",
+                Enabled = country != null, Checked = local
+            };
+            var compact = new CheckBox(this) { Text = "Compact view", Checked = FrequencyDirectory.CompactView };
+            controls.AddView(compact);
+            controls.AddView(nearby);
+            controls.AddView(live);
+            controls.AddView(saved);
+            Spinner Choice(string name, string[] values, int selected)
+            {
+                AddHeading(controls, name);
+                var choice = new Spinner(this) { ContentDescription = name };
+                var adapter = new ArrayAdapter<string>(this, global::Android.Resource.Layout.SimpleSpinnerItem, values);
+                adapter.SetDropDownViewResource(global::Android.Resource.Layout.SimpleSpinnerDropDownItem);
+                choice.Adapter = adapter;
+                choice.SetSelection(selected);
+                controls.AddView(choice);
+                return choice;
+            }
+            var types = Choice("Signal type", FrequencyDirectory.Categories, type);
+            var orders = Choice("Sort by", FrequencyDirectory.Orders, order);
+            controls.AddView(Text(FrequencyDirectory.Hint));
+            var done = Button("Done", () => { });
+            var settings = OpenFmPage("Filter frequencies", Scroll(controls), options, out _, done);
+            TrackTuning(settings);
+            done.Click += (_, _) =>
+            {
+                FrequencyDirectory.CompactView = compact.Checked;
+                if (country != null) FrequencyDirectory.ReceiverCountryOnly = local = nearby.Checked;
+                now = live.Checked;
+                stars = saved.Checked;
+                type = Math.Max(0, types.SelectedItemPosition);
+                order = Math.Max(0, orders.SelectedItemPosition);
+                FrequencyDirectory.SaveFilters(type, order, now, stars);
+                Reload();
+                settings.Dismiss();
+            };
+        };
+        list.ItemClick += (_, args) =>
+        {
+            if ((uint)args.Position >= rows.Length) return;
+            Tune(args.Position);
+        };
+        list.ItemLongClick += (_, args) =>
+        {
+            if ((uint)args.Position >= rows.Length) return;
+            args.Handled = true;
+            var row = rows[args.Position];
+            var lines = row.DetailLines;
+            var info = PanelContent();
+            info.AddView(Text("Tap a line to copy"));
+            var detailsList = new ListView(this)
+            {
+                Adapter = new FrequencyRows(this, global::Android.Resource.Layout.SimpleListItem1, lines)
+            };
+            detailsList.ItemClick += (_, tap) =>
+            {
+                if ((uint)tap.Position < lines.Length && !CopyInfoText("Frequency listing", lines[tap.Position], "Copied."))
+                    Toast.MakeText(this, "Clipboard unavailable.", ToastLength.Short)?.Show();
+            };
+            info.AddView(detailsList, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
+            var star = ToolbarButton(Resource.Drawable.favourite_outline, "Add to frequency favourites", () => { });
+            var details = OpenFmPage("Frequency details", info, list, out var heading, star);
+            TrackTuning(details);
+            star.ImageTintList = heading.TextColors;
+            void UpdateStar()
+            {
+                bool saved = FrequencyDirectory.IsFavourite(row);
+                star.SetImageResource(saved ? Resource.Drawable.favourite_filled : Resource.Drawable.favourite_outline);
+                star.TooltipText = star.ContentDescription = saved ? "Remove from frequency favourites" : "Add to frequency favourites";
+            }
+            UpdateStar();
+            star.Click += (_, _) =>
+            {
+                bool changed = FrequencyDirectory.Toggle(row);
+                UpdateStar();
+                string text = !changed ? "Could not save favourites." :
+                    FrequencyDirectory.IsFavourite(row) ? "Added to favourites." : "Removed from favourites.";
+                Toast.MakeText(this, text, ToastLength.Short)?.Show();
+            };
+            int previous = args.Position;
+            details.DismissEvent += (_, _) =>
+            {
+                if (stars) Reload();
+                if (rows.Length == 0) return;
+                int index = Math.Min(previous, rows.Length - 1);
+                if (index < list.FirstVisiblePosition || index > list.LastVisiblePosition) list.SetSelection(index);
+                list.Post(() =>
+                {
+                    if (page.IsShowing && list.GetChildAt(index - list.FirstVisiblePosition) is { } item) RestorePanelFocus(item);
+                });
+            };
+        };
+        Reload(opening: true);
+    }
+
     private void ShowKiwiTuning(FmdxReceiver receiver, View anchor)
     {
         ISessionReceiverAudio? Listening() => playback.ConnectedReceiver(receiver);
@@ -44,6 +251,8 @@ public sealed partial class MainActivity
         field.SetSelectAllOnFocus(true);
         body.AddView(field);
         var modeColumn = AddWheel(body, mode, "Mode");
+        var directory = ToolbarButton(Resource.Drawable.fm_directory, "Frequency Directory", () => { });
+        directory.Click += (_, _) => ShowFrequencyDirectory(tuning, receiver, directory);
         body.AddView(status);
         var now = ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
         var more = ToolbarButton(Resource.Drawable.toolbar_more, "More Tuning Options", () => { });
@@ -51,7 +260,8 @@ public sealed partial class MainActivity
         {
             if (Listening() is { } current) ShowReceiverListening(receiver, current, more);
         };
-        var dialog = OpenFmPage("Tune " + receiver.Name, Scroll(body), anchor, out _, more, now);
+        var dialog = OpenFmPage("Tune", Scroll(body), anchor, out _, now, directory, more);
+        TrackTuning(dialog);
         string lastFrequency = "";
         int gridRevision = -1;
         string[] modes = [];
@@ -134,7 +344,8 @@ public sealed partial class MainActivity
 
         void Render()
         {
-            status.Text = $"{receiver.Name}\n{tuning.ReceiverStatus}";
+            status.Text = $"{receiver.Name}\n{tuning.ReceiverStatus}" + FrequencyDirectory.Identify(tuning.Frequency);
+            directory.Enabled = tuning.Available;
             more.Enabled = tuning.Available;
             var names = Enumerable.Range(0, tuning.ModeCount).Select(tuning.ModeAt).ToArray();
             if (!modes.SequenceEqual(names))
