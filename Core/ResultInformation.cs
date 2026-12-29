@@ -15,6 +15,7 @@ public static class ResultInformation
             new("Type", kind),
             new("Format", row.Format)
         };
+        if (!string.IsNullOrWhiteSpace(row.ReceiverNotes)) fields.Add(new("Receiver notes", row.ReceiverNotes));
         if (row.Bitrate is int bitrate) fields.Add(new("Bitrate", $"{bitrate} kbps"));
         if (row.Listeners is int listeners) fields.Add(new("Listeners", listeners.ToString()));
         if (!string.IsNullOrWhiteSpace(playingTitle)) fields.Add(new("Playing", playingTitle) { IsTitle = true });

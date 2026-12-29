@@ -8,4 +8,5 @@
         <item name="android:statusBarColor">#F0F4F6</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+    <style name="CastDialogTheme" parent="Theme.AppCompat.DayNight.Dialog" />
 </resources>

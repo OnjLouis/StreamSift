@@ -90,7 +90,39 @@ if (args.Length > 0)
     return;
 }
 
-int checks = SharedFavouritesChecks.Run() + await FavouriteImportChecks.RunAsync() + MobileFavouriteChecks.Run() + MobilePlaybackChecks.Run() + await MobilePlaybackChecks.CheckSearchHeartbeatAsync() +
+var stationsToSave = FavouritePlaylist.Parse("""
+    #EXTM3U
+    #EXTINF:-1,BBC Radio 1
+    https://as-hls-uk-live.akamaized.net/pool_01505109/live/uk/bbc_radio_one/bbc_radio_one.isml/bbc_radio_one-audio%3d320000.norewind.m3u8
+    #EXTINF:0,Live playlist with unknown length
+    https://radio.example/live.m3u8
+    http://93.184.216.34:8000/live
+    https://radio.example/get_link?url=https://music.example/live.mp3&lang=es&gdpr=0&gdpr_consent=null
+    https://radio.example/list.m3u8?token=secret
+    https://radio.example/opaque-session/playlist.m3u8
+    https://radio.example/get_link?url=https%3A%2F%2Fmusic.example%2Flive%3Fsig%3Dx
+    https://radio.example/chunk.ts
+    https://radio.example/audio.m4s
+    http://127.0.0.1/live
+    """u8);
+if (stationsToSave.Stations is not [{ IsHls: true, IsTrack: false }, { IsHls: true, IsTrack: false }, { IsHls: false }, { IsHls: false }] ||
+    stationsToSave.Skipped != 6 || !FavouritePlaylist.Parse(FavouritePlaylist.Export(stationsToSave.Stations))
+        .Stations.SequenceEqual(stationsToSave.Stations))
+    throw new Exception("Stable public HLS, IP and parameterised radio links should round-trip without signed URLs or segments.");
+
+var coverFeed = new Uri("https://example.org/podcast/feed.xml");
+var coverTest = PodcastFeed.Read("""
+    <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+    <image><url>show.jpg</url></image>
+    <item><itunes:image href="/episode.png"/><enclosure url="one.mp3"/></item>
+    <item><itunes:image href="https://127.0.0.1/hidden"/><enclosure url="two.mp3"/></item>
+    </channel></rss>
+    """u8.ToArray(), coverFeed, coverFeed, CancellationToken.None);
+if (coverTest?.Tracks.Select(row => row.PodcastArtwork?.AbsoluteUri).SequenceEqual(
+    ["https://example.org/episode.png", "https://example.org/podcast/show.jpg"]) != true)
+    throw new Exception("Podcast episode covers override the show image and unsafe covers fall back.");
+
+int checks = 2 + SharedFavouritesChecks.Run() + await FavouriteImportChecks.RunAsync() + MobileFavouriteChecks.Run() + MobilePlaybackChecks.Run() + await MobilePlaybackChecks.CheckSearchHeartbeatAsync() +
     await AndroidReleaseCheckChecks.RunAsync() + await AndroidUpdateChecks.RunAsync() +
     await TrackDownloadChecks.RunAsync() + await AndroidMediaInputChecks.RunAsync() + KiwiStepPlanChecks.Run();
 void Require(bool condition, string message)
@@ -98,6 +130,17 @@ void Require(bool condition, string message)
     if (!condition) throw new Exception(message);
     checks++;
 }
+
+var castStation = new Station("Public", new Uri("https://radio.example/live"), "MP3", 128, new Uri("https://radio.example/"), false);
+Require(StreamSift.Mobile.CastStation.ContentType(castStation) == "audio/mpeg" &&
+    StreamSift.Mobile.CastStation.ContentType(castStation with { Format = "AAC+" }) == "audio/aac" &&
+    StreamSift.Mobile.CastStation.ContentType(castStation with { IsHls = true }) == "application/x-mpegURL",
+    "Cast must hand off the public stream using the correct media type.");
+foreach (var unsupported in new[] { castStation with { IsTrack = true }, castStation with { IsVideo = true },
+    castStation with { LocalOnly = true }, castStation with { Format = "KiwiSDR receiver" },
+    castStation with { Url = new Uri("https://radio.example/live?token=private") },
+    castStation with { Url = new Uri("http://127.0.0.1/relay") } })
+    Require(StreamSift.Mobile.CastStation.ContentType(unsupported) == null, "Cast must exclude unsafe or phone-only media.");
 
 var fallbackUri = new Uri("https://radio.example/live");
 var fallbackHit = new SearchResult([new Station("Verified", fallbackUri, "MP3", 128, fallbackUri, false)], 2, 0, false);

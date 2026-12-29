@@ -550,15 +550,14 @@ internal sealed class SessionStore(string directory)
     private static bool SameMedia(Station first, Station second) => first.Url == second.Url && first.IsTrack == second.IsTrack;
     private static string QueueFile(int slot) => slot == 1 ? PlaybackQueueA : PlaybackQueueB;
 
-    internal static bool CanSave(Station? row) => row is { IsVideo: false, IsHls: false } &&
-        SafeText(row.Name, 512) && SafeText(row.Format, 32) && row.Format != "HLS" &&
+    internal static bool CanSave(Station? row) => row != null && FavouritePlaylist.CanSave(row) &&
         (row.FileSizeLabel == null || SafeText(row.FileSizeLabel, 64)) &&
-        StableAddress(row.Url, PublicLiveRadio.CanUseHttp(row)) &&
-        (StableAddress(row.FoundOn, PublicLiveRadio.CanUseHttp(row)) ||
+        (!row.IsTrack || row.Url.Scheme == Uri.UriSchemeHttps) &&
+        (!row.IsTrack || StableAddress(row.FoundOn) ||
             row.IsPodcastEpisode && row.FoundOn is { IsAbsoluteUri: true, HostNameType: UriHostNameType.Dns } &&
                 SafePodcastFeed(row.FoundOn));
 
-    internal static Station WithoutScanTitle(Station row) => row.ScanTitle == null ? row : row with { ScanTitle = null };
+    internal static Station WithoutScanTitle(Station row) => row.IsTrack ? row with { ScanTitle = null } : FavouritePlaylist.SafeSource(row);
 
     private static SavedPlace Sanitize(SavedPlace place)
     {
@@ -577,7 +576,6 @@ internal sealed class SessionStore(string directory)
     private static bool SafeText(string? text, int length) =>
         text is { Length: > 0 } && text.Length <= length && !text.Any(char.IsControl);
 
-    // Signed media addresses can carry a session in the query or in an HLS path.
     private static bool StableAddress(Uri? url, bool allowHttp = false) => url is
         { IsAbsoluteUri: true, HostNameType: UriHostNameType.Dns } &&
         (url.Scheme == Uri.UriSchemeHttps || allowHttp && url.Scheme == Uri.UriSchemeHttp) &&

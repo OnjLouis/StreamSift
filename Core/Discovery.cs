@@ -29,6 +29,10 @@ public sealed record Station(string Name, Uri Url, string Format, int? Bitrate, 
     public string? DatePublishedLabel => DatePublished?.ToLocalTime().ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     [System.Text.Json.Serialization.JsonIgnore]
     public string? PodcastComment { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? PodcastArtwork { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReceiverNotes { get; init; }
     public long? FileSizeBytes { get; init; }
     public string? FileSizeLabel { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -669,6 +673,15 @@ public sealed class Discovery(HttpClient client)
                 var verified = station with { Url = address, FoundOn = address };
                 if (!FavouritePlaylist.CanSave(verified, httpsOnly: true)) continue;
                 string? type = response.Content.Headers.ContentType?.MediaType;
+                if (station.IsHls)
+                {
+                    await using var playlist = await response.Content.ReadAsStreamAsync(deadline.Token);
+                    var header = new byte[7];
+                    if (await playlist.ReadAtLeastAsync(header, header.Length, false, deadline.Token) == header.Length &&
+                        header.AsSpan().SequenceEqual("#EXTM3U"u8))
+                        return verified;
+                    continue;
+                }
                 if (type != null && !(ServerListings.AudioType(type) || type is "application/octet-stream" or "application/ogg"))
                     continue;
                 await using var body = await response.Content.ReadAsStreamAsync(deadline.Token);

@@ -5,8 +5,8 @@ namespace StreamSift;
 
 public static class PublicLiveRadio
 {
-    // HTTPS-only remains the default for files, feeds and HLS playlists.
-    public static bool CanUseHttp(Station station) => station is { IsTrack: false, IsHls: false, IsVideo: false } &&
+    // Only public live radio may use HTTP.
+    public static bool CanUseHttp(Station station) => station is { IsTrack: false, IsVideo: false } &&
         station.Url.Scheme == Uri.UriSchemeHttp && PublicNetwork.TryUrl(station.Url.AbsoluteUri, null, out _);
 
     public static async Task<HttpResponseMessage> OpenAsync(HttpClient client, Uri address, CancellationToken token,

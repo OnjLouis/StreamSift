@@ -12,6 +12,20 @@ internal static class MobileFavouriteChecks
             var url = new Uri("https://audio.example/radio");
             var station = new Station("listen", url, "MP2", 192, url, false);
             var next = station with { Name = "Next", Url = new Uri(url, "next") };
+            var publicList = FavouritePlaylist.Parse("""
+                #EXTM3U
+                #EXTINF:-1,Radio
+                https://audio.example/bbc-audio%3d320000.norewind.m3u8
+                http://93.184.216.34:8000/live
+                https://radio.example/get_link?url=https://music.example/live.mp3&lang=es&gdpr=0&gdpr_consent=null
+                """u8);
+            var fresh = new SessionStore(Path.Combine(root, "round-trip"));
+            Check(publicList.Stations.Length == 3 && publicList.Stations.All(row => fresh.SetFavourite(row, true)),
+                "Stable HLS, public IP and station selectors can be saved.");
+            var restoredRadio = new SessionStore(Path.Combine(root, "round-trip")).ReadFavourites();
+            Check(restoredRadio.SequenceEqual(publicList.Stations) && restoredRadio[0].IsHls &&
+                FavouritePlaylist.Parse(FavouritePlaylist.Export(restoredRadio)).Stations.SequenceEqual(restoredRadio),
+                "Mobile restarts and exports keep HLS live and preserve the original address.");
             var legacy = Path.Combine(root, "Favourites.json");
             File.WriteAllText(legacy, JsonSerializer.Serialize(new[] { station }, SessionJson.Default.StationArray));
             string original = File.ReadAllText(legacy);
@@ -72,7 +86,7 @@ internal static class MobileFavouriteChecks
                 "Restoring preserves playlist membership, custom names and order.");
             Check(!damaged.RestoreFavouriteBackup(new FavouriteBackup(999, [])) &&
                 new SessionStore(root).ReadFavouriteGroups().Length == 3, "An unsupported backup leaves the library intact.");
-            var localAddress = new Uri("https://audio.example/legacy.m3u8");
+            var localAddress = new Uri("http://audio.example/legacy");
             var localOnly = station with { Name = "Local Only", Url = localAddress, FoundOn = localAddress };
             Check(store.ImportFavourites([localOnly], "Local Playlist") == 1 &&
                 store.ApplySharedFavourites([new SharedFavouriteGroup("Remote Playlist", [next])]) &&

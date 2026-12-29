@@ -186,6 +186,7 @@ internal sealed partial class AndroidPlayback
 
     internal void CloseTask()
     {
+        if (Casting) DisconnectCast(resume: false);
         Checkpoint();
         CancelVoiceLookup();
         resumeAfterFocusGain = false;
@@ -218,6 +219,16 @@ internal sealed partial class AndroidPlayback
     {
         if (Current is not { } item || Active || resumeAfterFocusGain) return;
         launchResume = false;
+        if (Casting)
+        {
+            if (!serviceAlreadyStarted && CastStation.ContentType(item) is { } mime)
+            {
+                LoadCast(item, mime);
+                return;
+            }
+            DisconnectCast(resume: false);
+            if (!serviceAlreadyStarted) Failed?.Invoke("Casting stopped. This item plays on this device.");
+        }
         if (!holdingFocus)
         {
             holdingFocus = audio.RequestAudioFocus(focus) == AudioFocusRequest.Granted;
@@ -280,6 +291,11 @@ internal sealed partial class AndroidPlayback
     {
         CancelVoiceLookup();
         resumeAfterFocusGain = false;
+        if (Casting)
+        {
+            PauseCast();
+            return;
+        }
         PausePlayback(retainAudioFocus: false);
     }
 
@@ -649,9 +665,52 @@ internal sealed partial class AndroidPlayback
         audio.AbandonAudioFocusRequest(focus);
     }
 
+    internal Android.Graphics.Bitmap? Cover { get; private set; }
+    private Uri? coverUrl;
+    private CancellationTokenSource? coverRequest;
+
+    private void SelectCover(Uri? url)
+    {
+        if (url == coverUrl) return;
+        coverRequest?.Cancel();
+        coverRequest = null;
+        coverUrl = url;
+        Cover = null;
+        if (url != null) _ = LoadCoverAsync(url, coverRequest = new());
+    }
+
+    private async Task LoadCoverAsync(Uri url, CancellationTokenSource request)
+    {
+        try
+        {
+            var bytes = await PodcastCover.LoadAsync(url, request.Token);
+            if (bytes == null || request != coverRequest) return;
+            var bitmap = await Task.Run(() =>
+            {
+                using var options = new Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
+                Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, options);
+                int side = Math.Max(options.OutWidth, options.OutHeight);
+                if (side is <= 0 or > 16384) return null;
+                options.InJustDecodeBounds = false;
+                options.InSampleSize = 1;
+                while (side / options.InSampleSize > 512) options.InSampleSize *= 2;
+                return Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, options);
+            });
+            if (request != coverRequest || bitmap == null) return;
+            Cover = bitmap;
+            Changed?.Invoke();
+        }
+        finally
+        {
+            if (request == coverRequest) coverRequest = null;
+            request.Dispose();
+        }
+    }
+
     private void SetState(TransportState state)
     {
         State = state;
+        SelectCover(Current is { IsPodcastEpisode: true } episode ? episode.PodcastArtwork : null);
         UpdateFades();
         main.RemoveCallbacks(tick);
         if (Active && Current?.IsTrack == true) main.PostDelayed(tick, CheckpointMilliseconds);

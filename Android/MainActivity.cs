@@ -96,6 +96,7 @@ public sealed partial class MainActivity : Activity
         playback.FavouritesChanged += RefreshOpenedFavourites;
         playback.RevealRelativeItem += ScrollToPlayingRow;
         playback.Failed += Announce;
+        playback.CastConnected += Announce;
         _ = playback.RestoreLegacyFmQueueAsync(fmCatalogue);
         UpdatePlayback();
         if (savedInstanceState == null && LastNonConfigurationInstance == null) HandleIncomingMedia(Intent);
@@ -180,6 +181,7 @@ public sealed partial class MainActivity : Activity
         playback.FavouritesChanged -= RefreshOpenedFavourites;
         playback.RevealRelativeItem -= ScrollToPlayingRow;
         playback.Failed -= Announce;
+        playback.CastConnected -= Announce;
         cue?.Release();
         cue?.Dispose();
         base.OnDestroy();

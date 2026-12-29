@@ -10,6 +10,7 @@
     <Compile Include="../iOS/ReceiverFrequencyGrid.cs" />
     <Compile Include="../iOS/KiwiTuning.cs" />
     <ProjectReference Include="../Core/Core.csproj" />
+    <Compile Include="../iOS/CastStation.cs" />
     <Compile Include="../Android/AndroidReleaseCheck.cs;../Android/AndroidUpdatePayload.cs;../Android/AndroidMediaInput.cs" />
     <Compile Include="../iOS/LiveAudioStream.cs;../iOS/LiveRetry.cs;../iOS/PlaybackTimers.cs;../iOS/SearchHeartbeat.cs;../iOS/SessionStore.cs;../Windows/ResultView.cs" />
     <Compile Include="../iOS/TrackDownload.cs;../iOS/PublicMediaResponse.cs" />

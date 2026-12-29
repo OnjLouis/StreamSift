@@ -124,6 +124,7 @@ public sealed class PlaybackService : Service
         if (tags?.Album is { } album) metadata.PutString(MediaMetadata.MetadataKeyAlbum, album);
         if (playback.Duration > 0) metadata.PutLong(MediaMetadata.MetadataKeyDuration, playback.Duration);
         if (favourite != null) metadata.PutRating(MediaMetadata.MetadataKeyUserRating, Rating.NewHeartRating(saved));
+        if (playback.Cover != null) metadata.PutBitmap(MediaMetadata.MetadataKeyAlbumArt, playback.Cover);
         session.SetMetadata(metadata.Build());
 
         var open = PendingIntent.GetActivity(this, 0, new Intent(this, typeof(MainActivity)),
@@ -132,6 +133,7 @@ public sealed class PlaybackService : Service
         var notice = new Notification.Builder(this, Channel).SetSmallIcon(Resource.Drawable.streamsift)!
             .SetContentTitle(title)!.SetContentText(subtitle)!
             .SetContentIntent(open)!.SetOnlyAlertOnce(true)!.SetOngoing(playback.Active)!.SetStyle(style)!;
+        if (playback.Cover != null) notice.SetLargeIcon(playback.Cover);
         int count = 0;
         if (canPrevious)
         {

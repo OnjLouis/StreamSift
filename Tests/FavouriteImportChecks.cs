@@ -17,9 +17,9 @@ internal static class FavouriteImportChecks
             http://audio.example:8000/old
             """u8);
         string reasons = FavouritePlaylist.MobileImportSummary(list, 1, 0, 0, 1);
-        Require(list.Stations.Length == 2 && list.Skipped == 4 &&
+        Require(list.Stations.Length == 3 && list.Skipped == 3 &&
             reasons.Contains("duplicate entry") && reasons.Contains("invalid or non-public") &&
-            reasons.Contains("URL parameters") && reasons.Contains("HLS playback link") && reasons.Contains("background"),
+            reasons.Contains("URL parameters") && list.Stations[1].IsHls && reasons.Contains("background"),
             "The import explains each kind of skip and keeps HTTP entries for checking.");
         var exported = FavouritePlaylist.Parse("""
             #EXTM3U
@@ -55,7 +55,7 @@ internal static class FavouriteImportChecks
             })));
 
             importer.Import(list, "Playlist.m3u");
-            Require(store.ReadFavouriteGroups().Single().Stations.Select(row => row.Url.AbsolutePath).SequenceEqual(["/listen"]),
+            Require(store.ReadFavouriteGroups().Single().Stations.Select(row => row.Url.AbsolutePath).SequenceEqual(["/listen", "/index.m3u8"]),
                 "The playable HTTPS entry is saved while repairs wait.");
             importer.Import(exported, "StreamSift Favourites.m3u8");
             Require(store.ReadFavouriteGroups().Single(group => group.Key == "").Stations.Select(row => row.Url.AbsolutePath)
@@ -63,7 +63,7 @@ internal static class FavouriteImportChecks
             release.TrySetResult();
             await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Require(store.ReadFavouriteGroups().Single(group => group.Key == "Playlist").Stations
-                    .Select(row => row.Url.AbsolutePath).SequenceEqual(["/listen", "/old"]) &&
+                    .Select(row => row.Url.AbsolutePath).SequenceEqual(["/listen", "/index.m3u8", "/old"]) &&
                 store.ReadFavouriteGroups().Single(group => group.Key == "").Stations.Length == 1 &&
                 importer.RecentReports.Contains("2 already in Favourites"),
                 "The verified HTTPS replacement stays in the original playlist and is skipped from the exported copy.");

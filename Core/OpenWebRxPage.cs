@@ -20,6 +20,9 @@ public static class OpenWebRxPage
 
         var root = new UriBuilder(address) { Path = address.AbsolutePath.TrimEnd('/') + "/" }.Uri;
         return new Station(Extraction.Label(page.Title) ?? address.IdnHost, root, MediaFormat,
-            null, root, false) { LocalOnly = local };
+            null, root, false) {
+                LocalOnly = local,
+                ReceiverNotes = Extraction.Label(page.QuerySelector("meta[name=description],meta[property='og:description']")?.GetAttribute("content"))
+            };
     }
 }

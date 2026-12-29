@@ -20,7 +20,7 @@ internal sealed partial class AndroidPlayback
     {
         CancelVoiceLookup();
         CancelNext();
-        if (!Preferences.BufferNext || State != TransportState.Playing)
+        if (Casting || !Preferences.BufferNext || State != TransportState.Playing)
         {
             StartEntry(entries, target, fromFavourites, reveal: reveal);
             return;

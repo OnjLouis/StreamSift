@@ -73,7 +73,11 @@ internal sealed class KiwiCatalogue
             if (separator > 0 && location.Length != 0 &&
                 name.AsSpan(separator + 1).Trim().Equals(location, StringComparison.OrdinalIgnoreCase))
                 name = name[..separator].TrimEnd();
-            receivers.TryAdd(address, new(name, location, "", "", address, band));
+            var notes = new List<string>();
+            if (Label(row, "antenna") is { Length: > 0 } aerial) notes.Add($"Antenna: {aerial}");
+            if (Label(row, "sdr_hw") is { Length: > 0 } hardware) notes.Add($"Receiver: {hardware}");
+            receivers.TryAdd(address, new(name, location, "", "", address, band,
+                Notes: notes.Count == 0 ? null : string.Join(". ", notes)));
         }
         return receivers.Values.ToArray();
     }

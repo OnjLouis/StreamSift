@@ -11,6 +11,7 @@ internal static class PrivacyNotice
     internal const string Text =
         "StreamSift does not require an account and does not send usage analytics to its developer. " +
         "Settings, recent successful searches, saved results, playback position and favourites are kept on your device.\n\n" +
+        "If you choose Cast, the selected speaker receives the public station link and name. Google Cast sends anonymous device and Cast activity diagnostics to Google. \n\n" +
         "Searches and playback connect to the sites, station directory services and media hosts they use. " +
         "Those services can see ordinary connection information such as your IP address and the address requested. " +
         SearchNotice +

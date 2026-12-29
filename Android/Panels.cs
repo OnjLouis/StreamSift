@@ -11,6 +11,7 @@ namespace StreamSift.Mobile;
 
 public sealed partial class MainActivity
 {
+    private ImageView? panelCover;
     private TextView? panelStatus;
     private Button? panelPrevious, panelPlay, panelNext;
     private Button? panelFavourite;
@@ -481,11 +482,17 @@ public sealed partial class MainActivity
         content.AddView(Bar(panelPrevious, panelPlay, panelNext));
         panelStatus = Text("");
         content.AddView(panelStatus);
+        var castButton = Button("Cast", () => playback.ChooseCast(this));
+        content.AddView(castButton);
         panelFavourite = Button("Add to Favourites", SaveNowPlayingFavourite);
         content.AddView(panelFavourite);
         var randomFromQueue = Button("Play Random", () =>
             playback.PlayRandomFromQueue(row => Announce($"Playing {preferences.DisplayName(row.Name)}")));
         content.AddView(randomFromQueue);
+        panelCover = new ImageView(this) { ImportantForAccessibility = ImportantForAccessibility.No };
+        panelCover.SetScaleType(ImageView.ScaleType.FitCenter);
+        content.AddView(panelCover, new LinearLayout.LayoutParams(LayoutParams.MatchParent,
+            (int)(132 * Resources!.DisplayMetrics!.Density)));
 
         seekControls = Column();
         position = new SeekBar(this) { ContentDescription = "Playback position" };
@@ -538,6 +545,9 @@ public sealed partial class MainActivity
         content.AddView(fileOptions);
         void RefreshQueueOptions()
         {
+            castButton.Text = CastStation.ButtonLabel(playback.CastDeviceName);
+            castButton.Visibility = playback.Casting || CastStation.ContentType(playback.Current) != null ? ViewStates.Visible : ViewStates.Gone;
+            volume.Enabled = !playback.Casting;
             randomFromQueue.Visibility = playback.CanRandom ? ViewStates.Visible : ViewStates.Gone;
             fileOptions.Visibility = playback.Current?.IsTrack == true ? ViewStates.Visible : ViewStates.Gone;
         }
@@ -550,6 +560,7 @@ public sealed partial class MainActivity
             playback.Changed -= RefreshQueueOptions;
             if (refreshPanel != null) main.RemoveCallbacks(refreshPanel);
             refreshPanel = null;
+            panelCover = null;
             panelStatus = null;
             panelFavourite = null;
             panelSpeed = panelCommentButton = null;
@@ -576,6 +587,11 @@ public sealed partial class MainActivity
         string description = playback.DisplayTitle is { } title
             ? $"{playback.State} {title}" : "Nothing playing";
         if (playback.TrackInfo?.Details is { } details) description += $"\n{details}";
+        if (panelCover != null)
+        {
+            panelCover.SetImageBitmap(playback.Cover);
+            panelCover.Visibility = playback.Cover == null ? ViewStates.Gone : ViewStates.Visible;
+        }
         if (panelStatus.Text != description) panelStatus.Text = description;
         panelPrevious.Enabled = playback.CanPrevious;
         panelPlay.Enabled = playback.Current != null;

@@ -63,6 +63,7 @@ internal static class PodcastFeed
                 channel.Element(ITunes + "author")?.Value, 256);
             var show = new PodcastShow(name, publisher, address);
 
+            var showArtwork = Artwork(atom ? root : root.Element("channel")!, address);
             var tracks = new List<Station>();
             var seen = new HashSet<Uri>();
             foreach (var episode in episodes)
@@ -94,7 +95,8 @@ internal static class PodcastFeed
                     metadata = details;
                     tracks.Add(FileIndex.Track(media, foundOn, file, format, title, size) with
                     {
-                        IsPodcastEpisode = true, PodcastEpisodeKey = episodeKey, DatePublished = details.Item1,
+                        IsPodcastEpisode = true, PodcastArtwork = Artwork(episode, address) ?? showArtwork,
+                        PodcastEpisodeKey = episodeKey, DatePublished = details.Item1,
                         EpisodeDurationSeconds = details.Item2, PodcastComment = details.Item3
                     });
                 }
@@ -110,6 +112,18 @@ internal static class PodcastFeed
         return string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             .Where(character => !char.IsControl(character)).Take(limit).ToArray() is { Length: > 0 } characters
             ? new string(characters) : null;
+    }
+
+    private static Uri? Artwork(XElement node, Uri feed)
+    {
+        var candidates = new[] { (string?)node.Element(ITunes + "image")?.Attribute("href"),
+            node.Element("image")?.Element("url")?.Value, node.Element(Atom + "logo")?.Value,
+            node.Element(Atom + "icon")?.Value };
+        foreach (var value in candidates)
+            if (!string.IsNullOrWhiteSpace(value) && PublicNetwork.TryUrl(value.Trim(), feed, out var url) &&
+                url.Scheme == Uri.UriSchemeHttps && url.Query.Length == 0 && url.AbsoluteUri.Length <= 2048)
+                return url;
+        return null;
     }
 
     private static string? EpisodeKey(XElement episode, bool atom, Uri feed)
