@@ -164,11 +164,14 @@ internal sealed partial class ResultDialog : AppearanceForm
         var list = new TypeAheadListBox { AccessibleName = "Radio receivers", Height = 220, HorizontalScrollbar = true };
         var resultCount = new Label { AutoSize = true };
         var feedback = new Label { AutoSize = true, MaximumSize = new(425, 0), Text = directoryStatus };
+        var notes = new TextBox { AccessibleName = "Receiver notes", ReadOnly = true, Multiline = true,
+            ScrollBars = ScrollBars.Vertical, Height = 54, TabStop = false };
         var dialog = new ResultDialog("Browse radio receivers", "Play receiver", openManual, 425,
             ("Filter radio receivers (F3):", filter, "Type a receiver name, location or provider such as KiwiSDR. F3 returns here. Down Arrow moves to the results."),
             ("Radio &receivers:", list, "Use the arrow keys or type a receiver name. Enter plays the receiver or opens tuning if it is already playing and can be tuned. Ctrl+T and Shift+Enter open tuning. Alt+Enter opens the receiver website. Escape closes the picker."),
             ("Matches:", resultCount, "The current number of matching public radio receivers."),
-            ("Status:", feedback, "Shows playback and tuning status."));
+            ("Status:", feedback, "Shows playback and tuning status."),
+            ("Receiver &notes:", notes, "Read the station owner's description, antenna or receiver information when supplied."));
         dialog.searchField = filter;
         void Report(string message)
         {
@@ -225,6 +228,9 @@ internal sealed partial class ResultDialog : AppearanceForm
         void UpdateTuneButton()
         {
             var selected = list.SelectedItem as FmdxReceiver;
+            string description = selected?.Notes ?? "No notes supplied.";
+            if (notes.Text != description) notes.Text = description;
+            notes.TabStop = selected?.Notes != null;
             dialog.primary.Text = selected != null && canTune(selected) ? "Tune receiver" : "Play receiver";
             dialog.primary.Enabled = !tuning && selected != null;
             if (website != null) website.Enabled = selected != null;

@@ -29,6 +29,10 @@ public sealed record Station(string Name, Uri Url, string Format, int? Bitrate, 
     public string? DatePublishedLabel => DatePublished?.ToLocalTime().ToString("d MMMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     [System.Text.Json.Serialization.JsonIgnore]
     public string? PodcastComment { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? PodcastArtwork { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReceiverNotes { get; init; }
     public long? FileSizeBytes { get; init; }
     public string? FileSizeLabel { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]

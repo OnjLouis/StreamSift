@@ -51,6 +51,7 @@ enum ContextGuide {
             description = "This is the title reported by the station during the scan. Command+R checks for the current title."
         case .datePublished: description = "This is the publication date given by the podcast feed."
         case .duration: description = "This is the running time given by the podcast feed."
+        case .comment where row.label == "Receiver notes": description = "Information provided by the receiver owner. F4 opens the full text."
         case .comment: description = "This is the episode description or notes. F4 opens the full comment."
         case .dateModified: description = "This is the date and time given by the directory."
         case .fileSize: description = "This is the file size given by the directory. The site may round the value."

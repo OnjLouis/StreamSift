@@ -23,6 +23,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
     var kiwi: KiwiBand? = nil
     var local: Bool = false
     var openWebRx: Bool? = nil
+    var notes: String? = nil
 
     var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
     var hasSessionTuning: Bool { kiwi != nil || openWebRx == true }
@@ -30,7 +31,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
 
     var station: Station {
         Station(name: name, url: address.absoluteString, format: hasSessionTuning ? provider + " receiver" : Self.mediaFormat,
-                bitrate: nil, foundOn: address.absoluteString, localOnly: local ? true : nil)
+                bitrate: nil, foundOn: address.absoluteString, localOnly: local ? true : nil, receiverNotes: notes)
     }
 
     static func from(_ station: Station) -> FMReceiver? {
@@ -78,7 +79,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
     }
 
     func matches(_ query: String) -> Bool {
-        let text = [name, city, country, countryName, provider, kiwi?.description ?? "", address.host ?? ""].joined(separator: " ")
+        let text = [name, city, country, countryName, provider, notes ?? "", kiwi?.description ?? "", address.host ?? ""].joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
@@ -235,6 +236,7 @@ struct FMReceiverPickerState {
     private let sort = NSPopUpButton(frame: .zero, pullsDown: false)
     private let check = NSButton()
     private let favourite = NSButton()
+    private let receiverNotes = NSTextField(wrappingLabelWithString: "")
     private let website = NSButton()
     private let status = NSTextField(labelWithString: "Loading public radio receivers…")
     private var catalogue: [FMReceiver] = []
@@ -312,7 +314,10 @@ struct FMReceiverPickerState {
         let options = NSStackView(views: [provider, country])
         let tuningOptions = NSStackView(views: [access, sort])
         let buttons = NSStackView(views: [play, random, check, favourite, cancel])
-        let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons, website])
+        receiverNotes.isSelectable = true
+        receiverNotes.setAccessibilityLabel("Receiver notes")
+        receiverNotes.preferredMaxLayoutWidth = 420
+        let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons, website, receiverNotes])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -414,6 +419,8 @@ struct FMReceiverPickerState {
         play.isEnabled = selected != nil
         favourite.isEnabled = selected != nil
         website.isEnabled = selected != nil
+        receiverNotes.isHidden = selected?.notes == nil
+        receiverNotes.stringValue = selected?.notes ?? ""
         play.title = selected.map(canTune) == true ? "Tune" : "Play"
         random.isEnabled = rows.contains { $0.addressIdentity != current }
         check.isEnabled = !catalogue.isEmpty && accessProbe == nil

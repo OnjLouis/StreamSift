@@ -12,6 +12,9 @@ internal static class FmDxPage
             return null;
         var root = new UriBuilder(address) { Path = address.AbsolutePath.TrimEnd('/') + "/" }.Uri;
         return new Station(Extraction.Label(page.Title) ?? address.IdnHost, root,
-            local ? LocalMedia.ReceiverFormat : "FM receiver", null, address, false) { LocalOnly = local };
+            local ? LocalMedia.ReceiverFormat : "FM receiver", null, address, false) {
+                LocalOnly = local,
+                ReceiverNotes = Extraction.Label(page.QuerySelector("meta[name=description],meta[property='og:description']")?.GetAttribute("content"))
+            };
     }
 }

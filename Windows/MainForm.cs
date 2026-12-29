@@ -1189,7 +1189,7 @@ internal sealed partial class MainForm : AppearanceForm
             typeAhead.SelectByTyping('l', 1900);
             if (typeAhead.SelectedIndex != 2) return 1;
         }
-        FmdxReceiver sample = new("Example receiver", "Example city", "GB", "United Kingdom", new Uri("https://dx.example.org/"));
+        FmdxReceiver sample = new("Example receiver", "Example city", "GB", "United Kingdom", new Uri("https://dx.example.org/"), Notes: "Rooftop aerial");
         decimal tuningStep = FmdxTuner.DefaultStepKHz;
         var sentFrequencies = new List<decimal>();
         using (var tuning = ResultDialog.TuneFmReceiver(sample, 92.9m, () => { }, tuningStep,
@@ -1350,7 +1350,9 @@ internal sealed partial class MainForm : AppearanceForm
             openWebsite: (_, receiver, _) => websiteOpened = receiver.Address))
         {
             var grid = picker.Controls.OfType<TableLayoutPanel>().Single();
-            var filter = grid.Controls.OfType<TextBox>().Single();
+            var filter = grid.Controls.OfType<TextBox>().Single(field => !field.ReadOnly);
+            var notes = grid.Controls.OfType<TextBox>().Single(field => field.ReadOnly);
+            if (notes.Text != sample.Notes || !notes.TabStop || notes.AccessibleName != "Receiver notes") return 1;
             var receiverList = grid.Controls.OfType<ListBox>().Single();
             var playReceiver = (Button)picker.AcceptButton!;
             var receiverButtons = playReceiver.Parent!;
@@ -1400,6 +1402,7 @@ internal sealed partial class MainForm : AppearanceForm
             }
             if (!Press(Keys.Control | Keys.T) || tuneRequests != 1) return 1;
             receiverList.SelectedItem = other;
+            if (notes.TabStop || notes.Text != "No notes supplied.") return 1;
             if (playReceiver.Text != "Play receiver") return 1;
             if (!Press(Keys.Control | Keys.T) || tuneRequests != 1) return 1;
             typeof(Button).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!

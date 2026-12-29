@@ -8,7 +8,7 @@ public sealed record FavouriteImport(Station[] Stations, int Skipped)
     public bool IsStreamSiftExport { get; init; }
     internal int Invalid { get; init; }
     internal int Parameters { get; init; }
-    internal int Hls { get; init; }
+    internal int Temporary { get; init; }
     internal int Unsupported { get; init; }
     internal int Duplicates { get; init; }
     internal int Insecure { get; init; }
@@ -39,8 +39,8 @@ public static class FavouritePlaylist
         Add(alreadySaved, "already in Favourites", "already in Favourites");
         Add(list.Duplicates, "duplicate entry in the file", "duplicate entries in the file");
         Add(list.Invalid, "invalid or non-public address", "invalid or non-public addresses");
-        Add(list.Parameters, "address with URL parameters, a fragment or credentials", "addresses with URL parameters, fragments or credentials");
-        Add(list.Hls, "HLS playback link", "HLS playback links");
+        Add(list.Parameters, "temporary or private address (URL parameters, a fragment or credentials)", "temporary or private addresses (URL parameters, fragments or credentials)");
+        Add(list.Temporary, "temporary link or media segment", "temporary links or media segments");
         Add(list.Unsupported, "unsupported playlist or media entry", "unsupported playlist or media entries");
         Add(list.OverLimit + overLimit, "over the favourites limit", "over the favourites limit");
         Add(list.Insecure + noHttps, "HTTP address without a verified HTTPS version", "HTTP addresses without a verified HTTPS version");
@@ -56,10 +56,14 @@ public static class FavouritePlaylist
     }
 
     public static bool CanSave(Station? station, bool httpsOnly = false) =>
-        station is { IsVideo: false, IsHls: false } && SafeText(station.Name, 512) && SafeText(station.Format, 32) &&
-        station.Format != PodcastOpml.FeedFormat && !station.Format.Equals("HLS", StringComparison.OrdinalIgnoreCase) &&
-        StableAddress(station.Url, httpsOnly) &&
-        !station.Url.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+        station is { IsVideo: false, LocalOnly: false } && SafeText(station.Name, 512) && SafeText(station.Format, 32) &&
+        station.Format != PodcastOpml.FeedFormat && StableAddress(station.Url, httpsOnly) &&
+        !(station.IsTrack && IsHls(station.Url, station.Format, station.IsHls)) &&
+        (!station.IsTrack || station.Url.Query.Length == 0 && station.Url.HostNameType == UriHostNameType.Dns);
+
+    private static bool IsHls(Uri url, string format, bool flagged = false) =>
+        flagged || format.Equals("HLS", StringComparison.OrdinalIgnoreCase) ||
+        url.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
 
     public static Station SafeSource(Station station) =>
         station with { FoundOn = StableAddress(station.FoundOn, httpsOnly: false) ? station.FoundOn : station.Url, ScanTitle = null };
@@ -70,7 +74,7 @@ public static class FavouritePlaylist
         foreach (var entry in entries.Where(row => CanSave(row, httpsOnly)).DistinctBy(row => row.Url).Take(MaxEntries))
         {
             text.Append("#EXTINF:").Append(entry.IsTrack ? "0," : "-1,").Append(entry.Name).Append('\n');
-            text.Append(FormatComment).Append(entry.Format).Append('\n');
+            text.Append(FormatComment).Append(entry.IsHls ? "HLS" : entry.Format).Append('\n');
             text.Append(entry.Url.AbsoluteUri).Append('\n');
         }
         var bytes = Utf8.GetBytes(text.ToString());
@@ -104,7 +108,7 @@ public static class FavouritePlaylist
 
         var entries = new List<Station>();
         var seen = new HashSet<Uri>();
-        int invalid = 0, parameters = 0, hls = 0, unsupported = 0, duplicates = 0, insecure = 0, overLimit = 0;
+        int invalid = 0, parameters = 0, temporary = 0, unsupported = 0, duplicates = 0, insecure = 0, overLimit = 0;
         bool markedExport = false, allTagged = true, sawEntry = false;
         if (content.AsSpan().TrimStart().StartsWith("[playlist]", StringComparison.OrdinalIgnoreCase))
         {
@@ -115,7 +119,7 @@ public static class FavouritePlaylist
 
         using var reader = new StringReader(content);
         string? name = null, format = null;
-        bool track = false;
+        bool track = false, zeroDuration = false;
         while (reader.ReadLine() is { } raw)
         {
             string line = raw.Trim();
@@ -129,6 +133,7 @@ public static class FavouritePlaylist
                 int durationEnd = comma >= 0 ? comma : line.Length;
                 track = double.TryParse(line.AsSpan(8, durationEnd - 8), NumberStyles.Float,
                     CultureInfo.InvariantCulture, out double seconds) && double.IsFinite(seconds) && seconds >= 0;
+                zeroDuration = track && seconds == 0;
                 format = null;
                 continue;
             }
@@ -139,40 +144,40 @@ public static class FavouritePlaylist
             }
             if (line == ExportComment) markedExport = true;
             if (line[0] == '#') continue;
-            Add(line, name, format, track);
+            Add(line, name, format, track, zeroDuration);
             name = format = null;
-            track = false;
+            track = zeroDuration = false;
         }
         return Result();
 
-        FavouriteImport Result() => new(entries.ToArray(), invalid + parameters + hls + unsupported + duplicates + insecure + overLimit)
+        FavouriteImport Result() => new(entries.ToArray(), invalid + parameters + temporary + unsupported + duplicates + insecure + overLimit)
         {
             IsStreamSiftExport = markedExport || sawEntry && allTagged,
-            Invalid = invalid, Parameters = parameters, Hls = hls, Unsupported = unsupported, Duplicates = duplicates,
+            Invalid = invalid, Parameters = parameters, Temporary = temporary, Unsupported = unsupported, Duplicates = duplicates,
             Insecure = insecure, OverLimit = overLimit
         };
 
-        void Add(string line, string? entryName, string? entryFormat, bool isTrack)
+        void Add(string line, string? entryName, string? entryFormat, bool isTrack, bool unknownDuration = false)
         {
             sawEntry = true;
             allTagged &= SafeText(entryFormat, 32);
             if (Uri.TryCreate(line, UriKind.Absolute, out var raw) &&
-                (raw.Query.Length > 1 || raw.Fragment.Length > 1 || raw.UserInfo.Length != 0))
+                (raw.UserInfo.Length != 0 || raw.Fragment.Length != 0 || !PublicParameters(raw)))
             {
                 parameters++;
                 return;
             }
-            if (line.Length > 2048 || !PublicNetwork.TryUrl(line, null, out var url) || url.HostNameType != UriHostNameType.Dns)
+            if (line.Length > 2048 || !PublicNetwork.TryUrl(line, null, out var url))
             {
                 invalid++;
                 return;
             }
             if (url.Query == "?") url = new UriBuilder(url) { Query = "" }.Uri;
             var title = SafeText(entryName, 512) ? entryName! : Extraction.Label(url.Segments.LastOrDefault()?.Trim('/')) ?? url.IdnHost;
-            var station = new Station(title, url, SafeText(entryFormat, 32) ? entryFormat! : FormatFromAddress(url),
-                null, url, false, IsTrack: isTrack);
-            if (url.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ||
-                station.Format.Equals("HLS", StringComparison.OrdinalIgnoreCase)) hls++;
+            var mediaFormat = SafeText(entryFormat, 32) ? entryFormat! : FormatFromAddress(url);
+            bool liveHls = IsHls(url, mediaFormat);
+            var station = new Station(title, url, liveHls ? "HLS" : mediaFormat, null, url, liveHls, IsTrack: isTrack && !(liveHls && unknownDuration));
+            if (!StableAddress(url, false)) temporary++;
             else if (!CanSave(station)) unsupported++;
             else if (httpsOnly && url.Scheme != Uri.UriSchemeHttps) insecure++;
             else if (!seen.Add(url)) duplicates++;
@@ -202,9 +207,44 @@ public static class FavouritePlaylist
     private static bool SafeText(string? value, int length) =>
         value is { Length: > 0 } && value.Length <= length && !value.Any(char.IsControl);
 
-    private static bool StableAddress(Uri? url, bool httpsOnly) =>
-        url is { IsAbsoluteUri: true, HostNameType: UriHostNameType.Dns } &&
-        (!httpsOnly || url.Scheme == Uri.UriSchemeHttps) && url.AbsoluteUri.Length <= 2048 &&
-        url.Query.Length == 0 && url.Fragment.Length == 0 && url.UserInfo.Length == 0 &&
-        PublicNetwork.TryUrl(url.AbsoluteUri, null, out _);
+    // A station selector may be permanent. Unknown parameters may contain a listener's credentials.
+    private static bool PublicParameters(Uri url)
+    {
+        if (url.Query.Length <= 1) return true;
+        foreach (var field in url.Query[1..].Split('&'))
+        {
+            var parts = field.Split('=', 2);
+            if (parts.Length != 2) return false;
+            var value = Uri.UnescapeDataString(parts[1]);
+            switch (parts[0].ToLowerInvariant())
+            {
+                case "url":
+                    if (!Uri.TryCreate(value, UriKind.Absolute, out var nested) ||
+                        nested.Query.Length != 0 || !StableAddress(nested, false)) return false;
+                    break;
+                case "gdpr_consent":
+                    if (value is not ("" or "null")) return false;
+                    break;
+                case "lang": case "gdpr": case "direct": case "station": case "channel":
+                case "id": case "stream": case "mount": case "quality": case "format": case "bitrate":
+                    if (value.Length is 0 or > 64 || value.Any(c => !Ascii.IsLetterOrDigit(c) && c is not ('-' or '_' or '.')))
+                        return false;
+                    break;
+                default: return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool StableAddress(Uri? url, bool httpsOnly)
+    {
+        if (url is not { IsAbsoluteUri: true } || httpsOnly && url.Scheme != Uri.UriSchemeHttps ||
+            url.AbsoluteUri.Length > 2048 || url.Fragment.Length != 0 || url.UserInfo.Length != 0 ||
+            !PublicNetwork.TryUrl(url.AbsoluteUri, null, out _) || !PublicParameters(url)) return false;
+        string path = Uri.UnescapeDataString(url.AbsolutePath).ToLowerInvariant();
+        if (Path.GetExtension(path) is ".ts" or ".m4s" or ".cmfa" or ".cmfv" or ".key") return false;
+        return !path.Split('/', ';', '~').Any(part => part.EndsWith("-session", StringComparison.Ordinal) ||
+            part.Split('=', 2)[0] is "token" or "session" or "sessionid" or "signature" or "sig" or "expires" or
+                "hdnts" or "hdnea" or "auth" or "access_token" or "policy" or "key-pair-id");
+    }
 }

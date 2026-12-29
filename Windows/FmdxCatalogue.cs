@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace StreamSift;
 
 internal sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address,
-    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false)
+    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null)
 {
     internal const string MediaFormat = "FM receiver";
     internal const string KiwiMediaFormat = "KiwiSDR receiver";
@@ -14,7 +14,7 @@ internal sealed record FmdxReceiver(string Name, string City, string Country, st
 
     internal Station ToStation() => new(Name, Address, OpenWebRx ? OpenWebRxPage.MediaFormat :
         Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : KiwiMediaFormat,
-        null, Address, false) { LocalOnly = Local };
+        null, Address, false) { LocalOnly = Local, ReceiverNotes = Notes };
 
     internal static FmdxReceiver? FromStation(Station row) =>
         row is { IsTrack: false, IsHls: false, IsVideo: false } ? row.Format switch
@@ -39,7 +39,7 @@ internal sealed record FmdxReceiver(string Name, string City, string Country, st
             System.Globalization.CompareOptions.IgnoreNonSpace;
         return query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
             System.Globalization.CultureInfo.InvariantCulture.CompareInfo.IndexOf(
-                $"{Name} {City} {Country} {CountryName} {Provider} {Kiwi} {Address.IdnHost}", word, options) >= 0);
+                $"{Name} {City} {Country} {CountryName} {Provider} {Kiwi} {Address.IdnHost} {Notes}", word, options) >= 0);
     }
 }
 
@@ -90,7 +90,8 @@ internal sealed class FmdxCatalogue
             if (country is "GB" or "UK" || countryName.Equals("United Kingdom", StringComparison.OrdinalIgnoreCase) ||
                 countryName.StartsWith("United Kingdom of Great Britain and Northern Ireland", StringComparison.OrdinalIgnoreCase))
                 (country, countryName) = ("GB", "United Kingdom");
-            receivers.TryAdd(directory, new(name, Text(entry, "city", 100), country, countryName, directory));
+            receivers.TryAdd(directory, new(name, Text(entry, "city", 100), country, countryName, directory,
+                Notes: Text(entry, "desc", 1024) is { Length: > 0 } notes ? notes : null));
         }
         return receivers.Values.OrderBy(receiver => receiver.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
 

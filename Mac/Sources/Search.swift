@@ -94,6 +94,7 @@ struct Station: Codable, Equatable {
     var episodeDurationSeconds: Int?
     var episodeDurationLabel: String?
     var podcastComment: String?
+    var receiverNotes: String?
 
     func listLabel(named displayName: String) -> String {
         [displayName, isTrack == true ? "Track" : nil, format, bitrate.map { "\($0) kbps" }, listeners.map(ResultView.listenerLabel),

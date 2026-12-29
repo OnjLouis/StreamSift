@@ -60,6 +60,7 @@ struct DetailRow: Equatable {
         if let title = station.scanTitle { rows.append(DetailRow(kind: .scanTitle, label: "Playing", value: title)) }
         if let date = station.datePublishedLabel { rows.append(DetailRow(kind: .datePublished, label: "Date published", value: date)) }
         if let duration = station.episodeDurationLabel { rows.append(DetailRow(kind: .duration, label: "Duration", value: duration)) }
+        if let notes = station.receiverNotes { rows.append(DetailRow(kind: .comment, label: "Receiver notes", value: notes)) }
         if let comment = station.podcastComment { rows.append(DetailRow(kind: .comment, label: "Comment", value: comment)) }
         if let date = station.dateModifiedLabel { rows.append(DetailRow(kind: .dateModified, label: "Date modified", value: date)) }
         if let size = station.fileSizeLabel { rows.append(DetailRow(kind: .fileSize, label: "File size", value: size)) }

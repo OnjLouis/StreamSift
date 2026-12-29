@@ -10,6 +10,13 @@ using StreamSift;
 
 internal static class FmdxChecks
 {
+    // .NET 6 TcpListener lacks IDisposable.
+    private sealed class TestListener : TcpListener, IDisposable
+    {
+        internal TestListener() : base(IPAddress.Loopback, 0) { }
+        void IDisposable.Dispose() => Stop();
+    }
+
     internal static async Task Run(Action<bool, string> check, string testDirectory)
     {
         CheckKiwi(check);
@@ -18,10 +25,13 @@ internal static class FmdxChecks
         var countries = FmdxCatalogue.Read("""
             {"dataset":[
                 {"status":1,"name":"Bangor","country":"ie","countryName":"United Kingdom of Great Britain and Northern Ireland","url":"https://bangor.example.org/"},
-                {"status":1,"name":"Cheltenham","country":"gb","countryName":"United Kingdom of Great Britain and Northern Ireland (the)","url":"https://cheltenham.example.org/"},
+                {"status":1,"name":"Cheltenham","desc":"Rooftop aerial","country":"gb","countryName":"United Kingdom of Great Britain and Northern Ireland (the)","url":"https://cheltenham.example.org/"},
                 {"status":1,"name":"Dublin","country":"ie","countryName":"Ireland","url":"https://dublin.example.org/"}
             ]}
             """u8.ToArray());
+        var aerial = countries.Single(r => r.Name == "Cheltenham");
+        check(aerial.Matches("rooftop") && aerial.ToStation().ReceiverNotes == "Rooftop aerial",
+            "Receiver notes are searchable and available on the station.");
         check(FmReceiverView.Countries(countries).SequenceEqual(new[] { ("IE", "Ireland"), ("GB", "United Kingdom") }) &&
             new FmReceiverView("GB", null, FmReceiverOrder.Name).MatchesLocation(countries, "").Count() == 2,
             "The long United Kingdom label and conflicting upstream country code yield one country filter.");
@@ -169,7 +179,7 @@ internal static class FmdxChecks
         async Task<string> StartSessionAsync(Uri address, KiwiBand range, bool changeTuning = false, int rate = 12000,
             decimal? target = null)
         {
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            using var listener = new TestListener();
             listener.Start();
             using var client = new TcpClient();
             await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, token);
@@ -204,7 +214,7 @@ internal static class FmdxChecks
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var token = timeout.Token;
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        using var listener = new TestListener();
         listener.Start();
         var address = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/rx/");
         Task server = ServeAsync();

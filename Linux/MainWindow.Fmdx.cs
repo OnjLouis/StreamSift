@@ -64,6 +64,11 @@ internal sealed partial class MainWindow
         dialog.Content.Append(ModalDialog<bool>.Caption("Radio _receivers:", list));
         dialog.Content.Append(scroller);
         dialog.Content.Append(feedback);
+        var notes = Gtk.Label.New("");
+        notes.Wrap = true;
+        notes.Selectable = true;
+        notes.MaxWidthChars = 64;
+        dialog.Content.Append(notes);
 
         FmdxReceiver[] all = [], matches = [];
         bool pickerOpen = true;
@@ -136,6 +141,8 @@ internal sealed partial class MainWindow
         }
         void Update()
         {
+            notes.Visible = Selected()?.Notes != null;
+            notes.SetLabel(Selected()?.Notes is { } text ? "Receiver notes: " + text : "");
             play.Sensitive = Selected() != null;
             play.Label = Selected() is { } item && CanTuneFM(item) ? "_Tune" : "_Play";
             random.Sensitive = matches.Length > 0;

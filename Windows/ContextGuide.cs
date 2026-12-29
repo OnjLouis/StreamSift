@@ -46,6 +46,7 @@ internal static class ContextGuide
             DetailKind.DateModified => "This is the date and time given by the directory.",
             DetailKind.DatePublished => "This is the publication date given by the podcast feed.",
             DetailKind.Duration => "This is the running time given by the podcast feed.",
+            DetailKind.Comment when row.Label == "Receiver notes" => "Information provided by the receiver owner. F4 opens the full text.",
             DetailKind.Comment => "This is the episode description or notes. F4 opens the full comment.",
             DetailKind.FileSize => "This is the file size given by the directory. The site may round the value.",
             _ => "Details shows the first selected result. Playlist and copy commands in Results use the full selection."

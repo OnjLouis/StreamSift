@@ -1,3 +1,4 @@
+import Network
 import Foundation
 
 struct FavouriteImport: Decodable {
@@ -67,10 +68,46 @@ enum Favourites {
             return station.url == station.foundOn && station.url.hasPrefix("https://") &&
                 LastResults.safeText(station.name, limit: 512) && StreamPreview.address(station) != nil
         }
-        return station.isHls != true && station.isVideo != true && station.format.uppercased() != "HLS" &&
-            LastResults.safeText(station.name, limit: 512) && LastResults.safeText(station.format, limit: 32) &&
-            LastResults.stableAddress(station.url) &&
-            URL(string: station.url)?.pathExtension.lowercased() != "m3u8"
+        guard station.isVideo != true, LastResults.safeText(station.name, limit: 512),
+              LastResults.safeText(station.format, limit: 32) else { return false }
+        if station.isTrack == true {
+            return station.isHls != true && station.format.uppercased() != "HLS" &&
+                LastResults.stableAddress(station.url) && URL(string: station.url)?.pathExtension.lowercased() != "m3u8"
+        }
+        return publicRadioAddress(station.url)
+    }
+
+    private static func publicRadioAddress(_ address: String) -> Bool {
+        guard LastResults.safeText(address, limit: 2048), let url = StreamPreview.address(address),
+              url.fragment == nil, let host = url.host, !address.contains("\\"),
+              !["ts", "m4s", "cmfa", "cmfv", "key"].contains(url.pathExtension.lowercased()) else { return false }
+        if let ip = IPv4Address(host) {
+            let b = Array(ip.rawValue)
+            guard ![0, 10, 127].contains(b[0]), b[0] < 224,
+                  !(b[0] == 100 && (64...127).contains(b[1])), !(b[0] == 169 && b[1] == 254),
+                  !(b[0] == 172 && (16...31).contains(b[1])), !(b[0] == 192 && [0, 168].contains(b[1])),
+                  !(b[0] == 198 && [18, 19, 51].contains(b[1])), !(b[0] == 203 && b[1] == 0 && b[2] == 113)
+            else { return false }
+        } else if let ip = IPv6Address(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) {
+            guard ip.rawValue.first.map({ (0x20...0x3f).contains($0) }) == true else { return false }
+        } else if !LastResults.stableAddress("https://" + host) { return false }
+        let privateKeys = ["token","session","sessionid","signature","sig","expires","hdnts","hdnea","auth","access_token","policy","key-pair-id"]
+        let path = url.path.removingPercentEncoding ?? url.path
+        for part in path.lowercased().components(separatedBy: CharacterSet(charactersIn: "/;~")) {
+            if part.hasSuffix("-session") || privateKeys.contains(part.components(separatedBy: "=")[0]) { return false }
+        }
+        for item in URLComponents(string: address)?.queryItems ?? [] {
+            guard let value = item.value else { return false }
+            switch item.name.lowercased() {
+            case "url":
+                guard StreamPreview.address(value)?.query == nil, publicRadioAddress(value) else { return false }
+            case "gdpr_consent": guard value.isEmpty || value == "null" else { return false }
+            case "lang", "gdpr", "direct", "station", "channel", "id", "stream", "mount", "quality", "format", "bitrate":
+                guard (1...64).contains(value.count), value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }) else { return false }
+            default: return false
+            }
+        }
+        return true
     }
 
     static func merge(_ existing: [Station], with incoming: [Station]) -> [Station] {

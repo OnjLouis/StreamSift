@@ -59,6 +59,7 @@ internal static class PodcastFeed
                 root.Name == "rss" ? root.Element("channel")?.Elements("item") : null;
             if (episodes == null) return null;
 
+            var showArtwork = Artwork(atom ? root : root.Element("channel")!, address);
             var tracks = new List<Station>();
             var seen = new HashSet<Uri>();
             foreach (var episode in episodes)
@@ -90,7 +91,8 @@ internal static class PodcastFeed
                     metadata = details;
                     tracks.Add(FileIndex.Track(media, foundOn, file, format, title, size) with
                     {
-                        IsPodcastEpisode = true, PodcastEpisodeKey = episodeKey, DatePublished = details.Item1,
+                        IsPodcastEpisode = true, PodcastArtwork = Artwork(episode, address) ?? showArtwork,
+                        PodcastEpisodeKey = episodeKey, DatePublished = details.Item1,
                         EpisodeDurationSeconds = details.Item2, PodcastComment = details.Item3
                     });
                 }
@@ -98,6 +100,18 @@ internal static class PodcastFeed
             return new(tracks, false, PreferListedOrder: true, Notice: tracks.Count == 0 ? EmptyNotice : null);
         }
         catch (XmlException) { return null; }
+    }
+
+    private static Uri? Artwork(XElement node, Uri feed)
+    {
+        var candidates = new[] { (string?)node.Element(ITunes + "image")?.Attribute("href"),
+            node.Element("image")?.Element("url")?.Value, node.Element(Atom + "logo")?.Value,
+            node.Element(Atom + "icon")?.Value };
+        foreach (var value in candidates)
+            if (!string.IsNullOrWhiteSpace(value) && PublicNetwork.TryUrl(value.Trim(), feed, out var url) &&
+                url.Scheme == Uri.UriSchemeHttps && url.Query.Length == 0 && url.AbsoluteUri.Length <= 2048)
+                return url;
+        return null;
     }
 
     private static string? EpisodeKey(XElement episode, bool atom, Uri feed)

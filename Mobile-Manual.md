@@ -60,6 +60,8 @@ When you play a favourite, Previous and Next use its playlist group. Use **Favou
 
 Choose **Edit** to expand the groups and select items. Activate a group heading to select its items or clear the selection. For the whole library, choose **Edit Actions → Select All**. Use **Delete Selected** at the bottom to remove the selection after confirming. With one item selected, **Edit Actions** also offers **Rename**. Use **Move to Position** in an item's accessibility actions or long-press menu for a longer move. **Delete Favourite** removes an individual item after confirmation.
 
+Public live radio links can use HTTP or HTTPS, including stable HLS addresses ending in **.m3u8**. Save the station link itself. Individual audio segments cannot be saved as stations. StreamSift skips temporary links, credentials and unknown parameters. HTTP stations stay on this device and are included in manual exports. Shared folders and the Apple Watch and Apple TV players require HTTPS. A station that moves or goes offline can stay in Favourites. Search again for its new address if it stops playing.
+
 Use **Favourites Actions** to import M3U, M3U8 or PLS, or export **StreamSift Favourites.m3u8**. The export includes all groups as one list. StreamSift adds supported HTTPS entries immediately and looks for verified HTTPS replacements for legacy HTTP links in the background. Choose **Import Results** for progress and reasons why entries were skipped. Deleting favourites cancels pending checks.
 
 Use the same import command for an OPML file from another podcast app. StreamSift adds public HTTPS feeds under **Searches and Podcasts → Podcasts**, keeps your existing subscriptions and reports skipped feeds. You can also put an OPML file in the **Import** folder. Use **Export Favourites** to save **StreamSift Podcasts.opml**. On Android, select the podcast format when both kinds of export are available. On iPhone and iPad, the file picker saves both lists together when you have favourites and subscriptions.
@@ -116,7 +118,7 @@ Expand **Tip Jar** under **Settings → Support StreamSift** for optional tips.
 
 ### CarPlay
 
-In StreamSift 1.4.4, open **StreamSift** on the CarPlay display. Choose **Resume Last Played**, or open a playlist in **Favourites** and pick an item. CarPlay's **Now Playing** screen provides the playback controls. Previous and Next move through the selected playlist.
+Open **StreamSift** on the CarPlay display. Choose **Resume** to return to the last item, or open a playlist in **Favourites** and pick an item. CarPlay's **Now Playing** screen provides the playback controls. Previous and Next move through the selected playlist.
 
 ### Apple Watch
 
@@ -161,3 +163,17 @@ Developed by Andre Louis with help from GPT Codex. Artwork by Alice Louis. The [
 ## KiwiSDR bandwidth
 
 From Tune, open More Tuning Options. Choose a bandwidth preset for AM, or adjust the Lower cutoff and Upper cutoff separately. Negative offsets are below the tuned frequency and positive offsets are above it. Apply Bandwidth sends the two settings together while the receiver keeps playing. Choose Mode default and apply to restore the mode’s usual filter. Changing mode restores the new mode’s default filter.
+
+## Google Cast on Android, iPhone and iPad
+
+Play a public MP3, AAC or live HLS radio station. Open **Now Playing**, choose **Cast**, then choose a speaker or TV on your Wi-Fi network. On iPhone or iPad, allow local network access when prompted. Android needs Google Play services.
+
+The button names the connected device. Use Play, Pause, Previous, Next or another radio result to control playback. **Stop casting** brings a playing station back to this device. Use the speaker's own volume controls. The speaker opens the public address itself, so a station that works on your phone may still fail there. If that happens, press Play to try locally.
+
+Podcasts, files, tunable receivers and private links play locally. Choosing one ends casting. AirPlay remains available separately through Apple's audio output controls.
+
+## Podcast covers and receiver notes
+
+Now Playing shows the episode cover or the show cover when the feed supplies a supported public image. If no image is available, playback and controls work as usual.
+
+In Radio Receivers, use the **Info** action on a receiver to read the owner's description, antenna or equipment details when supplied. Use the screen reader's actions menu or press and hold the receiver.
