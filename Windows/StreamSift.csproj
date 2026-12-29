@@ -5,7 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.4.31</Version>
+    <Version>1.4.32</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>StreamSift</Product>
     <ApplicationIcon>Assets/StreamSift.ico</ApplicationIcon>
@@ -39,5 +39,10 @@
     <None Include="../Vendor/Onj.SignedUpdater/LICENSE" Link="SignedUpdater-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../Manual.html" Link="Manual.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../AngleSharp-LICENSE.txt" Link="AngleSharp-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Windows updater has a fixed file allowlist, including on Windows 7. -->
+    <PackageReference Include="Concentus" Version="2.2.2" GeneratePathProperty="true" ExcludeAssets="runtime" />
+    <EmbeddedResource Include="$(PkgConcentus)/lib/netstandard2.0/Concentus.dll" LogicalName="StreamSift.Concentus.dll" />
   </ItemGroup>
 </Project>

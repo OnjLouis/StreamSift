@@ -1,12 +1,14 @@
 namespace StreamSift;
 
 internal enum DetailKind { StreamAddress, FoundOn, Station, Format, Bitrate, Listeners, Selection, DateModified, FileSize, ScanTitle, DatePublished, Duration, Comment }
-internal enum DetailAction { Search = 1, OpenBrowser, Copy, ScanServer, SavePlaylist, Review }
+internal enum DetailAction { Search = 1, OpenBrowser, Copy, ScanServer, SavePlaylist, Review, AddPlaylist }
 
 internal sealed record DetailRow(DetailKind Kind, string Label, string Value, Uri? Address = null,
     Station? PlaylistStation = null, bool FoundOnIsStream = false)
 {
     private const int CommentPreviewLength = 160;
+    internal Station? SourcePlaylist => Kind == DetailKind.FoundOn && !FoundOnIsStream
+        ? FavouritePlaylist.SourcePlaylist(Address) : null;
     internal string Text => Label + ": " + Value;
 
     internal string Preview

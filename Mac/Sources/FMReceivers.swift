@@ -23,11 +23,12 @@ struct FMReceiver: Codable, Equatable, Sendable {
     var kiwi: KiwiBand? = nil
     var local: Bool = false
     var openWebRx: Bool? = nil
+    var network: String? = nil
     var notes: String? = nil
 
     var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
     var hasSessionTuning: Bool { kiwi != nil || openWebRx == true }
-    var provider: String { openWebRx == true ? "OpenWebRX" : kiwi == nil ? "FM-DX" : "KiwiSDR" }
+    var provider: String { openWebRx == true ? "OpenWebRX" : kiwi == nil ? "FM-DX" : network ?? "KiwiSDR" }
 
     var station: Station {
         Station(name: name, url: address.absoluteString, format: hasSessionTuning ? provider + " receiver" : Self.mediaFormat,
@@ -48,10 +49,11 @@ struct FMReceiver: Codable, Equatable, Sendable {
         }
         guard station.isTrack != true, Favourites.canSave(station), let url = URL(string: station.url),
               let address = canonicalAddress(url) else { return nil }
-        if station.format == "KiwiSDR receiver", ["http", "https"].contains(address.scheme ?? ""),
+        if ["KiwiSDR receiver", "UberSDR receiver", "PhantomSDR receiver"].contains(station.format), ["http", "https"].contains(address.scheme ?? ""),
            address.path == "/" {
             return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address,
-                              kiwi: KiwiBand(minimum: Decimal(1) / 1000, maximum: 30))
+                              kiwi: KiwiBand(minimum: Decimal(1) / 1000, maximum: 30),
+                              network: station.format == "KiwiSDR receiver" ? nil : String(station.format.dropLast(" receiver".count)))
         }
         guard station.format == mediaFormat, url.scheme == "https" else { return nil }
         return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address)
@@ -74,7 +76,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
     }
 
     var description: String {
-        [name, city, country, openWebRx == true ? provider : kiwi.map { "KiwiSDR, " + $0.description } ?? ""]
+        [name, city, country, openWebRx == true ? provider : kiwi.map { provider + ", " + $0.description } ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 

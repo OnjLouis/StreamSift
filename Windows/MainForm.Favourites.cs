@@ -150,7 +150,7 @@ internal sealed partial class MainForm
         exportFavouritesCommand.Enabled = idle && favourites.Items.Length > 0;
         deleteFavouritePlaylistCommand.Enabled = CanDeleteFavouritePlaylist;
         results.CanRemoveFavourites = removeSelectedFavouritesCommand.Enabled = CanRemoveSelectedFavourites;
-        randomCommand.Enabled = idle && visibleResults.Any(row => !PodcastOpml.IsFeed(row));
+        randomCommand.Enabled = idle && visibleResults.Any(row => !PodcastOpml.IsFeed(row) && !FavouritePlaylist.IsPlaylist(row));
         toggleFavouriteCommand.Enabled = idle && selected != null;
         toggleFavouriteCommand.Text = selected != null && favourites.Contains(selected, showingFavourites ? favouritePlaylist : null)
             ? "Remove from &Favourites" : "Add to &Favourites";
@@ -272,7 +272,7 @@ internal sealed partial class MainForm
     private void PlayRandom()
     {
         if (scan != null || visibleResults.Length == 0) return;
-        var playable = visibleResults.Where(row => !PodcastOpml.IsFeed(row)).ToArray();
+        var playable = visibleResults.Where(row => !PodcastOpml.IsFeed(row) && !FavouritePlaylist.IsPlaylist(row)).ToArray();
         if (playable.Length == 0) return;
         var choices = playable.Where(row => row.Url != lastPlayed).ToArray();
         if (choices.Length == 0) choices = playable;

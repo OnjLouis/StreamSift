@@ -19,6 +19,37 @@ internal static class FmdxChecks
 
     internal static async Task Run(Action<bool, string> check, string testDirectory)
     {
+        var uber = SdrDirectory.Read("""
+            {"instances":[{"name":"Radio","public_url":"https://radio.example","is_online":true,"human_check":false,
+             "country_code":"gb","tuning_range":{"min_frequency":10000,"max_frequency":32000000}},
+             {"name":"Local","public_url":"http://127.0.0.1:8000","is_online":true,"human_check":false},
+             {"name":"Offline","public_url":"https://offline.example","is_online":false,"human_check":false},
+             {"name":"Check","public_url":"https://check.example","is_online":true,"human_check":true}]}
+            """u8.ToArray(), SdrDirectory.Uber).Single();
+        check(uber.Kiwi?.Maximum == 32 && uber.Country == "GB" && uber.Matches("uber") &&
+              FmdxReceiver.FromStation(uber.ToStation())?.Provider == "UberSDR", "UberSDR public receivers and favourites");
+        var phantom = SdrDirectory.Read("""
+            [{"name":"Test","software":"PhantomSDR+","hostname":"sdr.example","port":443,
+              "center_frequency":14175000,"bandwidth":768000,"location_country":"Switzerland"},
+             {"name":"Wrong","software":"Other","hostname":"other.example","port":443,"center_frequency":500000,"bandwidth":100000},
+             {"name":"Local","software":"PhantomSDR+","hostname":"localhost","port":80,"center_frequency":500000,"bandwidth":100000}]
+            """u8.ToArray(), SdrDirectory.Phantom).Single();
+        check(phantom.Kiwi?.Minimum == 13.791m && phantom.Kiwi.Maximum == 14.559m &&
+              phantom.Address.Scheme == "https" && FmdxReceiver.FromStation(phantom.ToStation())?.Provider == "PhantomSDR",
+              "PhantomSDR bands, filtering and favourites");
+        using (var opus = new UberAudio())
+        {
+            // Version 2 header and a 20 ms Opus silence packet.
+            byte[] packet = new byte[24];
+            packet[8] = 0xc0;
+            packet[9] = 0x5d;
+            packet[12] = 1;
+            packet[21] = 0xf8;
+            packet[22] = packet[23] = 0xff;
+            check(opus.Decode(packet, new byte[4096]) == 480 * 4, "UberSDR Opus on the installed Windows runtime");
+            check(UberAudio.Tune(7.125m, KiwiMode.CW, 400, 1000).Contains("\"frequency\":7125000,\"mode\":\"cwu\""),
+                "UberSDR tuning uses whole hertz and the receiver mode name");
+        }
         CheckKiwi(check);
         await CheckKiwiReconnectAsync(check);
         await CheckOpenWebRxAsync(check);

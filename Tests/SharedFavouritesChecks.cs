@@ -13,6 +13,22 @@ internal static class SharedFavouritesChecks
             var insecure = Station("Local file", "http://audio.example/live.mp3") with { IsTrack = true };
             SharedFavouriteGroup[] source = [new("Playlist", [first, second, insecure])];
             var radio = Station("Public HTTP", "http://audio.example/radio.m3u8") with { IsHls = true };
+            var address = new Uri("https://radio.example/stuff/tibtv/playlist.m3u");
+            var bookmark = FavouritePlaylist.SourcePlaylist(address);
+            Check(bookmark?.Name == "tibtv" && bookmark.Url == address && FavouritePlaylist.IsPlaylist(bookmark),
+                "Generic playlist filenames use the containing folder.");
+            Check(FavouritePlaylist.SourcePlaylist(new Uri("https://radio.example/City%20Radio.PLS"))?.Name == "City Radio" &&
+                FavouritePlaylist.SourcePlaylist(new Uri("https://radio.example/live.m3u8?token=x")) == null &&
+                FavouritePlaylist.SourcePlaylist(new Uri("https://radio.example/index.html")) == null &&
+                FavouritePlaylist.SourcePlaylist(new Uri("http://127.0.0.1/local.m3u")) == null,
+                "Only stable public playlist sources can be saved.");
+            var savedList = SharedFavouriteFolder.Sync(Directory.CreateDirectory(Path.Combine(root, "lists")).FullName,
+                [new("", [bookmark!, bookmark!])], null);
+            var exported = FavouritePlaylist.Parse(FavouritePlaylist.Export(savedList.Groups.Single().Stations));
+            Check(exported.Stations.Length == 1 && FavouritePlaylist.IsPlaylist(exported.Stations[0]) &&
+                exported.Stations[0].Url == address && !FavouritePlaylist.IsPlaylist(radio),
+                "One playlist favourite survives sync and export without reclassifying HLS.");
+
             var kiwi = Station("Receiver", "http://kiwi.example:8073/") with { Format = "KiwiSDR receiver" };
             string mixed = Directory.CreateDirectory(Path.Combine(root, "mixed")).FullName;
             var legacy = SharedFavouriteFolder.Sync(mixed, [new("", [first, second])], null);
@@ -100,7 +116,7 @@ internal static class SharedFavouritesChecks
                 "Joining cloud revisions keeps changes from both branches and respects removals.");
             Check(SharedFavouriteFolder.Sync(root, reunited.Groups, reunited.Checkpoint).Checkpoint == reunited.Checkpoint,
                 "The merged library has one stable revision.");
-            return 19;
+            return 22;
         }
         finally { Directory.Delete(root, recursive: true); }
     }

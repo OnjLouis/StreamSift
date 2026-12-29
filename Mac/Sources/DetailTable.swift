@@ -17,6 +17,19 @@ struct DetailRow: Equatable {
         return label + ": " + String(line.prefix(limit)) + (line.count > limit ? "…" : "")
     }
 
+    var sourcePlaylist: Station? {
+        guard kind == .foundOn, !foundOnIsStream, let address,
+              ["m3u", "m3u8", "pls", "xspf"].contains(address.pathExtension.lowercased()) else { return nil }
+        var name = address.deletingPathExtension().lastPathComponent
+        if name.isEmpty || ["playlist", "index"].contains(name.lowercased()) {
+            name = address.deletingLastPathComponent().lastPathComponent
+        }
+        if name == "/" || !LastResults.safeText(name, limit: 512) { name = address.host ?? "Playlist" }
+        let playlist = Station(name: name, url: address.absoluteString, format: "Playlist", bitrate: nil,
+                               foundOn: address.absoluteString)
+        return Favourites.canSave(playlist) ? playlist : nil
+    }
+
     var address: URL? {
         switch kind {
         case .streamAddress, .foundOn: return StreamPreview.address(value)
@@ -73,7 +86,7 @@ struct DetailRow: Equatable {
 }
 
 final class DetailTable: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
-    enum Command { case search, openBrowser, copy, scanServer, savePlaylist, review }
+    enum Command { case search, openBrowser, copy, scanServer, savePlaylist, review, addPlaylist }
     private(set) var rows: [DetailRow] = []
     var canSearch = true
     var onCommand: ((Command, DetailRow) -> Void)?
@@ -137,6 +150,10 @@ final class DetailTable: NSTableView, NSTableViewDataSource, NSTableViewDelegate
         }
         if event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter {
             if flags.isEmpty { activateSelected(); return }
+            if flags == [.option, .shift], let selectedDetail, selectedDetail.sourcePlaylist != nil {
+                onCommand?(.addPlaylist, selectedDetail)
+                return
+            }
             if flags == .shift {
                 if canSearch, let selectedDetail, selectedDetail.kind == .streamAddress, selectedDetail.server != nil {
                     onCommand?(.scanServer, selectedDetail)

@@ -55,6 +55,26 @@ public static class FavouritePlaylist
         }
     }
 
+    private const string PlaylistFormat = "Playlist";
+
+    public static Station? SourcePlaylist(Uri? address)
+    {
+        if (address == null || !StableAddress(address, false) || !IsPlaylistAddress(address)) return null;
+        var name = Path.GetFileNameWithoutExtension(address.AbsolutePath);
+        if (name.Length == 0 || name.Equals("playlist", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("index", StringComparison.OrdinalIgnoreCase))
+            name = address.Segments.Length > 2 ? address.Segments[^2].Trim('/') : address.IdnHost;
+        name = Uri.UnescapeDataString(name).Trim();
+        if (!SafeText(name, 512)) name = address.IdnHost;
+        return new Station(name, address, PlaylistFormat, null, address, false);
+    }
+
+    private static bool IsPlaylistAddress(Uri address) =>
+        Path.GetExtension(address.AbsolutePath).ToLowerInvariant() is ".m3u" or ".m3u8" or ".pls" or ".xspf";
+
+    public static bool IsPlaylist(Station row) =>
+        row.Format == PlaylistFormat && !row.IsHls && !row.IsTrack && IsPlaylistAddress(row.Url);
+
     public static bool CanSave(Station? station, bool httpsOnly = false) =>
         station is { IsVideo: false, LocalOnly: false } && SafeText(station.Name, 512) && SafeText(station.Format, 32) &&
         station.Format != PodcastOpml.FeedFormat && StableAddress(station.Url, httpsOnly) &&
@@ -175,7 +195,7 @@ public static class FavouritePlaylist
             if (url.Query == "?") url = new UriBuilder(url) { Query = "" }.Uri;
             var title = SafeText(entryName, 512) ? entryName! : Extraction.Label(url.Segments.LastOrDefault()?.Trim('/')) ?? url.IdnHost;
             var mediaFormat = SafeText(entryFormat, 32) ? entryFormat! : FormatFromAddress(url);
-            bool liveHls = IsHls(url, mediaFormat);
+            bool liveHls = !(markedExport && mediaFormat == PlaylistFormat) && IsHls(url, mediaFormat);
             var station = new Station(title, url, liveHls ? "HLS" : mediaFormat, null, url, liveHls, IsTrack: isTrack && !(liveHls && unknownDuration));
             if (!StableAddress(url, false)) temporary++;
             else if (!CanSave(station)) unsupported++;

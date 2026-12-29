@@ -207,7 +207,7 @@ enum Favourites {
     }
 
     static func random(in stations: [Station], avoiding last: String?) -> Station? {
-        let playable = stations.filter { $0.format != "Podcast feed" }
+        let playable = stations.filter { $0.format != "Podcast feed" && $0.format != "Playlist" }
         let alternatives = playable.filter { $0.url != last }
         return (alternatives.isEmpty ? playable : alternatives).randomElement()
     }

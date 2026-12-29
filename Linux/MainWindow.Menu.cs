@@ -72,6 +72,7 @@ internal sealed partial class MainWindow
         Add("detail-browser", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.OpenBrowser, row); });
         Add("detail-copy", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.Copy, row); });
         Add("detail-review", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.Review, row); });
+        Add("detail-add-playlist", () => { if (SelectedDetail is { } row) RunDetailAction(DetailAction.AddPlaylist, row); });
         Add("detail-scan", () => { if (SelectedDetail is { } row && CanSearch) RunDetailAction(DetailAction.ScanServer, row); });
         foreach (var (action, accel) in Accelerators) app.SetAccelsForAction("win." + action, [accel]);
     }

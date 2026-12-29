@@ -959,6 +959,9 @@ import UniformTypeIdentifiers
             }
             menu.addItem(item(title, #selector(activateDetail), "\r", modifiers: []))
         }
+        if row.sourcePlaylist != nil {
+            menu.addItem(item("Add Playlist to Favourites", #selector(addSourcePlaylist), "\r", modifiers: [.option, .shift]))
+        }
         if row.address != nil {
             menu.addItem(item("Open in Browser", #selector(openDetail), "\r", modifiers: .option))
         }
@@ -1002,10 +1005,27 @@ import UniformTypeIdentifiers
         if let row = details.selectedDetail { runDetailAction(.scanServer, row: row) }
     }
 
+    @objc private func addSourcePlaylist() {
+        if let row = details.selectedDetail { runDetailAction(.addPlaylist, row: row) }
+    }
+
     private func runDetailAction(_ command: DetailTable.Command, row: DetailRow) {
         switch command {
         case .search:
             if details.canSearch, let target = row.address { startSearch(mode: .passive, newInput: target.absoluteString) }
+        case .addPlaylist:
+            guard let playlist = row.sourcePlaylist else { return }
+            if syncingFavourites { setStatus("Favourites are syncing. Try again in a moment."); return }
+            if favourites.contains(where: { $0.url == playlist.url }) {
+                setStatus("This playlist is already in Favourites.")
+                return
+            }
+            let addition = Favourites.adding([playlist], to: favouriteGroups, key: "")
+            guard addition.added > 0 else { setStatus("Could not save this playlist."); return }
+            do {
+                try saveFavourites(addition.groups)
+                setStatus("Added " + playlist.name + " to Favourites.")
+            } catch { setStatus("Could not save Favourites.") }
         case .scanServer:
             if details.canSearch, let server = row.server { startSearch(mode: .passive, newInput: server.absoluteString) }
         case .savePlaylist:
@@ -1068,6 +1088,10 @@ import UniformTypeIdentifiers
 
     private func play(_ selection: [Station], random: Bool = false) {
         guard let first = selection.first, window.attachedSheet == nil else { return }
+        if selection.count == 1, first.format == "Playlist" {
+            startSearch(mode: .passive, newInput: first.url)
+            return
+        }
         if selection.count == 1, first.format == "Podcast feed" {
             startSearch(mode: .passive, newInput: first.url,
                         podcast: PodcastShow(title: first.name, publisher: nil, feed: first.url))

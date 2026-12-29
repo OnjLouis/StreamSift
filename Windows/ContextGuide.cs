@@ -66,6 +66,7 @@ internal static class ContextGuide
             if (row.Kind == DetailKind.StreamAddress && row.Server != null)
                 lines.Add("Shift+Enter: Scan the stream server by its scheme, host and port.");
         }
+        if (row.SourcePlaylist != null) lines.Add("Alt+Shift+Enter: Save this playlist as one favourite.");
         if (row.Address != null) lines.Add("Alt+Enter: Open this address in the browser.");
         lines.Add("F4: Review the full line.");
         lines.Add(row.Address == null ? "Ctrl+C: Copy the value." : "Ctrl+C: Copy the address.");

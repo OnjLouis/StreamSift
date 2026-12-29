@@ -205,7 +205,7 @@ internal sealed partial class MainForm : AppearanceForm
 
         help[url] = "Enter a public website, stream, file or folder address, station name, call sign, genre or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
         help[find] = "Search a public address for streams and files, or find live radio by station name, call sign or genre.";
-        help[browseReceivers] = "Browse and play public FM-DX and KiwiSDR receivers.";
+        help[browseReceivers] = "Browse and play public FM-DX, KiwiSDR, UberSDR and PhantomSDR receivers.";
         help[browseGenres] = "Browse or filter the alphabetical list of radio genres. Select a genre to find verified live stations.";
         help[cancel] = "Stop the current search. You can also press Escape.";
         help[results] = ContextGuide.Streams(0);
@@ -899,6 +899,16 @@ internal sealed partial class MainForm : AppearanceForm
     {
         switch (action)
         {
+            case DetailAction.AddPlaylist when row.SourcePlaylist is { } playlist:
+                SafeAction(() =>
+                {
+                    if (syncingFavourites) { SetStatus("Favourites are syncing. Try again in a moment."); return; }
+                    if (favourites.Contains(playlist)) { SetStatus("This playlist is already in Favourites."); return; }
+                    if (favourites.Merge([playlist]) == 0) { SetStatus("Favourites is full."); return; }
+                    RefreshFavourites();
+                    SetStatus($"Added {playlist.Name} to Favourites as a playlist.");
+                });
+                break;
             case DetailAction.Search when row.Address is Uri address:
                 _ = FindAsync(newInput: address.AbsoluteUri);
                 break;
@@ -1011,6 +1021,11 @@ internal sealed partial class MainForm : AppearanceForm
     private void Play(Station[] selection, bool random = false)
     {
         if (selection.Length == 0) return;
+        if (selection is [var playlist] && FavouritePlaylist.IsPlaylist(playlist))
+        {
+            _ = FindAsync(newInput: playlist.Url.AbsoluteUri);
+            return;
+        }
         if (selection is [var feed] && PodcastOpml.IsFeed(feed))
         {
             _ = FindAsync(newInput: feed.Url.AbsoluteUri, selectedPodcast: new(feed.Name, null, feed.Url));
@@ -1693,6 +1708,13 @@ internal sealed partial class MainForm : AppearanceForm
         var direct = DetailRow.Rows(hls, 2);
         var root = new Uri("https://example.com:9020/");
         var rootRows = DetailRow.Rows(a with { Url = root, FoundOn = root }, 1);
+        var playlistDetail = new DetailRow(DetailKind.FoundOn, "Found on", "https://radio.example/list.m3u",
+            new Uri("https://radio.example/list.m3u"));
+        var saveSource = Keys.Alt | Keys.Shift | Keys.Enter;
+        if (DetailList.ActionFor(saveSource, playlistDetail, true) != DetailAction.AddPlaylist ||
+            DetailList.ActionFor(saveSource, direct[1], true) != null ||
+            DetailList.MenuItems(playlistDetail, true).Count(item => item.Id == (int)DetailAction.AddPlaylist) != 1)
+            return 1;
         bool detailDefaults = DetailList.ActionFor(Keys.Enter, direct[0], true) == DetailAction.SavePlaylist &&
             direct[0].PlaylistStation == hls &&
             DetailList.ActionFor(Keys.Enter, direct[1], true) == DetailAction.ScanServer &&

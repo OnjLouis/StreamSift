@@ -191,6 +191,11 @@ func selfTest() throws {
     let merged = try Favourites.sync(shared, groups: localEdit, checkpoint: updated.checkpoint, merge: true)
     try require(merged.groups?.flatMap(\.stations).map(\.name) == [renamed.name, savedRadio.name],
                 "An explicit shared merge keeps the Mac name and includes favourites from the other device")
+    let playlistRow = Station(name: "Station", url: "https://radio.example/live", format: "MP3", bitrate: nil,
+                              foundOn: "https://radio.example/channels/playlist.m3u")
+    let playlistDetails = DetailRow.rows(for: playlistRow, selectedCount: 1)
+    try require(playlistDetails[0].sourcePlaylist == nil && playlistDetails[1].sourcePlaylist?.name == "channels" &&
+                playlistDetails[1].sourcePlaylist?.url == playlistRow.foundOn, "playlist source favourite")
     let addressed = Station(name: "Example", url: "https://radio.example:9020/stream?token=fixture",
                             format: "MP3", bitrate: 128, foundOn: "https://radio.example/list", listeners: 0)
     let detail = DetailRow.rows(for: addressed, selectedCount: 2)

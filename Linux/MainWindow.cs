@@ -150,7 +150,7 @@ internal sealed partial class MainWindow
 
         help[urlEntry] = "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
         help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
-        help[browseReceivers] = "Browse and play public FM-DX and KiwiSDR receivers.";
+        help[browseReceivers] = "Browse and play public FM-DX, KiwiSDR, UberSDR and PhantomSDR receivers.";
         help[browseGenres] = "Choose a music genre and find live radio stations. You can also press Ctrl+G.";
         help[cancel] = "Stop the current search. You can also press Escape.";
         help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
@@ -840,6 +840,16 @@ internal sealed partial class MainWindow
     {
         switch (action)
         {
+            case DetailAction.AddPlaylist when row.SourcePlaylist is { } playlist:
+                SafeAction(() =>
+                {
+                    if (syncingFavourites) { SetStatus("Favourites are syncing. Try again in a moment."); return; }
+                    if (favourites.Contains(playlist)) { SetStatus("This playlist is already in Favourites."); return; }
+                    if (favourites.Merge([playlist]) == 0) { SetStatus("Favourites is full."); return; }
+                    RefreshFavourites();
+                    SetStatus($"Added {playlist.Name} to Favourites as a playlist.");
+                });
+                break;
             case DetailAction.Search when row.Address is Uri address:
                 _ = FindAsync(newInput: address.AbsoluteUri);
                 break;
@@ -868,6 +878,8 @@ internal sealed partial class MainWindow
         if (enter && modifiers == 0 && canSearch) return row.EnterAction;
         if (enter && modifiers == Gdk.ModifierType.ShiftMask && canSearch && row.Kind == DetailKind.StreamAddress && row.Server != null)
             return DetailAction.ScanServer;
+        if (enter && modifiers == (Gdk.ModifierType.AltMask | Gdk.ModifierType.ShiftMask) && row.SourcePlaylist != null)
+            return DetailAction.AddPlaylist;
         if (enter && modifiers == Gdk.ModifierType.AltMask && row.Address != null) return DetailAction.OpenBrowser;
         if (key is Gdk.Constants.KEY_c or Gdk.Constants.KEY_C && modifiers == Gdk.ModifierType.ControlMask) return DetailAction.Copy;
         if (key == Gdk.Constants.KEY_F4 && modifiers == 0) return DetailAction.Review;
@@ -963,6 +975,8 @@ internal sealed partial class MainWindow
                 DetailAction.ScanServer => "Scan strea_m server",
                 _ => "_Search this address"
             }, "detail-enter", "Return"));
+        if (row.SourcePlaylist != null)
+            menu.AppendItem(MenuItem("Add playlist to _Favourites", "detail-add-playlist", "<Alt><Shift>Return"));
         if (row.Address != null) menu.AppendItem(MenuItem("_Open in browser", "detail-browser", "<Alt>Return"));
         menu.AppendItem(MenuItem(row.Address == null ? "_Copy value" : "_Copy address", "detail-copy", "<Control>c"));
         menu.AppendItem(MenuItem("Re_view text...", "detail-review", "F4"));
@@ -1042,6 +1056,11 @@ internal sealed partial class MainWindow
     private void Play(Station[] selection, bool random = false)
     {
         if (selection.Length == 0) return;
+        if (selection is [var playlist] && FavouritePlaylist.IsPlaylist(playlist))
+        {
+            _ = FindAsync(newInput: playlist.Url.AbsoluteUri);
+            return;
+        }
         if (selection is [var feed] && PodcastOpml.IsFeed(feed))
         {
             _ = FindAsync(newInput: feed.Url.AbsoluteUri, selectedPodcast: new(feed.Name, null, feed.Url));

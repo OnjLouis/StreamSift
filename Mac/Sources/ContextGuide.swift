@@ -71,6 +71,7 @@ enum ContextGuide {
                 lines.append("Shift+Return: Scan the stream server by its scheme, host and port.")
             }
         }
+        if row.sourcePlaylist != nil { lines.append("Option+Shift+Return: Save this playlist as one favourite.") }
         if row.address != nil { lines.append("Option+Return: Open this address in the browser.") }
         lines.append("F4: Review the full line.")
         lines.append(row.address == nil ? "Command+C: Copy the value." : "Command+C: Copy the address.")

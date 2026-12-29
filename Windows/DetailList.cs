@@ -47,6 +47,7 @@ internal sealed class DetailList : AppearanceList
     {
         Keys.Enter when canSearch => row.EnterAction,
         Keys.Shift | Keys.Enter when canSearch && row.Kind == DetailKind.StreamAddress && row.Server != null => DetailAction.ScanServer,
+        Keys.Alt | Keys.Shift | Keys.Enter when row.SourcePlaylist != null => DetailAction.AddPlaylist,
         Keys.Alt | Keys.Enter when row.Address != null => DetailAction.OpenBrowser,
         Keys.Control | Keys.C => DetailAction.Copy,
         Keys.F4 => DetailAction.Review,
@@ -104,6 +105,8 @@ internal sealed class DetailList : AppearanceList
             };
             commands.Add(((int)action, label + "\tEnter", canSearch));
         }
+        if (row.SourcePlaylist != null)
+            commands.Add(((int)DetailAction.AddPlaylist, "Add playlist to &Favourites\tAlt+Shift+Enter", true));
         if (row.Address != null) commands.Add(((int)DetailAction.OpenBrowser, "&Open in browser\tAlt+Enter", true));
         commands.Add(((int)DetailAction.Copy, (row.Address == null ? "&Copy value" : "&Copy address") + "\tCtrl+C", true));
         commands.Add(((int)DetailAction.Review, "Re&view text...\tF4", true));

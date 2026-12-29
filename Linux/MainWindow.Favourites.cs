@@ -30,7 +30,7 @@ internal sealed partial class MainWindow
         Enable("go-playlists", idle && showingFavourites);
         Enable("delete-favourite-playlist", idle && showingFavourites && favouritePlaylist != null);
         Enable("remove-selected-favourites", CanRemoveSelectedFavourites);
-        Enable("random", idle && visibleResults.Any(row => !PodcastOpml.IsFeed(row)));
+        Enable("random", idle && visibleResults.Any(row => !PodcastOpml.IsFeed(row) && !FavouritePlaylist.IsPlaylist(row)));
         Enable("toggle-favourite", idle && selected != null);
     }
 
@@ -316,7 +316,7 @@ internal sealed partial class MainWindow
     private void PlayRandom()
     {
         if (scan != null || visibleResults.Length == 0) return;
-        var playable = visibleResults.Where(row => !PodcastOpml.IsFeed(row)).ToArray();
+        var playable = visibleResults.Where(row => !PodcastOpml.IsFeed(row) && !FavouritePlaylist.IsPlaylist(row)).ToArray();
         if (playable.Length == 0) return;
         var choices = playable.Where(row => row.Url != lastPlayed).ToArray();
         if (choices.Length == 0) choices = playable;
