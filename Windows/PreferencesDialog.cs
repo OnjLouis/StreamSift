@@ -185,21 +185,25 @@ internal sealed class PreferencesDialog : AppearanceForm
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
-        string text = sounds.Focused ? "Play sounds when a search starts, succeeds or fails." :
+        string text = ((Control)AcceptButton!).Focused ? "Enter. Save preferences and close." :
+            ((Control)CancelButton!).Focused ? "Escape. Close without saving pending changes." :
+            tabs.Focused ? "Left and Right switch preferences pages. Tab enters the page." :
+            sounds.Focused ? "Alt+S. Play sounds while searching and when the search finishes." :
             player.Focused ? "Choose which player opens the result when you press Enter. Windows Media Player (Legacy) uses the classic Windows player when installed. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
-            choosePlayer.Focused ? "Select an application that can open an M3U8 playlist. This choice is used only by StreamSift." :
-            folder.Focused || browse.Focused || defaults.Focused ?
-                "Choose a shared folder for saved playlists and automatic favourites sync. Use Default Folder turns off automatic sync." :
-            sync.Focused || tabs.SelectedIndex == 1 ?
-                "Use the same shared folder on each device. Sync Favourites Now exchanges changes immediately." :
+            choosePlayer.Focused ? "Alt+Y. Choose a player for StreamSift only." :
+            folder.Focused ? "Read the current folder for playlists and favourites." :
+            browse.Focused ? "Alt+L. Choose a shared folder for playlists and automatic favourites sync." :
+            defaults.Focused ? "Alt+D. Restore the default folder and turn off automatic sync." :
+            sync.Focused ?
+                "Alt+S. Exchange changes with other devices using the shared folder." :
             appearance.Focused ? "Choose System to follow Windows, or choose Light or Dark. Reopen StreamSift to apply your choice. Windows high contrast always takes precedence." :
-            closeToTray.Focused ? "Keep receiver playback connected when you minimise StreamSift. Press Enter on its tray icon or launch it again to reopen. Alt+F4 quits." :
+            closeToTray.Focused ? "Alt+T. Minimise to the tray and keep listening. Alt+F4 quits." :
             silentUpdates.Focused ?
                 "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks." :
-            updates.Focused || tabs.SelectedIndex == 2 ?
-                "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless you enable silent installation. Press Shift+F1 to check whenever you want." :
+            updates.Focused ?
+                "Check at startup. Shift+F1 checks now." :
                 "Set up search options, playback, playlist files, appearance and update checks.";
-        using var help = new TextDialog("Preferences help", text, openManual);
+        using var help = new TextDialog("Preferences help", text, openManual, isHelp: true);
         help.ShowDialog(this);
         return true;
     }

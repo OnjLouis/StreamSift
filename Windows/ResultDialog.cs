@@ -72,7 +72,22 @@ internal sealed partial class ResultDialog : AppearanceForm
             grid.Controls.Add(primary, 2, 0);
             fields = [..fields, (primary, inlineActionHelp)];
         }
-        else buttons.Controls.Add(primary);
+        else
+        {
+            buttons.Controls.Add(primary);
+            fields = [.. fields, (primary, action switch
+            {
+                "Open episodes" => "Enter. Show episodes of the selected podcast.",
+                "Play receiver" => "Enter. Play the selected receiver.",
+                "Tune" => "Enter. Send the frequency and keep tuning.",
+                "Find" => "Enter. Find matching text in the results.",
+                "Apply" when title == "Receiver listening options" => "Enter. Send the squelch and any selected decoder settings.",
+                "Apply" when title == "Filter and Sort Receivers" => "Enter. Apply the receiver filters and sort order.",
+                "Apply" => "Enter. Apply the format and sort order to the results.",
+                _ => "Escape. Return to the previous window."
+            })];
+        }
+        fields = [.. fields, (cancel, "Escape. Cancel and return to the previous window.")];
         buttons.Controls.Add(cancel);
         grid.Controls.Add(buttons, 0, rows.Length);
         grid.SetColumnSpan(buttons, grid.ColumnCount);
@@ -112,6 +127,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         dialog.searchField = filter;
         var receivers = new Button { Text = "Radio &receivers", AutoSize = true, DialogResult = DialogResult.Yes, TabIndex = 0 };
         var footer = ((Control)dialog.CancelButton!).Parent!;
+        dialog.fields = [.. dialog.fields, (receivers, "Alt+R. Browse public radio receivers instead of genres.")];
         footer.Controls.Add(receivers);
         footer.Controls.SetChildIndex(receivers, 0);
         filter.TextChanged += (_, _) =>
@@ -198,6 +214,9 @@ internal sealed partial class ResultDialog : AppearanceForm
         actions.Controls.Add(random);
         actions.Controls.SetChildIndex(random, actions.Controls.GetChildIndex(cancel));
         actions.Controls.Add(options);
+        dialog.fields = [.. dialog.fields,
+            (random, "Alt+D. Play a random receiver from the filtered list."),
+            (options, "Alt+O. Filter by network, country or guest tuning access and choose the sort order.")];
         if (saveFavourite != null)
         {
             var favourite = new Button { Text = "Add to Fa&vourites", AutoSize = true, TabIndex = 4 };
@@ -207,6 +226,7 @@ internal sealed partial class ResultDialog : AppearanceForm
             favourite.Enabled = list.SelectedIndex >= 0;
             dialog.favouriteAction = SaveSelected;
             actions.Controls.Add(favourite);
+            dialog.fields = [.. dialog.fields, (favourite, "Ctrl+D or Alt+V. Save the selected receiver in Favourites.")];
         }
         if (openWebsite != null)
         {
@@ -218,7 +238,7 @@ internal sealed partial class ResultDialog : AppearanceForm
             website.Click += (_, _) => OpenSelected();
             dialog.websiteAction = OpenSelected;
             dialog.fields = [.. dialog.fields, (website,
-                "Open the selected receiver's website in your default browser. Alt+Enter works from anywhere in this picker.")];
+                "Alt+Enter. Open the selected receiver in your browser.")];
             actions.Controls.Add(website);
         }
         var view = initial?.View ?? default;
@@ -413,8 +433,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         var notice = new Label { AutoSize = true, MaximumSize = new(320, 0), Text = sharedWarning };
         var rows = new List<(string Label, Control Input, string Help)>
         {
-            ("Frequency &step:", step, "Choose how far Up or Down moves the frequency. Tab returns to the frequency."),
-            ("&Frequency (MHz):", frequency, "Up and Down tune immediately. To enter a frequency directly, type it and press Enter. Shift+Tab moves to the step. Escape closes this dialog.")
+            ("Frequency &step:", step, "Alt+S. Choose how far Up or Down tunes. Tab returns to the frequency."),
+            ("&Frequency (MHz):", frequency, "Alt+F. Up and Down tune immediately. Type MHz and press Enter. Shift+Tab moves to the step.")
         };
         ComboBox? mode = null;
         if (applyKiwiMode != null)
@@ -422,7 +442,7 @@ internal sealed partial class ResultDialog : AppearanceForm
             mode = new ComboBox { AccessibleName = "Demodulation mode", DropDownStyle = ComboBoxStyle.DropDownList };
             mode.Items.AddRange(modes.Select(value => value.ToString()).ToArray());
             mode.SelectedIndex = Math.Max(0, Array.IndexOf(modes, kiwiMode));
-            rows.Add(("&Demodulation mode:", mode, "Choose the demodulation mode for this listening session."));
+            rows.Add(("&Demodulation mode:", mode, "Alt+D. Change the demodulation mode for this listening session."));
         }
         frequency.ReadIncrement = value =>
         {
@@ -435,7 +455,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         if (setForcedMono != null)
         {
             rows.Add(("Audio mode:", mono,
-                "Press Space or Alt+M to switch between forced mono and automatic stereo on the receiver. Audio mode status reports the result. The change applies to everyone listening."));
+                "Alt+M. Switch between forced mono and automatic stereo for everyone listening."));
             rows.Add(("Audio mode status:", audioFeedback,
                 "Shows the receiver's confirmed audio mode or the result of the latest request."));
         }
@@ -448,7 +468,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         {
             var more = new Button { Text = "&More tuning options…", AutoSize = true };
             more.Click += (_, _) => openListeningOptions(more.FindForm()!);
-            rows.Add(("Listening options:", more, "Press Alt+M to adjust bandwidth, squelch and supported decoders."));
+            rows.Add(("Listening options:", more, "Alt+M. Adjust bandwidth, squelch and supported decoders."));
         }
         TextBox? signal = null;
         if (readSignal != null)
@@ -456,7 +476,15 @@ internal sealed partial class ResultDialog : AppearanceForm
             signal = new TextBox { AccessibleName = "Signal strength", ReadOnly = true };
             rows.Add(("Si&gnal strength:", signal, "Read the latest signal level. It stays steady while you review it."));
         }
-        rows.Add(("Stat&us:", feedback, "Shows the reported frequency, station name and tuning response. Alt+U moves here."));
+        var applyingListing = false;
+        Button? directory = null;
+        if (kiwi != null && mode != null)
+        {
+            directory = new Button { Text = "Frequency di&rectory…", AutoSize = true };
+            rows.Add(("Frequencies:", directory, "Alt+R. Browse schedules and tune by frequency and mode."));
+            feedback.Text += FrequencyDirectory.Identify(current);
+        }
+        rows.Add(("Stat&us:", feedback, "Alt+U. Read the frequency, station name and tuning response."));
         rows.Add((kiwi == null ? "Shared receiver:" : "Tuning range:", notice, sharedWarning));
         var dialog = new ResultDialog($"Tune {receiver.Name}", "Tune", openManual, 320, rows.ToArray());
         if (signal != null)
@@ -562,6 +590,7 @@ internal sealed partial class ResultDialog : AppearanceForm
 
                     if (confirmed && next.ModeOnly) message = $"Mode set to {selectedMode}.";
                     feedback.Text = stationName is { } station ? $"{message} Station: {station}." : message;
+                    if (kiwi != null && confirmed && !next.ModeOnly) feedback.Text += FrequencyDirectory.Identify(next.Frequency);
                     // The spin and mode controls already report their new values.
                     if ((!confirmed || next.AnnounceSuccess) && dialog.ContainsFocus &&
                         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
@@ -624,10 +653,28 @@ internal sealed partial class ResultDialog : AppearanceForm
             if (dialog.primary.Focused) frequency.Focus();
             await TuneAsync(target, announceSuccess: true);
         };
+        if (directory != null && kiwi != null && mode != null)
+        {
+            directory.Click += (_, _) =>
+            {
+                using var browser = new FrequencyBrowser(kiwi, modes, async row =>
+                {
+                    applyingListing = true;
+                    mode.SelectedIndex = Array.FindIndex(modes, m => m.ToString() == row.Mode);
+                    frequency.Value = row.Dial;
+                    applyingListing = false;
+                    await TuneAsync(row.Dial, announceSuccess: false);
+                    return feedback.Text;
+                }, openManual, country: FrequencyDirectory.ReceiverCountry(receiver.CountryName, receiver.Country, receiver.City),
+                    dial: displayedFrequency, mode: modes[mode.SelectedIndex].ToString());
+                browser.ShowDialog(dialog);
+                if (dialog.DialogResult == DialogResult.None) frequency.Focus();
+            };
+        }
         frequency.Stepped += async value => await TuneAsync(value, announceSuccess: false);
         if (mode != null) mode.SelectedIndexChanged += async (_, _) =>
         {
-            if (mode.SelectedIndex < 0 || !TryFrequency(out var target)) return;
+            if (applyingListing || mode.SelectedIndex < 0 || !TryFrequency(out var target)) return;
             bool modeOnly = target == displayedFrequency;
             await TuneAsync(target, announceSuccess: !modeOnly, modeOnly: modeOnly);
         };
@@ -722,10 +769,18 @@ internal sealed partial class ResultDialog : AppearanceForm
         }
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
         var control = fields.FirstOrDefault(f => f.Input.ContainsFocus).Input;
-        using var help = new TextDialog(Text + " help", HelpFor(control), openManual);
+        using var help = new TextDialog(Text + " help", HelpFor(control), openManual, isHelp: true);
         help.ShowDialog(this);
+        if (control?.CanFocus == true) control.Focus();
         return true;
     }
 
-    internal string HelpFor(Control? control) => fields.FirstOrDefault(f => f.Input == control).Help ?? fields[0].Help;
+    internal string HelpFor(Control? control)
+    {
+        if (control == primary && primary.Text == "Tune receiver")
+            return "Enter. Open tuning for the playing receiver. Ctrl+T or Shift+Enter from the list.";
+        if (ReferenceEquals(control, CancelButton) && control?.Text == "Close")
+            return "Escape. Close this window and keep listening.";
+        return fields.FirstOrDefault(f => f.Input == control).Help ?? "Tab moves between controls. Escape closes this window.";
+    }
 }

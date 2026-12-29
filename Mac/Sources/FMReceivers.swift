@@ -49,7 +49,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
         }
         guard station.isTrack != true, Favourites.canSave(station), let url = URL(string: station.url),
               let address = canonicalAddress(url) else { return nil }
-        if ["KiwiSDR receiver", "UberSDR receiver", "PhantomSDR receiver"].contains(station.format), ["http", "https"].contains(address.scheme ?? ""),
+        if ["KiwiSDR receiver", "UberSDR receiver", "PhantomSDR receiver", "Web-888 receiver"].contains(station.format), ["http", "https"].contains(address.scheme ?? ""),
            address.path == "/" {
             return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address,
                               kiwi: KiwiBand(minimum: Decimal(1) / 1000, maximum: 30),
@@ -76,7 +76,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
     }
 
     var description: String {
-        [name, city, country, openWebRx == true ? provider : kiwi.map { provider + ", " + $0.description } ?? ""]
+        [name, city, country, kiwi.map { provider + ", " + $0.description } ?? provider]
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
@@ -266,9 +266,10 @@ struct FMReceiverPickerState {
         self.checkAccess = checkAccess
         self.saveFavourite = saveFavourite
         super.init()
+        panel.enableControlHelp()
         panel.title = "Radio Receivers"
         filter.placeholderString = "Filter radio receivers"
-        label("Filter radio receivers", for: filter, hint: "Type a receiver name, location or provider. Down Arrow moves to the list.")
+        label("Filter radio receivers", for: filter, hint: "F3. Filter by name, location or provider. Down Arrow enters the list.")
         filter.delegate = self
         filter.sendsSearchStringImmediately = true
         panel.selectOnFocus = filter
@@ -282,6 +283,7 @@ struct FMReceiverPickerState {
         list.doubleAction = #selector(playSelected)
         label("Radio receivers", for: list, hint: "Return plays this receiver or tunes it if you are already listening. Command+T and Shift+Return open tuning. Option+Return opens the receiver website.")
         play.title = "Play"
+        play.setAccessibilityHelp("Return. Play the selected receiver.")
         play.target = self
         play.action = #selector(playSelected)
         cancel.title = "Cancel"
@@ -301,7 +303,7 @@ struct FMReceiverPickerState {
         website.title = "Open Receiver Website"
         website.target = self
         website.action = #selector(openSelectedWebsite)
-        website.setAccessibilityHelp("Opens this receiver in your default browser. You can also press Option+Return.")
+        website.setAccessibilityHelp("Option+Return. Open the selected receiver in your browser.")
         for (menu, items, name) in [
             (provider, ["All types"], "Receiver type"),
             (country, ["All countries"], "Country"), (access, ["Any guest access", "Tuning allowed", "Tuning unavailable", "Tuning not verified"], "Guest tuning"),
@@ -317,7 +319,16 @@ struct FMReceiverPickerState {
         let tuningOptions = NSStackView(views: [access, sort])
         let buttons = NSStackView(views: [play, random, check, favourite, cancel])
         receiverNotes.isSelectable = true
-        receiverNotes.setAccessibilityLabel("Receiver notes")
+        label("Receiver notes", for: receiverNotes, hint: "Read the owner’s description and antenna information.")
+        provider.setAccessibilityHelp("Limit the list to one receiver network.")
+        country.setAccessibilityHelp("Show receivers in the selected country.")
+        access.setAccessibilityHelp("Filter by the last guest tuning check.")
+        sort.setAccessibilityHelp("Order receivers by name, country, city or tuning access.")
+        random.setAccessibilityHelp("Play a random receiver from the filtered list.")
+        check.setAccessibilityHelp("Check which matching receivers allow guest tuning.")
+        favourite.setAccessibilityHelp("Save the selected receiver in Favourites.")
+        cancel.setAccessibilityHelp("Escape. Leave the receiver list without stopping playback.")
+        status.setAccessibilityHelp("Read loading, playback and access messages.")
         receiverNotes.preferredMaxLayoutWidth = 420
         let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons, website, receiverNotes])
         stack.orientation = .vertical
@@ -423,7 +434,9 @@ struct FMReceiverPickerState {
         website.isEnabled = selected != nil
         receiverNotes.isHidden = selected?.notes == nil
         receiverNotes.stringValue = selected?.notes ?? ""
-        play.title = selected.map(canTune) == true ? "Tune" : "Play"
+        let tuning = selected.map(canTune) == true
+        play.title = tuning ? "Tune" : "Play"
+        play.setAccessibilityHelp(tuning ? "Return. Open tuning for the playing receiver." : "Return. Play the selected receiver.")
         random.isEnabled = rows.contains { $0.addressIdentity != current }
         check.isEnabled = !catalogue.isEmpty && accessProbe == nil
     }
@@ -589,6 +602,7 @@ struct FMReceiverPickerState {
     private let mono = NSButton(checkboxWithTitle: "Force mono", target: nil, action: nil)
     private let tune = NSButton()
     private let close = NSButton()
+    private let directory = NSButton()
     private let listening = NSButton()
     private let feedback = readOnlyText("Tuner status", hint: "Read the frequency, station name and tuning messages.")
     private let audioStatus = readOnlyText("Audio mode status", hint: "Read the confirmed audio mode.")
@@ -617,6 +631,13 @@ struct FMReceiverPickerState {
         steps = session.receiver.hasSessionTuning ? [0, 1, 5, 9, 10, Decimal(125) / 10, 100] : [10, 25, 50, 100, 200]
         self.saveStep = saveStep
         super.init()
+        panel.enableControlHelp()
+        tune.setAccessibilityHelp("Return. Send the entered frequency and keep tuning.")
+        close.setAccessibilityHelp("Escape. Close tuning and keep listening.")
+        directory.setAccessibilityHelp("Browse schedules and tune by frequency and mode.")
+        listening.setAccessibilityHelp(session.receiver.hasSessionTuning
+            ? "Adjust reception and read the signal level."
+            : "Read the latest signal strength.")
         panel.title = "Tune " + session.receiver.name
         step.addItems(withTitles: steps.map { $0 == 0 ? "Automatic" : "\($0) kHz" })
         step.selectItem(at: stepIndex)
@@ -624,7 +645,7 @@ struct FMReceiverPickerState {
         step.action = #selector(stepChanged)
         label("Frequency step", for: step, hint: "Choose how far an arrow key changes the frequency.")
         field.delegate = self
-        label("Frequency in megahertz", for: field, hint: "Up and Down tune immediately. Type a frequency and press Return to apply it. Shift+Tab moves to the step.")
+        label("Frequency in megahertz", for: field, hint: "Up and Down tune immediately. Type MHz and press Return. Shift+Tab moves to the step.")
         field.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         tune.title = "Tune"
         tune.target = self
@@ -657,8 +678,12 @@ struct FMReceiverPickerState {
         listening.target = self
         listening.action = #selector(openListeningOptions)
         listening.isEnabled = false
+        directory.title = "Frequency Directory"
+        directory.isHidden = !session.receiver.hasSessionTuning
+        directory.target = self
+        directory.action = #selector(openDirectory)
         let buttons = NSStackView(views: [tune, listening, close])
-        let stack = NSStackView(views: [step, row, mode, mono, notice, buttons, audioStatusView, feedbackView])
+        let stack = NSStackView(views: [step, row, mode, mono, directory, notice, buttons, audioStatusView, feedbackView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
@@ -670,6 +695,7 @@ struct FMReceiverPickerState {
             var order: [NSView] = self.ready ? [self.step, self.field] : []
             if self.ready && !self.mode.isHidden { order.append(self.mode) }
             if !self.mono.isHidden && self.mono.isEnabled { order.append(self.mono) }
+            if self.ready && !self.directory.isHidden { order.append(self.directory) }
             if self.ready { order += [self.tune, self.listening] }
             order.append(self.close)
             if !self.audioStatusView.isHidden { order.append(self.audioStatus) }
@@ -694,6 +720,7 @@ struct FMReceiverPickerState {
             if self.panel.focusedView === self.feedback || self.panel.focusedView === self.audioStatus ||
                 self.panel.focusedView === self.mode { return false }
             if self.panel.focusedView === self.close { self.dismiss() }
+            else if self.panel.focusedView === self.directory { self.openDirectory() }
             else if self.panel.focusedView === self.listening { self.openListeningOptions() }
             else if self.panel.focusedView === self.mono { self.changeAudioMode() }
             else { self.apply() }
@@ -886,6 +913,18 @@ struct FMReceiverPickerState {
         }
     }
 
+    @objc private func openDirectory() {
+        guard ready, let kiwiBand else { return }
+        FrequencySheet().present(panel, band: kiwiBand, supported: mode.itemTitles, receiver: session.receiver,
+                                 dial: frequency, mode: mode.titleOfSelectedItem ?? "") { [weak self] row in
+            guard let self else { return }
+            frequency = Decimal(row.dial) / 1000000
+            mode.selectItem(withTitle: row.mode)
+            showFrequency()
+            send(announce: false)
+        }
+    }
+
     private func send(announce: Bool, modeOnly: Bool = false) {
         tuneRevision += 1
         renderedFrequency = field.currentEditor()?.string ?? field.stringValue
@@ -916,6 +955,7 @@ struct FMReceiverPickerState {
     }
 
     private func showFeedback(_ message: String, announce: Bool, spoken: String? = nil) {
+        let message = kiwiBand == nil ? message : message + ListeningSlot.identify(NSDecimalNumber(decimal: frequency * 1000000).intValue)
         feedback.string = stationName.isEmpty ? message : "\(message) Station: \(stationName)."
         if announce { self.announce(spoken ?? message, from: feedback) }
     }
@@ -926,7 +966,10 @@ struct FMReceiverPickerState {
         ])
     }
 
-    @objc func dismiss() { panel.sheetParent?.endSheet(panel) }
+    @objc func dismiss() {
+        if let child = panel.attachedSheet { panel.endSheet(child) }
+        panel.sheetParent?.endSheet(panel)
+    }
 }
 
 extension FMTuningSheet {
@@ -1026,6 +1069,14 @@ extension FMTuningSheet {
     init(session: FMReceiverSession) {
         self.session = session
         super.init()
+        panel.enableControlHelp()
+        signal.setAccessibilityHelp("Read the latest signal strength.")
+        close.setAccessibilityHelp("Escape. Return to the tuner.")
+        applyBandwidth.setAccessibilityHelp("Apply both cutoff values to this audio mode.")
+        apply.setAccessibilityHelp("Send the squelch and any selected decoder settings.")
+        pause.setAccessibilityHelp("Freeze the text for review while audio continues.")
+        latest.setAccessibilityHelp("Announce the latest decoded message.")
+        copy.setAccessibilityHelp("Copy the decoded text to the clipboard.")
         panel.title = "Listening Options"
         signal.target = self
         signal.action = #selector(readSignal)
@@ -1068,7 +1119,7 @@ extension FMTuningSheet {
         upperCutoff.delegate = self
         applyBandwidth.target = self
         applyBandwidth.action = #selector(applyPassband)
-        label("Bandwidth preset", for: bandwidthPreset, hint: "Fills both cutoffs.")
+        label("Bandwidth preset", for: bandwidthPreset, hint: "Fill both cutoffs. Choose Apply Bandwidth to send them.")
         label("Lower cutoff in hertz", for: lowerCutoff, hint: "Enter a signed offset from the tuned frequency.")
         label("Upper cutoff in hertz", for: upperCutoff, hint: "Enter a signed offset from the tuned frequency.")
         for field in [lowerCutoff, upperCutoff] {

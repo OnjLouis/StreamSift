@@ -12,6 +12,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 {
     private const int MaxCatalogueBytes = 96 * 1024 * 1024, MaxMatches = 24, MaxCombinedMatches = 48;
     private static readonly TimeSpan CacheAge = TimeSpan.FromHours(24), CacheTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan FallbackCacheAge = TimeSpan.FromDays(30);
     private const string MirrorPool = "all.api.radio-browser.info", MirrorSuffix = ".api.radio-browser.info";
     private const int MaxDiscoveredMirrors = 3;
     private static readonly TimeSpan MirrorLookupLimit = TimeSpan.FromSeconds(4), MirrorHeaderLimit = TimeSpan.FromSeconds(6);
@@ -20,6 +21,8 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
     private static readonly Uri ProviderPage = new("https://www.radio-browser.info/");
     private static readonly Uri Iprd = new("https://iprd-org.github.io/iprd/site_data/metadata/catalog.json");
     private static readonly Uri IprdPage = new("https://iprd-org.github.io/iprd/");
+    private static readonly Uri OpenStationsPage = new("https://github.com/niftyopen/OpenStations");
+    private static readonly Lazy<DirectoryEntry[]> OpenStations = new(ReadOpenStations);
     private static readonly Uri XiphPage = new("https://dir.xiph.org/");
     private static readonly Uri XiphExport = new("https://dir.xiph.org/yp.xml");
     private static readonly TimeSpan XiphLookupLimit = TimeSpan.FromSeconds(25);
@@ -62,6 +65,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         int failed = sources.Count(matches => matches == null);
         cancel.ThrowIfCancellationRequested();
         var candidates = sources.OfType<List<Ranked>>().SelectMany(matches => matches)
+            .Concat(CuratedMatches(Score))
             .OrderByDescending(match => match.Score).Select(match => match.Link)
             .DistinctBy(link => link.Url.AbsoluteUri, StringComparer.Ordinal).Take(MaxMatches).ToArray();
         var discovery = new Discovery(client);
@@ -71,7 +75,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         cancel.ThrowIfCancellationRequested();
         if (supplement == null)
         {
-            if (failed == 2) throw new HttpRequestException("The public radio directories were unavailable.");
+            if (failed == 2 && verified.Stations.Count == 0) throw new HttpRequestException("The public radio directories were unavailable.");
             return verified with { Unreachable = verified.Unreachable + failed + 1 };
         }
         var attempted = candidates.Select(link => link.Url).Concat(verified.Stations.Select(row => row.Url)).ToHashSet();
@@ -91,14 +95,16 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         bool preferHttpsPlayback, Action<Station>? onVerified = null)
     {
         var genreKey = SearchSequence.StationWords(tag);
-        var xiphMatches = MatchXiphAsync((entry, _) => entry.Genre?.Split([',', ';', '|'], StringSplitOptions.RemoveEmptyEntries)
-            .Any(genre => SearchSequence.StationWords(genre) == genreKey) == true ? 2 : 0, cancel);
+        int Score(DirectoryEntry entry, Uri _) => entry.Genre?.Split([',', ';', '|'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(genre => SearchSequence.StationWords(genre) == genreKey) == true ? 2 : 0;
+        var xiphMatches = MatchXiphAsync(Score, cancel);
         var primary = await FindRadioBrowserGenreAsync(name, tag, cancel, preferHttpsPlayback, onVerified).ConfigureAwait(false);
         var matches = await xiphMatches.ConfigureAwait(false);
-        if (matches == null) return primary with { Unreachable = primary.Unreachable + 1 };
         var existing = primary.Stations.Select(row => row.Url).ToHashSet();
+        var additional = (matches ?? []).Concat(primary.Stations.Count == 0 ? CuratedMatches(Score) : []).Select(match => match.Link)
+            .Where(link => existing.Add(link.Url)).Take(MaxMatches);
         var xiph = await new Discovery(client).VerifyListedAsync(XiphPage,
-            matches.Select(match => match.Link).Where(link => !existing.Contains(link.Url)),
+            additional,
             cancel, preferHttpsPlayback: preferHttpsPlayback, verified: onVerified == null ? null : station =>
             {
                 if (!station.IsTrack && !station.IsVideo &&
@@ -106,7 +112,7 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
             }).ConfigureAwait(false);
         xiph = xiph with { Stations = xiph.Stations.Where(station => !station.IsTrack && !station.IsVideo &&
             (!preferHttpsPlayback || station.Url.Scheme == Uri.UriSchemeHttps)).ToArray() };
-        var joined = Combine(primary, xiph);
+        var joined = Combine(primary, xiph, matches == null ? 1 : 0);
         return joined with { ListingNotice = joined.Stations.Count == 0 ? $"No playable {name} radio stations found." : null };
     }
 
@@ -194,6 +200,26 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
 
     private sealed record Ranked(Link Link, int Score);
 
+    private static DirectoryEntry[] ReadOpenStations()
+    {
+        using var stream = typeof(DirectoryDiscovery).Assembly.GetManifestResourceStream("StreamSift.OpenStations.json")!;
+        using var data = JsonDocument.Parse(stream);
+        return data.RootElement.GetProperty("stations").EnumerateArray().Select(row =>
+            new DirectoryEntry(row.GetProperty("name").GetString(), null, row.GetProperty("url").GetString(),
+                null, row.GetProperty("genre").GetString())).ToArray();
+    }
+
+    private static IEnumerable<Ranked> CuratedMatches(Func<DirectoryEntry, Uri, int> score)
+    {
+        foreach (var entry in OpenStations.Value)
+        {
+            int rank = score(entry, OpenStationsPage);
+            if (rank > 0 && TryStream(entry.Url, OpenStationsPage, out var stream))
+                yield return new Ranked(new Link(stream, OpenStationsPage, LinkKind.Audio, Extraction.StationName(entry.Name),
+                    true, NameOrigin.Directory), rank);
+        }
+    }
+
     private static SearchResult Combine(SearchResult primary, SearchResult supplement, int failed = 0) =>
         new(primary.Stations.Concat(supplement.Stations).DistinctBy(row => row.Url).Take(MaxCombinedMatches).ToArray(),
             primary.Requests + supplement.Requests, primary.Unreachable + supplement.Unreachable + failed,
@@ -207,7 +233,19 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error)) { return null; }
     }
 
-    private async Task<List<Ranked>> FindLinksAsync(Uri provider, Func<DirectoryEntry, Uri, int> score, CancellationToken cancel)
+    public static Task PrepareRadioBrowserAsync(string? cacheDirectory = null, CancellationToken cancel = default) =>
+        Task.Run(async () =>
+        {
+            using var client = PublicNetwork.CreateClient();
+            try { await new DirectoryDiscovery(client, cacheDirectory).WarmRadioBrowserAsync(cancel); }
+            catch (Exception error) when (IsDirectoryFailure(error)) { }
+        });
+
+    internal Task WarmRadioBrowserAsync(CancellationToken cancel) =>
+        FindLinksAsync(ProviderPage, static (_, _) => 0, cancel, warm: true);
+
+    private async Task<List<Ranked>> FindLinksAsync(Uri provider, Func<DirectoryEntry, Uri, int> score,
+        CancellationToken cancel, bool warm = false)
     {
         var root = cacheDirectory ?? (OperatingSystem.IsMacOS()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "StreamSift")
@@ -215,19 +253,44 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
         var cache = Path.Combine(root, provider == XiphPage ? "xiph-v2.json.gz" :
             provider == IprdPage ? "iprd-v1.json.gz" : "radio-browser-v1.json.gz");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        deadline.CancelAfter(CacheTimeout);
+        deadline.CancelAfter(warm ? TimeSpan.FromMinutes(6) : CacheTimeout);
         var token = deadline.Token;
-        bool fresh = File.Exists(cache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) < CacheAge;
+        var age = File.Exists(cache) ? DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) : TimeSpan.MaxValue;
+        bool fresh = age < CacheAge;
         List<Ranked> matches = [];
         if (fresh)
         {
+            if (warm) return [];
             try { matches = await MatchAsync(cache, provider, score, token); }
             catch (Exception error) when (error is JsonException or InvalidDataException or IOException) { fresh = false; }
         }
         if (!fresh)
         {
             Directory.CreateDirectory(root);
-            var temp = Path.Combine(root, $"station-catalogue-{Guid.NewGuid():N}.tmp");
+            // macOS runs each lookup in its own scanner process. A file lock covers both processes and threads.
+            FileStream? writerLock = null;
+            if (provider == ProviderPage)
+            {
+                while (writerLock == null)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try { writerLock = File.Open(cache + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None); }
+                    catch (IOException) when (File.Exists(cache + ".lock"))
+                    {
+                        if (warm) return [];
+                        if (File.Exists(cache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) < FallbackCacheAge)
+                            return await MatchAsync(cache, provider, score, token);
+                        await Task.Delay(250, token);
+                    }
+                }
+            }
+            using var lease = writerLock;
+            if (lease != null && (warm || age >= CacheAge) && File.Exists(cache) &&
+                DateTime.UtcNow - File.GetLastWriteTimeUtc(cache) < CacheAge)
+                return warm ? [] : await MatchAsync(cache, provider, score, token);
+            var incoming = new List<Ranked>();
+            var temp = lease == null ? Path.Combine(root, $"station-catalogue-{Guid.NewGuid():N}.tmp") : cache + ".partial";
+            if (lease != null && File.Exists(temp)) File.Delete(temp);
             try
             {
                 using var response = await OpenAsync();
@@ -244,6 +307,14 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
                     {
                         if (entry == null || !PublicNetwork.TryUrl(entry.Homepage ?? "", null, out var home) ||
                             !TryStream(entry.Url, home, out var stream)) continue;
+                        if (!warm && provider == ProviderPage && score(entry, home) is > 0 and var rank)
+                        {
+                            Uri? alternate = TryStream(entry.Resolved, home, out var alt) && alt != stream ? alt : null;
+                            var link = new Link(stream, provider, LinkKind.Audio, Extraction.StationName(entry.Name),
+                                true, NameOrigin.Directory, alternate);
+                            if (incoming.Count(match => match.Score == rank) < MaxMatches &&
+                                incoming.All(match => match.Link.Url != stream)) incoming.Add(new Ranked(link, rank));
+                        }
                         writer.WriteStartObject();
                         writer.WriteString("name", Extraction.StationName(entry.Name));
                         writer.WriteString("homepage", entry.Homepage);
@@ -254,12 +325,29 @@ public sealed class DirectoryDiscovery(HttpClient client, string? cacheDirectory
                         writer.WriteEndObject();
                         if (++kept % 128 == 0) await writer.FlushAsync(token);
                     }
+                    if (kept == 0 && (warm || File.Exists(cache)))
+                        throw new InvalidDataException("The directory refresh contained no usable stations.");
                     writer.WriteEndArray();
                     await writer.FlushAsync(token);
                 }
                 // Keep the last complete catalogue if this download is incomplete or invalid.
                 matches = await MatchAsync(temp, provider, score, token, validateAll: true);
                 File.Move(temp, cache, overwrite: true);
+            }
+            catch (Exception error) when (!cancel.IsCancellationRequested && IsDirectoryFailure(error))
+            {
+                if (warm) throw;
+                // Only complete, validated rows are candidates. Never replace the cache with a partial download.
+                cancel.ThrowIfCancellationRequested();
+                if (age < FallbackCacheAge && File.Exists(cache))
+                {
+                    try { matches = await MatchAsync(cache, provider, score, cancel, validateAll: true); }
+                    catch (Exception readError) when (incoming.Count > 0 && !cancel.IsCancellationRequested &&
+                        IsDirectoryFailure(readError)) { }
+                }
+                if (incoming.Count == 0 && matches.Count == 0) throw;
+                matches = incoming.Concat(matches).OrderByDescending(match => match.Score)
+                    .DistinctBy(match => match.Link.Url).Take(MaxMatches).ToList();
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }

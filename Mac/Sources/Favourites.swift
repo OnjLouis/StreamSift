@@ -99,6 +99,9 @@ enum Favourites {
         for item in URLComponents(string: address)?.queryItems ?? [] {
             guard let value = item.value else { return false }
             switch item.name.lowercased() {
+            case "ref":
+                guard let origin = StreamPreview.address(value), origin.query == nil, origin.port == nil,
+                      origin.path.isEmpty || origin.path == "/", publicRadioAddress(value) else { return false }
             case "url":
                 guard StreamPreview.address(value)?.query == nil, publicRadioAddress(value) else { return false }
             case "gdpr_consent": guard value.isEmpty || value == "null" else { return false }

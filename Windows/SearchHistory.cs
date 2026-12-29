@@ -31,10 +31,11 @@ internal static class SearchHistory
         return entries.Where(value => Key(value) != key).Prepend(input).Take(Capacity).ToArray();
     }
 
-    internal static bool CanRemember(string value) => Key(value) != null;
+    internal static bool CanRemember(string value) => !value.Contains('?') && Key(value) != null;
 
     private static string? Key(string value)
     {
+        if (MediaFolder.IsShareSearch(value)) return "folder:" + value;
         if (value.Length is 0 or > MaxEntryLength || value.Any(c => char.IsControl(c) || c is '?' or '#' or '@')) return null;
         if (SearchSequence.CanSearchStation(value)) return "name:" + value.ToUpperInvariant();
         if (!PublicNetwork.TryInput(value, out var url)) return null;

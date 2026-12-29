@@ -35,7 +35,7 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
     public IReadOnlyList<KiwiMode> SupportedModes =>
         Controls.DrmAvailable && span >= 2 * DrmHalfBandwidthHz ? ModesWithDrm : Modes;
     public int? SignalDbm => Controls.SignalDbm;
-    protected override int PrerollBytes => 4096;
+    protected override int PrerollBytes => KiwiFlac.BlockBytes;
 
     internal static async Task<ReceiverAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
     {
@@ -72,7 +72,15 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
             KiwiMode initial = audio.configuredMode == KiwiMode.WFM && audio.span < 160000 ? KiwiMode.NFM : audio.configuredMode;
             var (_, low, high) = Passband(initial);
             int offset = Math.Clamp(audio.configuredOffset, -audio.span / 2 - low, audio.span / 2 - high);
-            await audio.TuneAsync((audio.center + offset) / 1000000m, initial, token).ConfigureAwait(false);
+            var start = (audio.center + offset) / 1000000m;
+            if (TuningMemory.Read(audio.Band, audio.SupportedModes) is { } dial)
+            {
+                var (_, left, right) = Passband(dial.Mode);
+                var delta = dial.Frequency * 1000000m - audio.center;
+                if (delta + left >= -audio.span / 2 && delta + right <= audio.span / 2)
+                    (start, initial) = dial;
+            }
+            await audio.ApplyAsync(start, initial, null, token, remember: false).ConfigureAwait(false);
             await audio.SendAsync("""{"type":"dspcontrol","action":"start"}""", token).ConfigureAwait(false);
             audio.started = true;
             if (!await audio.NextPcmAsync(token).ConfigureAwait(false)) throw new EndOfStreamException();
@@ -95,7 +103,7 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
 
     private async Task ApplyAsync(decimal? target, KiwiMode? selectedMode,
         Func<ReceiverListeningOptions, ReceiverListeningOptions>? change,
-        CancellationToken token)
+        CancellationToken token, bool remember = true)
     {
         await sends.WaitAsync(token).ConfigureAwait(false);
         try
@@ -141,6 +149,7 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
             string command = FormattableString.Invariant(
                 $$$"""{"type":"dspcontrol","params":{"mod":"{{{name}}}","offset_freq":{{{offset}}},"low_cut":{{{low}}},"high_cut":{{{high}}},"squelch_level":{{{squelch}}},"secondary_mod":{{{secondary}}},"secondary_offset_freq":{{{options.ToneHz}}}}}""");
             await SendAsync(command, token).ConfigureAwait(false);
+            if (remember && target.HasValue) TuningMemory.Save(target.Value, nextMode);
             frequency = (int)hz;
             mode = nextMode;
             Controls.Applied(options);

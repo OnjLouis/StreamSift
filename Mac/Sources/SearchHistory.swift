@@ -32,6 +32,19 @@ struct SearchHistory {
     }
 
     static func key(_ value: String) -> String? {
+        if value.utf16.count <= 1024,
+           value.range(of: #"^https://drive\.google\.com/(drive/(u/[0-9]+/)?folders/[A-Za-z0-9_-]+|file/d/[A-Za-z0-9_-]+(/view)?)\?usp=(sharing|drive_link)$"#, options: .regularExpression) != nil {
+            return "url:" + value
+        }
+        if value.utf16.count <= 1024, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+           let parts = URLComponents(string: value), parts.scheme == "https",
+           ["www.dropbox.com", "dropbox.com"].contains(parts.host ?? ""), parts.path.hasPrefix("/scl/fo/"),
+           parts.path.split(separator: "/").count >= 4, (parts.path as NSString).pathExtension.isEmpty,
+           parts.user == nil, parts.password == nil, parts.fragment == nil, parts.port == nil,
+           let query = parts.percentEncodedQuery,
+           query.range(of: "^(?:rlkey=[A-Za-z0-9_-]{1,128}(&dl=0)?|dl=0&rlkey=[A-Za-z0-9_-]{1,128})$", options: .regularExpression) != nil {
+            return "folder:" + value
+        }
         guard !value.isEmpty, value.utf16.count <= 1024,
               !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               !value.contains(where: { "?#@\\".contains($0) }) else { return nil }

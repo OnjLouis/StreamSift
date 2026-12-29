@@ -38,12 +38,11 @@ import AppKit
         for (index, control) in order.enumerated() { control.nextKeyView = order[(index + 1) % order.count] }
         panel.keyOrder = { order }
         panel.cancel = { [weak self] in self?.dismiss(); return true }
-        panel.help = { [weak panel, weak first] in
-            guard let panel else { return }
-            let focus = panel.focusedView
-            let hint = focus?.accessibilityHelp() ?? first?.accessibilityHelp() ?? ""
-            HelpPanel(title: focus?.accessibilityLabel() ?? title, text: hint, manual: manual).present(on: panel)
-        }
+        let actionHint = action == "Apply" ? "Apply the filter and sort order." :
+            action == "Find" ? "Find matching text in the results." : "Show episodes of the selected podcast."
+        confirm.setAccessibilityHelp("Return. " + actionHint)
+        cancel.setAccessibilityHelp("Escape. Close without applying changes.")
+        panel.enableControlHelp(manual: manual)
     }
 
     func present(on parent: NSWindow, accepted: @escaping () -> Void) {

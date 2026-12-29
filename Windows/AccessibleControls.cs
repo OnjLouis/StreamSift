@@ -81,11 +81,14 @@ internal sealed class TextDialog : AppearanceForm
     private readonly TextBox body;
     private readonly Button close;
     private readonly Action? reviewHelpManual;
+    private readonly bool isHelp;
+    private readonly Dictionary<Control, string> hints = new();
 
     internal TextDialog(string title, string message, Action? openLink = null, string? primaryAction = null,
-        bool wordWrap = true, Action? reviewHelpManual = null, string linkCaption = "Open &Manual", string closeCaption = "Close")
+        bool wordWrap = true, Action? reviewHelpManual = null, string linkCaption = "Open &Manual", string closeCaption = "Close", bool isHelp = false)
     {
         this.reviewHelpManual = reviewHelpManual;
+        this.isHelp = isHelp;
         Text = title;
         ClientSize = new(510, 205);
         MinimumSize = new(410, 205);
@@ -102,13 +105,27 @@ internal sealed class TextDialog : AppearanceForm
         close = new ShortcutButton { Text = closeCaption, ShortcutText = "Esc", AutoSize = true, DialogResult = DialogResult.Cancel };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, TabIndex = 1 };
         if (primaryAction != null)
-            buttons.Controls.Add(new Button { Text = primaryAction, AutoSize = true, DialogResult = DialogResult.OK, TabIndex = 0 });
+        {
+            var confirm = new Button { Text = primaryAction, AutoSize = true, DialogResult = DialogResult.OK, TabIndex = 0 };
+            buttons.Controls.Add(confirm);
+            hints[confirm] = primaryAction.Replace("&", "") switch
+            {
+                "Remove" => "Remove the selected entries from this list.",
+                "Yes" => "Delete this playlist and its entries. Copies in other playlists stay.",
+                "Install update" => "Install the verified update and reopen StreamSift.",
+                _ => "Open this release in your browser."
+            };
+        }
         if (openLink != null)
         {
             var link = new Button { Text = linkCaption, AutoSize = true, TabIndex = buttons.Controls.Count };
+            hints[link] = $"Open {linkCaption.Replace("&", "").Replace("Open ", "")}.";
             link.Click += (_, _) => openLink();
             buttons.Controls.Add(link);
         }
+        hints[close] = reviewHelpManual != null ? ContextGuide.ReviewClose :
+            primaryAction == null ? "Escape. Return to the previous control." : "Escape. Return without confirming.";
+        hints[body] = reviewHelpManual != null ? ContextGuide.ReviewText : "Read or copy this text. Escape closes.";
         close.TabIndex = buttons.Controls.Count;
         buttons.Controls.Add(close);
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new(10) };
@@ -124,12 +141,12 @@ internal sealed class TextDialog : AppearanceForm
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData != Keys.F1 || reviewHelpManual == null) return base.ProcessCmdKey(ref msg, keyData);
-        bool onClose = close.ContainsFocus;
-        using var help = new TextDialog(onClose ? "Close help" : "Review text help",
-            onClose ? ContextGuide.ReviewClose : ContextGuide.ReviewText, reviewHelpManual);
+        if (keyData != Keys.F1 || isHelp) return base.ProcessCmdKey(ref msg, keyData);
+        var focused = hints.Keys.FirstOrDefault(c => c.ContainsFocus) ?? body;
+        using var help = new TextDialog(focused == body ? Text + " help" : focused.Text.Replace("&", "") + " help",
+            hints[focused], reviewHelpManual, isHelp: true);
         help.ShowDialog(this);
-        (onClose ? (Control)close : body).Focus();
+        if (focused.CanFocus) focused.Focus();
         return true;
     }
 }

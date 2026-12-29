@@ -6,7 +6,7 @@ internal sealed partial class MainWindow
     [
         ("new-search", "<Control>n"), ("save-playlist", "<Control>s"), ("open-folder", "<Control><Shift>o"), ("quit", "<Control>q"),
         ("find", "<Control>Return"), ("find-browser", "<Control><Shift>Return"), ("find-directory", "<Control><Shift>d"),
-        ("browse-genres", "<Control>g"), ("browse-fm", "<Control>m"), ("tune-fm", "<Control>t"),
+        ("browse-folders", "<Control>b"), ("browse-genres", "<Control>g"), ("browse-fm", "<Control>m"), ("tune-fm", "<Control>t"),
         ("refresh", "F5"), ("random", "<Control><Shift>r"),
         ("go-results", "<Alt>s"), ("go-details", "<Alt>d"), ("go-status", "<Alt>u"),
         ("filter", "<Control>l"), ("find-in-results", "<Control>f"), ("find-next", "F3"), ("find-previous", "<Shift>F3"),
@@ -33,6 +33,7 @@ internal sealed partial class MainWindow
         Add("find", () => _ = FindAsync());
         Add("find-browser", () => _ = FindAsync(SearchMethod.Browser));
         Add("find-directory", () => _ = FindAsync(SearchMethod.Directory));
+        Add("browse-folders", FocusFolder);
         Add("browse-genres", ShowGenres);
         Add("browse-fm", BrowseFM);
         Add("tune-fm", TunePlayingReceiver);
@@ -109,16 +110,17 @@ internal sealed partial class MainWindow
     {
         toolbar.MarginTop = 6;
         toolbar.MarginStart = toolbar.MarginEnd = 12;
-        void AddTool(Gtk.Button button, string action)
+        void AddTool(Gtk.Button button, string action, string hint)
         {
             button.Focusable = false;
             button.SetActionName("win." + action);
+            button.SetTooltipText(hint);
             toolbar.Append(button);
         }
-        AddTool(Gtk.Button.NewWithLabel("Play"), "play");
-        AddTool(Gtk.Button.NewWithLabel("Play Random"), "random");
-        AddTool(favouriteTool, "toggle-favourite");
-        AddTool(Gtk.Button.NewWithLabel("Save Playlist"), "save-playlist");
+        AddTool(Gtk.Button.NewWithLabel("Play"), "play", "Enter. Play the selected result.");
+        AddTool(Gtk.Button.NewWithLabel("Play Random"), "random", "Ctrl+Shift+R. Play one of the visible results.");
+        AddTool(favouriteTool, "toggle-favourite", "Ctrl+D. Add or remove the selected favourite.");
+        AddTool(Gtk.Button.NewWithLabel("Save Playlist"), "save-playlist", "Ctrl+S. Save a playlist.");
         toolbar.Visible = preferences.ShowToolbar;
     }
 

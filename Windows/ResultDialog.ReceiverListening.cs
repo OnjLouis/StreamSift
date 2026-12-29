@@ -19,7 +19,7 @@ internal sealed partial class ResultDialog
             ("&Preset:", presets, "Select a preset or edit the cutoffs independently. Apply Bandwidth sends both cutoffs."),
             ("&Lower cutoff (Hz):", low, KiwiPassband.RangeHelp(limit)),
             ("&Upper cutoff (Hz):", high, KiwiPassband.RangeHelp(limit)),
-            ("", apply, "Changes the filter on this receiver without restarting playback."),
+            ("", apply, "Enter. Send both filter cutoffs without restarting playback."),
             ("Stat&us:", feedback, "Reports whether StreamSift sent the change."));
         dialog.primary.Visible = false;
         ((Button)dialog.CancelButton!).Text = "Close";

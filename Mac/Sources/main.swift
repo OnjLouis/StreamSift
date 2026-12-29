@@ -12,6 +12,13 @@ import UniformTypeIdentifiers
     private let address = NSComboBox()
     private let find = NSButton(title: "Find Streams and Files", target: nil, action: nil)
     private let browseReceivers = NSButton(title: "Radio Receivers", target: nil, action: nil)
+    private let browseFolders = FolderTable()
+    private let folderPane = NSScrollView()
+    private var parentFolders: [(String, SearchResult, String)] = []
+    private var folderListing: SearchResult?
+    private var navigatingFolder = false
+    private var returningFolder: String?
+    private var folders: [MediaFolder] = []
     private let browseGenres = NSButton(title: "Browse Genres", target: nil, action: nil)
     private let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     private let table = StreamTable()
@@ -20,7 +27,7 @@ import UniformTypeIdentifiers
     private let actionsToolbar = NSToolbar(identifier: "StreamSift.Actions")
     private let toolbarVisibilityKey = "ShowToolbar"
     private let details = DetailTable()
-    private let status = readOnlyText("Status", hint: "Read the latest search or action result.")
+    private let status = readOnlyText("Status", hint: "Command+4. Read the latest search or action result.")
     private let tuneReceiver = NSButton(title: "Tune Receiver…", target: nil, action: nil)
     private let defaults = UserDefaults.standard
     private lazy var history = SearchHistory(reading: defaults)
@@ -73,6 +80,7 @@ import UniformTypeIdentifiers
     private var lastSearch: (input: String, mode: SearchMode)?
     private var podcastBrowse: (shows: [PodcastShow], selected: PodcastShow?, query: String)?
     private var names: [String] = []
+    private var radioRefresh: Process?
     private var job: ScanJob?
     private var isCancelling = false
     private var checkingUpdate = false
@@ -95,6 +103,15 @@ import UniformTypeIdentifiers
         favouriteSyncTimer = Timer.scheduledTimer(timeInterval: favouriteSyncInterval, target: self,
             selector: #selector(checkSharedFavourites), userInfo: nil, repeats: true)
         checkSharedFavourites()
+        ListeningSlot.update()
+        if let scanner = Bundle.main.url(forAuxiliaryExecutable: "Scanner") {
+            let refresh = Process()
+            refresh.executableURL = scanner
+            refresh.arguments = ["--refresh-radio"]
+            refresh.standardOutput = FileHandle.nullDevice
+            refresh.standardError = FileHandle.nullDevice
+            if (try? refresh.run()) != nil { radioRefresh = refresh }
+        }
         if preferences.startupUpdates { checkForUpdates(automatic: true) }
     }
 
@@ -128,6 +145,7 @@ import UniformTypeIdentifiers
                 button.title = "StreamSift"
             }
             button.setAccessibilityLabel("StreamSift")
+            button.setAccessibilityHelp("Show StreamSift or quit the app.")
             button.toolTip = "StreamSift"
         }
         let menu = NSMenu()
@@ -150,6 +168,7 @@ import UniformTypeIdentifiers
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { statusItem == nil }
     func applicationWillTerminate(_ notification: Notification) {
+        if let radioRefresh, radioRefresh.isRunning { radioRefresh.terminate() }
         stopSearchPulse()
         favouriteSyncTimer?.invalidate()
         rememberLastResults()
@@ -202,25 +221,36 @@ import UniformTypeIdentifiers
         refreshHistory()
         address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label("Web address, station or podcast", for: address,
-              hint: "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. You can also choose a recent search.")
+              hint: "Command+1. Enter an address, station, genre or podcast, or choose a recent search.")
         find.target = self
         find.action = #selector(findStreams)
         browseReceivers.target = self
         browseReceivers.action = #selector(browseFMReceivers)
+        browseFolders.configure()
+        browseFolders.open = { [weak self] row in self?.openFolder(row) }
+        folderPane.hasVerticalScroller = true
+        folderPane.documentView = browseFolders
+        folderPane.heightAnchor.constraint(equalToConstant: 96).isActive = true
+        window.goUp = { [weak self] in
+            guard let self, !folderPane.isHidden, folders.first?.up == true,
+                  [table, details, browseFolders].contains(where: { self.window.focusedView === $0 }) else { return false }
+            openFolder(0)
+            return true
+        }
         browseGenres.target = self
         browseGenres.action = #selector(showGenres)
         cancel.target = self
         cancel.action = #selector(cancelSearch)
-        label("Find Streams and Files", for: find, hint: "Search a public address, a station name or call sign, or a podcast title.")
-        label("Radio Receivers", for: browseReceivers, hint: "Browses and plays public radio receivers.")
-        label("Browse Genres", for: browseGenres, hint: "Choose a music genre and find live radio stations. You can also press Command+Option+G.")
-        label("Cancel", for: cancel, hint: "Stop the current search. You can also press Escape.")
+        label("Find Streams and Files", for: find, hint: "Command+Return. Search for streams, files or podcasts.")
+        label("Radio Receivers", for: browseReceivers, hint: "Command+Shift+M. Browse and play public receivers.")
+        label("Browse Genres", for: browseGenres, hint: "Command+Option+G. Find radio stations by genre.")
+        label("Cancel", for: cancel, hint: "Escape. Stop the search.")
         let entry = NSStackView(views: [caption, address])
         entry.alignment = .centerY
         let searchButtons = NSStackView(views: [find, browseReceivers, browseGenres, cancel])
         searchButtons.alignment = .centerY
 
-        label("Results", for: table, hint: "Command+A selects all visible results. Return plays one result or the selected tracks. F4 reviews the current line. Command+3 moves to Details.")
+        label("Results", for: table, hint: "Command+2. Return plays the selection. F4 reviews the current line.")
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = false
@@ -253,7 +283,7 @@ import UniformTypeIdentifiers
         table.dataSource = self
         table.delegate = self
         label("Favourite playlists", for: playlistTable,
-              hint: "Use Up and Down to choose a playlist. Press Tab for its entries, or Delete to remove the playlist.")
+              hint: "Command+5. Choose a playlist. Tab for entries. Delete removes the playlist.")
         let playlistColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Playlist"))
         playlistColumn.title = "Playlists"
         playlistColumn.width = 208
@@ -266,7 +296,7 @@ import UniformTypeIdentifiers
         playlistTable.actionMenu = { [weak self] in self?.playlistMenu() ?? NSMenu() }
         details.configure()
         label("Details", for: details,
-              hint: "F4 reviews the current line. Return searches the address or opens Save Playlist on an HLS address. On an address row, Shift+Return scans the server where available.")
+              hint: "Command+3. F4 reviews a line. Return opens its action.")
         details.onCommand = { [weak self] command, row in self?.runDetailAction(command, row: row) }
         details.actionMenu = { [weak self] in self?.detailMenu() }
         let listView = scroll(table)
@@ -282,8 +312,8 @@ import UniformTypeIdentifiers
         tuneReceiver.isEnabled = false
         tuneReceiver.isHidden = true
         label("Tune Receiver", for: tuneReceiver,
-              hint: "Change the frequency of the receiver currently playing. You can also press Command+T.")
-        let content = NSStackView(views: [entry, searchButtons, lists, detailView, statusView, tuneReceiver])
+              hint: "Command+T. Tune the playing receiver.")
+        let content = NSStackView(views: [entry, searchButtons, folderPane, lists, detailView, statusView, tuneReceiver])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
@@ -294,7 +324,7 @@ import UniformTypeIdentifiers
         window.toolbarStyle = .unifiedCompact
         window.toolbar = actionsToolbar
         actionsToolbar.isVisible = defaults.object(forKey: toolbarVisibilityKey) == nil || defaults.bool(forKey: toolbarVisibilityKey)
-        for view in [entry, lists, detailView, statusView] {
+        for view in [entry, folderPane, lists, detailView, statusView] {
             view.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -28).isActive = true
         }
         searchButtons.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -28).isActive = true
@@ -361,6 +391,7 @@ import UniformTypeIdentifiers
         _ = section("Actions", [
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
+            item("Browse Folders...", #selector(chooseFolder), "b"),
             item("Browse Genres...", #selector(showGenres), "g", modifiers: [.command, .option]),
             item("Browse Radio Receivers...", #selector(browseFMReceivers), "m", modifiers: [.command, .shift]),
             item("Tune Receiver...", #selector(tuneFMReceiver), "t"),
@@ -461,6 +492,8 @@ import UniformTypeIdentifiers
         case #selector(chooseAnotherPodcast):
             return !showingFavourites && job == nil && podcastBrowse != nil &&
                 window.isKeyWindow && window.attachedSheet == nil && !historyOpen
+        case #selector(chooseFolder):
+            return !folderPane.isHidden && browseFolders.isEnabled && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(showGenres):
             return browseGenres.isEnabled && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(browseFMReceivers):
@@ -558,6 +591,8 @@ import UniformTypeIdentifiers
         find.isEnabled = canSearch
         browseReceivers.isEnabled = canSearch
         browseGenres.isEnabled = canSearch
+        folderPane.isHidden = showingFavourites || folders.isEmpty
+        browseFolders.isEnabled = canSearch
         cancel.isEnabled = job != nil
         actionsToolbar.validateVisibleItems()
         let controls = mainKeyOrder
@@ -565,7 +600,7 @@ import UniformTypeIdentifiers
     }
 
     private var mainKeyOrder: [NSView] {
-        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, browseReceivers, browseGenres] : [cancel]
+        let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, browseReceivers, browseGenres] + (folderPane.isHidden ? [] : [browseFolders]) : [cancel]
         return searchControls + (showingFavourites ? [playlistTable] : []) +
             (stations.isEmpty ? [] : [table]) + (selected == nil ? [] : [details]) + [status] +
             (tuneReceiver.isHidden ? [] : [tuneReceiver])
@@ -695,6 +730,30 @@ import UniformTypeIdentifiers
         }
     }
 
+    @objc private func chooseFolder() {
+        window.makeFirstResponder(browseFolders)
+        if browseFolders.selectedRow >= 0 { browseFolders.scrollRowToVisible(browseFolders.selectedRow) }
+    }
+
+    private func openFolder(_ index: Int) {
+        guard folders.indices.contains(index), job == nil else { return }
+        let item = folders[index]
+        if item.up, let (input, found, child) = parentFolders.popLast() {
+            navigatingFolder = true
+            returningFolder = child
+            address.stringValue = input
+            lastSearch = (input, .passive)
+            finished(.success(found), mode: .passive, input: input, refreshing: false, podcast: nil)
+            chooseFolder()
+            return
+        }
+        if !item.up, let found = folderListing, let input = lastSearch?.input {
+            if parentFolders.count >= 12 { parentFolders.removeFirst() }
+            parentFolders.append((input, found, item.url))
+        }
+        startSearch(mode: .passive, newInput: item.url, navigating: true)
+    }
+
     @objc private func findStreams() { if !historyOpen { startSearch(mode: .passive) } }
 
     @objc private func findWithBrowser() { startSearch(mode: .browser) }
@@ -744,9 +803,11 @@ import UniformTypeIdentifiers
         }
     }
 
-    private func startSearch(mode: SearchMode, refreshInput: String? = nil, newInput: String? = nil, podcast: PodcastShow? = nil) {
+    private func startSearch(mode: SearchMode, refreshInput: String? = nil, newInput: String? = nil, podcast: PodcastShow? = nil, navigating: Bool = false) {
         guard job == nil, !installingUpdate else { return }
         let refreshing = refreshInput != nil
+        navigatingFolder = navigating || refreshing
+        if !navigatingFolder { parentFolders.removeAll() }
         let input = refreshInput ?? newInput ?? address.currentEditor()?.string ?? address.stringValue
         if podcast == nil {
             let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -783,6 +844,7 @@ import UniformTypeIdentifiers
             lastSearch = (input, mode)
             if !refreshing && podcast == nil {
                 podcastBrowse = nil
+                folders = []
                 load([])
             }
             refreshNavigation()
@@ -857,9 +919,22 @@ import UniformTypeIdentifiers
                     break
                 }
                 if let podcast, let browse = podcastBrowse { podcastBrowse = (browse.shows, podcast, browse.query) }
+                folders = found.folders ?? []
+                if folders.first?.up != true, let (address, _, _) = parentFolders.last {
+                    folders.insert(MediaFolder(name: "Up one level", url: address, up: true), at: 0)
+                }
+                folderListing = folders.isEmpty ? nil : found
+                browseFolders.entries = folders
+                browseFolders.reloadData()
+                if !folders.isEmpty {
+                    let index = folders.firstIndex { $0.url == returningFolder } ?? (folders.count > 1 && folders[0].up ? 1 : 0)
+                    browseFolders.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+                    browseFolders.scrollRowToVisible(index)
+                }
+                returningFolder = nil
                 let rememberable = found.entryWasWebsite == true ? found.stations.count :
                     found.stations.filter { $0.isVideo != true && $0.isTrack != true }.count
-                if history.remember(input, verifiedStreams: rememberable, in: defaults) { refreshHistory() }
+                if !navigatingFolder && history.remember(input, verifiedStreams: folders.contains(where: { !$0.up }) ? 1 : rememberable, in: defaults) { refreshHistory() }
                 let previousFormat = resultView.format
                 if refreshing {
                     allStations = found.stations
@@ -894,13 +969,16 @@ import UniformTypeIdentifiers
         refreshNavigation()
         setStatus(message)
         presentPendingUpdate()
-        if let cue = SearchCompletionCue.select(verifiedStreams: (try? result.get().stations.count) ?? 0,
+        if let cue = SearchCompletionCue.select(verifiedStreams: (try? result.get().stations.count + (result.get().folders?.count ?? 0)) ?? 0,
                                                 enabled: preferences.sounds, cancelled: isCancelling) {
             let sound = cue == .success ? doneSound : failureSound
             sound?.stop()
             sound?.play()
         }
-        if moveFocus { window.makeFirstResponder(stations.isEmpty ? status : table) }
+        if moveFocus {
+            if !folderPane.isHidden && stations.isEmpty { chooseFolder() }
+            else { window.makeFirstResponder(stations.isEmpty ? status : table) }
+        }
     }
 
     private func refreshHistory() {
@@ -923,6 +1001,7 @@ import UniformTypeIdentifiers
         LastResults.clear(in: defaults)
         lastSearch = nil
         podcastBrowse = nil
+        folders = []
         if address.indexOfSelectedItem >= 0 { address.deselectItem(at: address.indexOfSelectedItem) }
         address.stringValue = ""
         load([])
@@ -1302,7 +1381,16 @@ import UniformTypeIdentifiers
                 let reply = await session.request("playing")
                 guard !Task.isCancelled, fmSession === session else { return }
                 fmPlaying = reply == "yes"
-                if !fmPlaying { fmTuning?.dismiss() }
+                if !fmPlaying {
+                    fmTuning?.dismiss()
+                    if let reply, reply != "no" {
+                        setStatus(reply)
+                        fmPicker?.setStatus(reply)
+                        refreshTuneReceiver()
+                        fmPicker?.update()
+                        break
+                    }
+                }
                 refreshTuneReceiver()
                 fmPicker?.update()
                 if reply == nil { break }
@@ -1392,7 +1480,8 @@ import UniformTypeIdentifiers
         alert.informativeText = "Developed by Andre Louis with help from GPT Codex.\nArtwork by Alice Louis\nVersion \(version), build \(build)"
         let close = alert.addButton(withTitle: "Close")
         close.keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "Andre's software catalogue")
+        close.setAccessibilityHelp("Escape. Return to StreamSift.")
+        alert.addButton(withTitle: "Andre's software catalogue").setAccessibilityHelp("Open the software catalogue in your browser.")
         alert.beginSheetModal(for: window) { response in
             if response == .alertSecondButtonReturn {
                 NSWorkspace.shared.open(URL(string: "https://onj.me/software/")!)
@@ -1404,9 +1493,12 @@ import UniformTypeIdentifiers
     }
 
     @objc private func focusedHelp() {
-        if settings?.window.isKeyWindow == true { settings?.showHelp(); return }
+        if let sheet = NSApp.keyWindow as? KeyboardWindow, sheet !== window {
+            sheet.help?()
+            return
+        }
         guard window.attachedSheet == nil else { reviewPanel?.showReviewHelp(); return }
-        let focus = window.focusedView
+        let focus = window.helpControl ?? window.focusedView
         let help: (String, String)
         if focus === details, let row = details.selectedDetail {
             help = (row.label + " Help", ContextGuide.detail(row, canSearch: details.canSearch))
@@ -1482,8 +1574,11 @@ import UniformTypeIdentifiers
                 alert.messageText = "StreamSift \(offer.release.version) is available"
                 let notes = String(offer.release.notes.prefix(2000))
                 alert.informativeText = "Install to close and reopen StreamSift." + (notes.isEmpty ? "" : "\n\n" + notes)
-                alert.addButton(withTitle: "Install Update").keyEquivalent = ""
+                let install = alert.addButton(withTitle: "Install Update")
+                install.keyEquivalent = ""
+                install.setAccessibilityHelp("Install the verified update and reopen StreamSift.")
                 let later = alert.addButton(withTitle: "Later")
+                later.setAccessibilityHelp("Escape. Postpone this update.")
                 later.keyEquivalent = "\u{1b}"
                 alert.window.defaultButtonCell = later.cell as? NSButtonCell
                 guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else {
@@ -1808,8 +1903,10 @@ extension StreamSiftApp {
         let alert = NSAlert()
         alert.messageText = "Remove Selected Favourites"
         alert.informativeText = "Remove \(count) \(scope)?" + (group == nil ? "" : " Copies in other playlists will stay there.")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").setAccessibilityHelp("Keep your favourites unchanged.")
+        let confirm = alert.addButton(withTitle: "Remove")
+        confirm.setAccessibilityHelp("Remove selected entries from this list.")
+        confirm.hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] answer in
             guard let self, answer == .alertSecondButtonReturn else { return }
             do {
@@ -1826,8 +1923,10 @@ extension StreamSiftApp {
         let alert = NSAlert()
         alert.messageText = "Delete Playlist"
         alert.informativeText = "Delete “\(group.name)” and all its entries? Copies in other playlists will stay there."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").setAccessibilityHelp("Keep your favourites unchanged.")
+        let confirm = alert.addButton(withTitle: "Delete")
+        confirm.setAccessibilityHelp("Delete this playlist and its entries. Copies in other playlists stay.")
+        confirm.hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] answer in
             guard let self, answer == .alertSecondButtonReturn else { return }
             do {

@@ -44,6 +44,7 @@ internal sealed class FmdxRelay : IDisposable
     }
 
     internal Uri Address { get; }
+    internal string? EndReason { get; private set; }
     internal Station PlaylistEntry => new(name, Address, kiwi ? "FLAC" : "MP3", null, Address, false) { LocalOnly = true };
     internal bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
     internal ISessionReceiverTuning? PlayingSession => IsPlaying ? activeSession : null;
@@ -59,6 +60,7 @@ internal sealed class FmdxRelay : IDisposable
                 // Bound the initial handoff. Once played, the URL stays usable while the desktop player is paused.
                 if (!audioStarted) wait.CancelAfter(initialPlayerWait);
                 using var player = await listener.AcceptTcpClientAsync(wait.Token).ConfigureAwait(false);
+                player.NoDelay = true;
                 if (!await ServeAsync(player.GetStream(), openAudio, failed, token).ConfigureAwait(false)) break;
             }
         }
@@ -88,7 +90,7 @@ internal sealed class FmdxRelay : IDisposable
             }
             if (playerRequest.HeadOnly)
             {
-                await output.WriteAsync(AudioResponse(playerRequest.Metadata), request.Token).ConfigureAwait(false);
+                await output.WriteAsync(AudioResponse(playerRequest), request.Token).ConfigureAwait(false);
                 return true;
             }
         }
@@ -110,6 +112,7 @@ internal sealed class FmdxRelay : IDisposable
         catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or
             WebSocketException or OperationCanceledException)
         {
+            if (e is InvalidDataException { Message: KiwiAudio.BusyMessage }) EndReason = KiwiAudio.BusyMessage;
             audio?.Dispose();
             if (!token.IsCancellationRequested)
             {
@@ -130,8 +133,9 @@ internal sealed class FmdxRelay : IDisposable
             bool receiverEnded = false;
             try
             {
-                await output.WriteAsync(AudioResponse(playerRequest.Metadata), read.Token).ConfigureAwait(false);
+                await output.WriteAsync(AudioResponse(playerRequest), read.Token).ConfigureAwait(false);
                 string title = name;
+                var schedule = kiwi && playerRequest.Metadata ? new ScheduleTitle() : null;
                 int remaining = MetadataInterval;
                 long pollAfter = Environment.TickCount64 + (long)TitleRefresh.TotalMilliseconds;
                 Task<string?>? pendingTitle = playerRequest.Metadata && readTitle != null ? ReadTitleAsync(metadata.Token) : null;
@@ -160,6 +164,8 @@ internal sealed class FmdxRelay : IDisposable
                                 pollAfter = Environment.TickCount64 + (long)TitleRefresh.TotalMilliseconds;
                                 pendingTitle = ReadTitleAsync(metadata.Token);
                             }
+                            if (schedule != null && audio is ISessionReceiverTuning session)
+                                title = schedule.Read(session.Frequency, session.Mode.ToString()) ?? name;
                             await output.WriteAsync(TitleBlock(title), read.Token).ConfigureAwait(false);
                             remaining = MetadataInterval;
                         }
@@ -178,7 +184,11 @@ internal sealed class FmdxRelay : IDisposable
                 }
                 receiverEnded = true;
             }
-            catch (InvalidDataException) { receiverEnded = true; }
+            catch (InvalidDataException e)
+            {
+                if (e.Message == KiwiAudio.BusyMessage) EndReason = KiwiAudio.BusyMessage;
+                receiverEnded = true;
+            }
             catch (Exception e) when (e is IOException or WebSocketException or OperationCanceledException) { }
             finally
             {
@@ -196,9 +206,9 @@ internal sealed class FmdxRelay : IDisposable
         return true;
     }
 
-    private byte[] AudioResponse(bool metadata) => Encoding.Latin1.GetBytes(
+    private byte[] AudioResponse(PlayerRequest request) => Encoding.Latin1.GetBytes(
         $"HTTP/1.1 200 OK\r\nContent-Type: {(kiwi ? "audio/flac" : "audio/mpeg")}\r\nCache-Control: no-store\r\nConnection: close\r\nicy-name: {name}\r\n" +
-        (metadata ? $"icy-metaint: {MetadataInterval}\r\n" : "") + "\r\n");
+        (request.Metadata ? $"icy-metaint: {MetadataInterval}\r\n" : "") + "\r\n");
 
     private static byte[] TitleBlock(string title)
     {
@@ -246,9 +256,12 @@ internal sealed class FmdxRelay : IDisposable
         bool correctHost = hosts.Length == 0 && request[2] == "HTTP/1.0" ||
             hosts.Length == 1 && hosts[0][5..].Trim() == Address.Authority;
         if (!correctHost) return null;
-        bool metadata = !kiwi && headers.Skip(1).Any(line => line.StartsWith("Icy-MetaData:", StringComparison.OrdinalIgnoreCase) &&
+        bool metadata = headers.Skip(1).Any(line => line.StartsWith("Icy-MetaData:", StringComparison.OrdinalIgnoreCase) &&
             line["Icy-MetaData:".Length..].Trim() == "1");
-        return new(request[0] == "HEAD", metadata);
+        // foobar2000 requests ICY but needs an uninterrupted native FLAC stream for SDRs.
+        bool nativeFlac = kiwi && headers.Skip(1).Any(line =>
+            line.StartsWith("User-Agent: foobar2000/", StringComparison.OrdinalIgnoreCase));
+        return new(request[0] == "HEAD", metadata && !nativeFlac);
     }
 
     private sealed record PlayerRequest(bool HeadOnly, bool Metadata);

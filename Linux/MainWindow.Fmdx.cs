@@ -48,6 +48,7 @@ internal sealed partial class MainWindow
         if (closing || scan != null) return;
         var dialog = new ModalDialog<bool>(Window, "Radio Receivers", 520);
         var filter = Gtk.Entry.New();
+        filter.SetTooltipText("F3. Filter by receiver name, location or network.");
         filter.SetText(fmPickerState.Query);
         var filterFocus = Gtk.EventControllerFocus.New();
         filterFocus.OnEnter += (_, _) => filter.SelectRegion(0, -1);
@@ -66,6 +67,8 @@ internal sealed partial class MainWindow
         dialog.Content.Append(feedback);
         var notes = Gtk.Label.New("");
         notes.Wrap = true;
+        list.SetTooltipText("Enter plays or tunes. Ctrl+T or Shift+Enter tunes the playing receiver. Alt+Enter opens its website.");
+        notes.SetTooltipText("Read the owner’s description and antenna information.");
         notes.Selectable = true;
         notes.MaxWidthChars = 64;
         dialog.Content.Append(notes);
@@ -145,6 +148,7 @@ internal sealed partial class MainWindow
             notes.SetLabel(Selected()?.Notes is { } text ? "Receiver notes: " + text : "");
             play.Sensitive = Selected() != null;
             play.Label = Selected() is { } item && CanTuneFM(item) ? "_Tune" : "_Play";
+            play.SetTooltipText(play.Label == "_Tune" ? "Enter. Tune the playing receiver." : "Enter. Play the selected receiver.");
             random.Sensitive = matches.Length > 0;
             options.Sensitive = all.Length > 0;
             favourite.Sensitive = Selected() != null;
@@ -281,6 +285,10 @@ internal sealed partial class MainWindow
         dialog.Content.Append(order);
         var status = Gtk.Label.New("");
         dialog.Content.Append(status);
+        provider.SetTooltipText("Limit the list to one receiver network.");
+        country.SetTooltipText("Show receivers in the selected country.");
+        access.SetTooltipText("Filter by the last guest tuning check.");
+        order.SetTooltipText("Order by name, country, city or tuning access.");
         FmReceiverView Read() => new(country.Selected == 0 ? null : countries[country.Selected - 1].Code,
             accessValues[access.Selected], (FmReceiverOrder)order.Selected,
             provider.Selected == 0 ? null : providers[provider.Selected - 1]);
@@ -330,7 +338,10 @@ internal sealed partial class MainWindow
             IProgress<bool> changes = new Progress<bool>(playing =>
             {
                 if (playing) firstAudio.TrySetResult();
-                if (!closing) NotifyFmPlayback();
+                if (closing) return;
+                NotifyFmPlayback();
+                if (!playing && playingFM?.Address == receiver.Address && fmRelay?.EndReason is { } reason)
+                    SetStatus(reason);
             });
             var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => firstAudio.TrySetException(
                 new IOException("The receiver did not start sending audio.")), receiver.Name,
@@ -373,6 +384,194 @@ internal sealed partial class MainWindow
         }
     }
 
+    private static string lastFrequencyQuery = "";
+
+    private static async Task BrowseFrequencies(Gtk.Window parent, ISessionReceiverTuning receiver, FmdxReceiver site, Action<FrequencyEntry> tune)
+    {
+        FrequencyDirectory.CheckForUpdates();
+        var dialog = new ModalDialog<bool>(parent, "Frequency Directory", 600);
+        var query = Gtk.Entry.New();
+        query.SetText(lastFrequencyQuery);
+        dialog.Content.Append(ModalDialog<bool>.Caption("_Search station, country, language, MHz or kHz:", query));
+        dialog.Content.Append(query);
+        var type = Gtk.DropDown.NewFromStrings(FrequencyDirectory.Categories);
+        var order = Gtk.DropDown.NewFromStrings(FrequencyDirectory.Orders);
+        Accessibility.SetLabel(type, "Signal type");
+        Accessibility.SetLabel(order, "Sort by");
+        var now = Gtk.CheckButton.NewWithMnemonic("Scheduled _now");
+        var stars = Gtk.CheckButton.NewWithMnemonic("Favourites onl_y");
+        var filters = FrequencyDirectory.ReadFilters(LinuxPaths.UserDirectory);
+        type.Selected = (uint)filters.Category;
+        order.Selected = (uint)filters.Order;
+        now.Active = filters.Scheduled;
+        stars.Active = filters.Favourites;
+        var preview = Gtk.CheckButton.NewWithMnemonic("Tune as I _browse");
+        preview.Active = FrequencyDirectory.BrowseEnabled(LinuxPaths.UserDirectory);
+        var options = Gtk.Box.New(Gtk.Orientation.Horizontal, 6);
+        options.Append(type);
+        options.Append(order);
+        options.Append(now);
+        options.Append(stars);
+        dialog.Content.Append(options);
+        var country = FrequencyDirectory.ReceiverCountry(site.CountryName, site.Country, site.City);
+        var local = Gtk.CheckButton.NewWithMnemonic($"_Receiver country only ({country})");
+        local.Active = country != null && FrequencyDirectory.LocalOnly(LinuxPaths.UserDirectory);
+        if (country != null) dialog.Content.Append(local);
+        var compact = Gtk.CheckButton.NewWithMnemonic("Co_mpact view");
+        compact.Active = FrequencyDirectory.CompactEnabled(LinuxPaths.UserDirectory);
+        var browsing = Gtk.Box.New(Gtk.Orientation.Horizontal, 6);
+        browsing.Append(compact);
+        browsing.Append(preview);
+        dialog.Content.Append(browsing);
+        var list = Gtk.ListBox.New();
+        list.SelectionMode = Gtk.SelectionMode.Browse;
+        Accessibility.SetLabel(list, "Frequencies");
+        var scroll = Gtk.ScrolledWindow.New();
+        scroll.SetChild(list);
+        scroll.SetSizeRequest(-1, 245);
+        dialog.Content.Append(scroll);
+        var notes = Gtk.Label.New("");
+        query.SetTooltipText("Filter by station, country, language, mode, MHz, kHz or a range such as 7-8.");
+        type.SetTooltipText("Limit the list to one kind of transmission.");
+        order.SetTooltipText("Order matches by frequency, station, country or mode.");
+        now.SetTooltipText("Show transmissions scheduled now in UTC. Reception varies.");
+        stars.SetTooltipText("Show only saved frequency and mode pairs.");
+        local.SetTooltipText("Limit results to transmitters in the receiver’s country. Clear for worldwide results.");
+        compact.SetTooltipText("Group stations on the same frequency and mode. Read individual listings in details.");
+        preview.SetTooltipText("Tune after a short pause on each row. This choice is remembered.");
+        list.SetTooltipText("Arrows browse. Enter tunes the selected frequency and mode.");
+        notes.SetTooltipText("Read or copy the selected schedule and listening notes.");
+        notes.Wrap = notes.Selectable = true;
+        notes.MaxWidthChars = 64;
+        dialog.Content.Append(notes);
+        var count = Gtk.Label.New("");
+        dialog.Content.Append(count);
+        FrequencyEntry[] rows = [];
+        int offset = 0;
+        const int page = 120;
+        int revision = 0;
+        bool loading = false;
+        FrequencyEntry? Selected() => list.GetSelectedRow() is { } selected && selected.GetIndex() >= 0 &&
+            offset + selected.GetIndex() < rows.Length ? rows[offset + selected.GetIndex()] : null;
+        void Play()
+        {
+            revision++;
+            if (Selected() is { } row) tune(row);
+        }
+        dialog.AddButton("_Tune", Play, isDefault: true, hint: "Enter. Tune the selected frequency and mode and keep browsing.");
+        Gtk.Button favourite = null!, previous = null!, next = null!;
+        favourite = dialog.AddButton("_Favourite", () =>
+        {
+            if (Selected() is not { } row) return;
+            if (!FrequencyDirectory.Toggle(row)) { count.SetLabel("Could not save favourites."); return; }
+            if (stars.Active) Filter();
+            else Details();
+        });
+        previous = dialog.AddButton("_Previous", () => Page(offset - page));
+        next = dialog.AddButton("Ne_xt", () => Page(offset + page));
+        dialog.AddButton("_Close", () => dialog.Finish(false));
+        void Details()
+        {
+            var row = Selected();
+            notes.SetLabel(row?.Details ?? "");
+            favourite.Sensitive = row != null;
+            favourite.SetLabel(row != null && FrequencyDirectory.IsFavourite(row) ? "Remove _favourite" : "Add _favourite");
+        }
+        void Page(int start)
+        {
+            revision++;
+            loading = true;
+            offset = start;
+            list.RemoveAll();
+            foreach (var row in rows.Skip(start).Take(page)) list.Append(Dialogs.TextRow(row.Label));
+            if (list.GetRowAtIndex(0) is { } first) list.SelectRow(first);
+            previous.Sensitive = start > 0;
+            next.Sensitive = start + page < rows.Length;
+            count.SetLabel(rows.Length == 0 ? "No matching listings." :
+                $"{start + 1} to {Math.Min(start + page, rows.Length)} of {rows.Length}. {FrequencyDirectory.Source}.");
+            Details();
+            loading = false;
+        }
+        void Filter(bool opening = false)
+        {
+            rows = FrequencyDirectory.Find(receiver.Band.Minimum, receiver.Band.Maximum,
+                receiver.SupportedModes.Select(m => m.ToString()), query.GetText(), (int)type.Selected, (int)order.Selected, now.Active, stars.Active, country: local.Active ? country : null, compact: compact.Active);
+            int index = opening ? FrequencyDirectory.CurrentIndex(rows, receiver.Frequency, receiver.Mode.ToString()) : -1;
+            Page(index < 0 ? 0 : index / page * page);
+            if (index >= 0 && list.GetRowAtIndex(index - offset) is { } current)
+            {
+                loading = true;
+                list.SelectRow(current);
+                current.GrabFocus();
+                Details();
+                loading = false;
+            }
+        }
+        void SaveFilters()
+        {
+            FrequencyDirectory.SaveFilters((int)type.Selected, (int)order.Selected, now.Active, stars.Active, LinuxPaths.UserDirectory);
+            Filter();
+        }
+        type.OnNotify += (_, args) => { if (args.Pspec.GetName() == "selected") SaveFilters(); };
+        order.OnNotify += (_, args) => { if (args.Pspec.GetName() == "selected") SaveFilters(); };
+        query.OnChanged += (_, _) => { lastFrequencyQuery = query.GetText(); Filter(); };
+        now.OnToggled += (_, _) => SaveFilters();
+        stars.OnToggled += (_, _) => SaveFilters();
+        compact.OnToggled += (_, _) =>
+        {
+            Filter();
+            if (!FrequencyDirectory.SaveCompact(LinuxPaths.UserDirectory, compact.Active))
+                count.SetLabel("Could not save Compact view.");
+        };
+        local.OnToggled += (_, _) =>
+        {
+            Filter();
+            if (!FrequencyDirectory.SaveLocalOnly(LinuxPaths.UserDirectory, local.Active))
+                count.SetLabel("Could not save the receiver country filter.");
+        };
+        preview.OnToggled += (_, _) =>
+        {
+            revision++;
+            if (!FrequencyDirectory.SaveBrowse(LinuxPaths.UserDirectory, preview.Active))
+                count.SetLabel("Could not save Tune as I browse.");
+        };
+        string prefix = "";
+        long lastKey = 0;
+        AddKeys(list, (key, modifiers) =>
+        {
+            if ((modifiers & ~Gdk.ModifierType.ShiftMask) != 0) return false;
+            long time = Environment.TickCount64;
+            if (time - lastKey > 1200) prefix = "";
+            if (key == Gdk.Constants.KEY_BackSpace && prefix.Length > 0) prefix = prefix[..^1];
+            else if (key is >= 33 and <= 255 || key == 32 && prefix.Length > 0) prefix += (char)key;
+            else return false;
+            lastKey = time;
+            if (prefix.Length == 0) return true;
+            int match = Array.FindIndex(rows, row => row.Label.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase));
+            if (match < 0) return true;
+            if (match / page * page != offset) Page(match / page * page);
+            if (list.GetRowAtIndex(match - offset) is { } target)
+            {
+                list.SelectRow(target);
+                target.GrabFocus();
+            }
+            return true;
+        });
+        list.OnRowActivated += (_, _) => Play();
+        list.OnRowSelected += async (_, _) =>
+        {
+            if (loading) return;
+            Details();
+            int request = ++revision;
+            if (!preview.Active) return;
+            await Task.Delay(150);
+            if (request == revision && preview.Active) Play();
+        };
+        Filter(opening: true);
+        await dialog.ShowAsync();
+        revision++;
+    }
+
     private async Task TuneFMAsync(Gtk.Window owner, FmdxReceiver receiver)
     {
         if (!CanTuneFM(receiver) || fmRelay is not { } relay) return;
@@ -391,6 +590,11 @@ internal sealed partial class MainWindow
         var feedback = Gtk.Entry.New();
         feedback.Editable = false;
         feedback.SetText("Reading current frequency…");
+        step.SetTooltipText("Choose how far Up or Down moves the frequency.");
+        field.SetTooltipText("Up and Down tune immediately. Type MHz and press Enter to tune.");
+        mono.SetTooltipText("Switch this shared receiver between forced mono and automatic stereo.");
+        audioStatus.SetTooltipText("Read the confirmed audio mode.");
+        feedback.SetTooltipText("Alt+U. Read the frequency, station and tuning response.");
         Accessibility.SetLabel(feedback, "Tuner status");
         dialog.Content.Append(ModalDialog<bool>.Caption("Frequency _step:", step));
         dialog.Content.Append(step);
@@ -402,6 +606,7 @@ internal sealed partial class MainWindow
         if (kiwi != null)
         {
             modes = Gtk.DropDown.NewFromStrings(supportedModes.Select(mode => mode.ToString()).ToArray());
+            modes.SetTooltipText("Change the demodulation mode for this listening session.");
             modes.Selected = (uint)Math.Max(0, Array.IndexOf(supportedModes, kiwi.Mode));
             dialog.Content.Append(ModalDialog<bool>.Caption("_Demodulation mode:", modes));
             dialog.Content.Append(modes);
@@ -504,7 +709,7 @@ internal sealed partial class MainWindow
                         {
                             var mode = supportedModes[modes.Selected];
                             await kiwi.TuneAsync(next, mode, timeout.Token);
-                            result = $"Tuning sent for {next:0.######} MHz, {mode}.";
+                            result = $"Tuning sent for {next:0.######} MHz, {mode}." + FrequencyDirectory.Identify(next);
                         }
                         else
                         {
@@ -531,7 +736,15 @@ internal sealed partial class MainWindow
             }
             else feedback.SetText(kiwi == null ? "Enter a valid frequency from 64 to 108 MHz." : $"Enter a frequency from {kiwi.Band}.");
         }
-        var tune = dialog.AddButton("_Tune", Apply, isDefault: true);
+        if (kiwi != null && modes != null)
+            dialog.AddButton("Frequency di_rectory", () => _ = BrowseFrequencies(dialog.Window, kiwi, receiver, row =>
+            {
+                modes.Selected = (uint)Array.FindIndex(supportedModes, m => m.ToString() == row.Mode);
+                frequency = row.Dial;
+                ShowFrequency();
+                _ = SetFrequency(row.Dial);
+            }));
+        var tune = dialog.AddButton("_Tune", Apply, isDefault: true, hint: "Enter. Send the frequency and keep tuning.");
         field.ActivatesDefault = true;
         decimal? signalLevel = null;
         Gtk.Button? signal = null;
@@ -626,7 +839,7 @@ internal sealed partial class MainWindow
                     ShowFrequency();
                     field.GrabFocus();
                     field.SelectRegion(0, -1);
-                    feedback.SetText($"Frequency: {frequency:0.######} MHz.");
+                    feedback.SetText($"Frequency: {frequency:0.######} MHz." + FrequencyDirectory.Identify(frequency));
                     await shown;
                     return;
                 }

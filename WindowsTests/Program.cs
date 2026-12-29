@@ -122,6 +122,16 @@ Check(ReferenceEquals(history, SearchHistory.Remember(history, "no-stream.exampl
 foreach (var input in new[] { "https://radio.example/live?token=private", "radio.example/live#private",
     "https://user:password@radio.example/live", "https://radio.example/" + new string('a', 1024), "file:///private" })
     Check(ReferenceEquals(history, SearchHistory.Remember(history, input, 1)), "Private and unsuitable inputs are not retained.");
+const string dropboxSearch = "https://www.dropbox.com/scl/fo/demo/h?rlkey=example&dl=0";
+Check(SearchHistory.Remember([], dropboxSearch, 1).SequenceEqual([dropboxSearch]) &&
+    SearchHistory.Remember([], dropboxSearch + "&token=other", 1).Length == 0 &&
+    SearchHistory.Remember([], dropboxSearch.Replace("/h?", "/h/sample.mp3?"), 1).Length == 0 &&
+    SearchHistory.Remember([], dropboxSearch.Replace("www.dropbox.com", "www.dropbox.com.invalid"), 1).Length == 0,
+    "Allow successful Dropbox folder searches only, excluding file links, other hosts and temporary tokens.");
+const string driveSearch = "https://drive.google.com/drive/folders/root_123456789012345?usp=sharing";
+Check(SearchHistory.Remember([], driveSearch, 1).SequenceEqual([driveSearch]) &&
+    SearchHistory.Remember([], driveSearch + "&access_token=other", 1).Length == 0,
+    "Remember public Drive shares without accepting arbitrary parameters.");
 for (int i = 0; i <= SearchHistory.Capacity; i++)
     history = SearchHistory.Remember(history, $"radio.example/{i}", 1);
 Check(history.Length == SearchHistory.Capacity && history[0] == "radio.example/10" && history[^1] == "radio.example/1",

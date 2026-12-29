@@ -238,6 +238,10 @@ public static class FavouritePlaylist
             var value = Uri.UnescapeDataString(parts[1]);
             switch (parts[0].ToLowerInvariant())
             {
+                case "ref":
+                    if (!Uri.TryCreate(value, UriKind.Absolute, out var origin) || origin.AbsolutePath != "/" ||
+                        !origin.IsDefaultPort || origin.Query.Length != 0 || !StableAddress(origin, false)) return false;
+                    break;
                 case "url":
                     if (!Uri.TryCreate(value, UriKind.Absolute, out var nested) ||
                         nested.Query.Length != 0 || !StableAddress(nested, false)) return false;

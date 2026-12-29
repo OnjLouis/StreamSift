@@ -46,10 +46,43 @@ class KeyboardWindow: NSWindow {
     var help: (() -> Void)?
     var updates: (() -> Void)?
     var project: (() -> Void)?
+    var goUp: (() -> Bool)?
     var cancel: (() -> Bool)?
     var findResult: ((Bool) -> Bool)?
     var refresh: (() -> Void)?
     var keyOrder: (() -> [NSView])?
+
+    // A menu key equivalent can arrive before sendEvent, especially in sheets.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Int(event.keyCode) == kVK_F1,
+           event.modifierFlags.intersection([.control, .option, .shift, .command]).isEmpty,
+           let help {
+            if attachedSheet == nil { help() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    func enableControlHelp(manual: (() -> Void)? = nil) {
+        help = { [weak self] in
+            guard let self, self.attachedSheet == nil, let control = self.helpControl,
+                  let text = control.accessibilityHelp(), !text.isEmpty else { return }
+            let title = control.accessibilityLabel() ?? (control as? NSButton)?.title ?? self.title
+            HelpPanel(title: title + " Help", text: text, manual: manual).present(on: self)
+        }
+    }
+
+    var helpControl: NSView? {
+        func owner(_ candidate: NSView?) -> NSView? {
+            var view = candidate
+            while let current = view, current.window === self {
+                if current.accessibilityHelp()?.isEmpty == false { return current }
+                view = current.superview
+            }
+            return nil
+        }
+        return owner(focusedView) ?? owner(NSApp.accessibilityFocusedUIElement as? NSView)
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
@@ -58,6 +91,7 @@ class KeyboardWindow: NSWindow {
             case (kVK_F1, []): if let help { help(); return }
             case (kVK_F1, .shift): if let updates { updates(); return }
             case (kVK_F1, .command), (kVK_F1, .control): if let project { project(); return }
+            case (kVK_Delete, []): if goUp?() == true { return }
             case (kVK_Escape, []): if cancel?() == true { return }
             case (kVK_F3, []), (kVK_F3, .shift): if findResult?(flags == .shift) == true { return }
             case (kVK_F5, []): if let refresh { refresh(); return }
@@ -173,6 +207,50 @@ final class FavouritePlaylistTable: NSTableView {
     }
 }
 
+@MainActor final class FolderTable: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
+    var entries: [MediaFolder] = []
+    var open: ((Int) -> Void)?
+    func configure() {
+        headerView = nil
+        addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Folder")))
+        columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        rowHeight = 24
+        dataSource = self
+        delegate = self
+        target = self
+        doubleAction = #selector(enter)
+        setAccessibilityLabel("Folders")
+        setAccessibilityHelp("Command+B focuses folders. Return opens a folder and Delete goes up one level.")
+    }
+    @objc private func enter() { if entries.indices.contains(selectedRow) { open?(selectedRow) } }
+    override func keyDown(with event: NSEvent) {
+        if [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)) { enter(); return }
+        super.keyDown(with: event)
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
+    func tableView(_ tableView: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? { entries[row].name }
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        let folder = entries[row]
+        let view = NSTableCellView()
+        let icon = NSImageView(image: NSImage(systemSymbolName: folder.up ? "arrow.up" : "folder.fill", accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .controlAccentColor
+        let label = NSTextField(labelWithString: folder.name)
+        label.lineBreakMode = .byTruncatingMiddle
+        view.imageView = icon
+        view.textField = label
+        view.addSubview(icon)
+        view.addSubview(label)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([icon.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
+            icon.centerYAnchor.constraint(equalTo: view.centerYAnchor), icon.widthAnchor.constraint(equalToConstant: 20),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.centerYAnchor.constraint(equalTo: view.centerYAnchor), label.trailingAnchor.constraint(equalTo: view.trailingAnchor)])
+        view.setAccessibilityLabel(folder.up ? folder.name : folder.name + ", folder")
+        return view
+    }
+}
+
 final class StreamTable: NSTableView {
     var copyAddress: (() -> Void)?
     var openPlayer: (() -> Void)?
@@ -264,12 +342,14 @@ final class StreamTable: NSTableView {
         self.manual = manual
         panel = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 205),
                                styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        body = readOnlyText(bodyLabel, hint: "")
+        body = readOnlyText(bodyLabel, hint: "Read or copy this text. Escape closes.")
         super.init()
         panel.title = title
         body.string = text
         let open = NSButton(title: "Open Manual", target: self, action: #selector(openManual))
         let close = NSButton(title: "Close", target: self, action: #selector(closePanel))
+        open.setAccessibilityHelp("Open the full StreamSift manual.")
+        close.setAccessibilityHelp("Escape. Return to the previous control.")
         panel.cancel = { [weak self] in self?.closePanel(); return true }
         let box = scroll(body)
         let buttons = NSStackView(views: manual == nil ? [close] : [open, close])
@@ -289,9 +369,9 @@ final class StreamTable: NSTableView {
 
     func present(on parent: NSWindow, over review: NSWindow? = nil) {
         let focusOwner = review ?? parent
-        let old = focusOwner.firstResponder
+        let old = (focusOwner as? KeyboardWindow)?.focusedView ?? focusOwner.firstResponder
         let completion: (NSApplication.ModalResponse) -> Void = { [self] response in
-            if let old { focusOwner.makeFirstResponder(old) }
+            if let old, focusOwner.firstResponder !== old { focusOwner.makeFirstResponder(old) }
             if response == .OK { manual?() }
         }
         if review != nil { parent.beginCriticalSheet(panel, completionHandler: completion) }
@@ -302,6 +382,7 @@ final class StreamTable: NSTableView {
 
     func enableReviewHelp(manual: @escaping () -> Void) {
         reviewHelpManual = manual
+        body.setAccessibilityHelp(ContextGuide.reviewText)
         panel.help = { [weak self] in self?.showReviewHelp() }
     }
 
@@ -337,7 +418,7 @@ final class StreamTable: NSTableView {
     private let soundsHint = "Play sounds when a search starts, succeeds or fails."
     private let folderHint = "Choose a shared folder for saved playlists and automatic favourites sync."
     private let playerHint = "Choose what plays a result when you press Return. Automatic uses your default playlist app when available. Use Choose Player to find an application manually."
-    private let updateHint = "Check for a newer signed release when StreamSift opens. An available update opens a dialog unless silent installation is enabled. Press Shift+F1 to check whenever you want."
+    private let updateHint = "Check at startup. Shift+F1 checks now."
     private let silentUpdateHint = "Install a verified update without asking after a startup check. StreamSift reopens automatically. This requires startup checks."
 
     init(current: Preferences, currentFolder: URL, manual: @escaping () -> Void,
@@ -364,7 +445,7 @@ final class StreamTable: NSTableView {
         sounds.state = current.sounds ? .on : .off
         closeToMenuBar.state = current.closeToMenuBar ? .on : .off
         label("Keep running in the menu bar when closed", for: closeToMenuBar,
-              hint: "Press Command-W in the main window to send StreamSift to the menu bar while playback continues. Use Open StreamSift in the menu bar to return. Command-Q quits the app.")
+              hint: "Command+W keeps playback running in the menu bar. Command+Q quits.")
         customPlayerPath = current.customPlayerPath
         let choices = MediaPlayerChoice.choices(customPath: customPlayerPath)
         mediaPlayer.addItems(withTitles: choices.map(playerLabel))
@@ -382,7 +463,7 @@ final class StreamTable: NSTableView {
         label("Search sounds", for: sounds, hint: soundsHint)
         label("Check for updates at startup", for: updates, hint: updateHint)
         label("Install updates silently", for: silentUpdates, hint: silentUpdateHint)
-        label("Playlists and Favourites Folder", for: folder, hint: folderHint)
+        label("Playlists and Favourites Folder", for: folder, hint: "Read the current folder for playlists and favourites.")
         label("Media player", for: mediaPlayer, hint: playerHint)
         choosePlayer.target = self
         choosePlayer.action = #selector(browsePlayer)
@@ -427,6 +508,9 @@ final class StreamTable: NSTableView {
         let ok = NSButton(title: "OK", target: self, action: #selector(accept))
         ok.keyEquivalent = "\r"
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(dismiss))
+        tabs.setAccessibilityHelp("Left and Right switch settings pages. Tab enters the page.")
+        ok.setAccessibilityHelp("Return. Save settings and close.")
+        cancel.setAccessibilityHelp("Escape. Close without saving pending changes.")
         let actions = NSStackView(views: [cancel, ok])
         let content = NSStackView(views: [tabs, actions])
         content.orientation = .vertical
@@ -510,7 +594,7 @@ final class StreamTable: NSTableView {
 
     func showHelp() {
         guard window.attachedSheet == nil else { return }
-        let focused = (NSApp.accessibilityFocusedUIElement as? NSView) ?? window.focusedView
+        let focused = window.helpControl
         let contents = focused?.accessibilityHelp().flatMap { $0.isEmpty ? nil : $0 } ??
             "Set up search options, playback, the playlist folder and update checks."
         HelpPanel(title: focused?.accessibilityLabel() ?? "Settings Help", text: contents, manual: manual).present(on: window)

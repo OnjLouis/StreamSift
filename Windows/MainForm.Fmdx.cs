@@ -169,7 +169,8 @@ internal sealed partial class MainForm
                 else if (ReferenceEquals(fmdxRelay, next))
                 {
                     RefreshFmTuning();
-                    if (update == RelayUpdate.Failed)
+                    if (next.EndReason != null) Status(next.EndReason);
+                    else if (update == RelayUpdate.Failed)
                         Status($"Could not receive audio from {receiver.Name}. Try another receiver.");
                 }
             });
@@ -214,6 +215,14 @@ internal sealed partial class MainForm
         ? TuneFmReceiverAsync(this, receiver, message => SetStatus(message))
         : Task.CompletedTask;
 
+    private static void CloseTuning(Form dialog)
+    {
+        // A nested ShowDialog has its own message loop and can outlive its disabled owner.
+        foreach (var child in dialog.OwnedForms)
+            if (child.Visible) CloseTuning(child);
+        dialog.Close();
+    }
+
     private async Task TuneFmReceiverAsync(Form owner, FmdxReceiver receiver, Action<string> report)
     {
         if (fmdxTune != null || closing || !CanTuneReceiver(receiver) || PlayingRelay(receiver) is not { } relay) return;
@@ -225,7 +234,7 @@ internal sealed partial class MainForm
         {
             if (StillPlaying()) return;
             request.Cancel();
-            if (tuneDialog is { Visible: true }) tuneDialog.Close();
+            if (tuneDialog is { Visible: true }) CloseTuning(tuneDialog);
         }
         fmdxTune = request;
         owner.FormClosed += OwnerClosed;

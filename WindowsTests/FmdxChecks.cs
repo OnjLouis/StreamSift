@@ -10,6 +10,26 @@ using StreamSift;
 
 internal static class FmdxChecks
 {
+    private sealed class TestDial : ReceiverAudioStream, ISessionReceiverTuning
+    {
+        public KiwiBand Band { get; } = new(0.001m, 30m);
+        public decimal Frequency { get; private set; } = 0.04m;
+        public KiwiMode Mode => KiwiMode.CW;
+        public int? SignalDbm => null;
+        public IReadOnlyList<KiwiMode> SupportedModes => [KiwiMode.CW];
+        public Task TuneAsync(decimal frequency, KiwiMode mode, CancellationToken token) => Task.CompletedTask;
+        private int remaining = FmdxRelay.MetadataInterval * 2 + 16;
+        protected override ValueTask<int> ReadAudioAsync(Memory<byte> buffer, CancellationToken token)
+        {
+            if (remaining <= FmdxRelay.MetadataInterval + 16) Frequency = 0.040001m;
+            int count = Math.Min(remaining, buffer.Length);
+            buffer.Span[..count].Fill(42);
+            remaining -= count;
+            return ValueTask.FromResult(count);
+        }
+        public override void Dispose() { }
+    }
+
     // .NET 6 TcpListener lacks IDisposable.
     private sealed class TestListener : TcpListener, IDisposable
     {
@@ -17,8 +37,88 @@ internal static class FmdxChecks
         void IDisposable.Dispose() => Stop();
     }
 
+    private static void CheckFrequencyFilters(Action<bool, string> check, string folder)
+    {
+        FrequencyBrowser Open() => new(new KiwiBand(0.001m, 30m), [KiwiMode.AM, KiwiMode.USB],
+            _ => Task.FromResult("Test"), () => { }, checkUpdates: false, settingsFolder: folder);
+        static Control[] Fields(Form form) => form.Controls.OfType<TableLayoutPanel>().Single().Controls
+            .OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.Cast<Control>()).ToArray();
+        using (var first = Open())
+        {
+            var controls = Fields(first);
+            var list = first.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<ListBox>().Single();
+            check(list is TypeAheadListBox, "Frequencies accept multi-letter navigation.");
+            var jump = (TypeAheadListBox)list;
+            jump.Items.Clear();
+            jump.Items.AddRange(["Bayer", "BBC World", "Broadcast"]);
+            jump.SelectByTyping('b', 0);
+            jump.SelectByTyping('b', 100);
+            check(jump.SelectedIndex == 1, "Repeated initials jump to BBC in the directory.");
+            var type = controls.OfType<ComboBox>().Single(box => box.AccessibleName == "Type");
+            check(controls.Any(c => c is Label && c.Text == "&Type") &&
+                controls.Any(c => c is Label && c.Text == "&Sort by") &&
+                controls.Count(c => Control.IsMnemonic('t', c.Text)) == 1 && first.AcceptButton is Button { Text: "Tune" },
+                "Type and Sort by labels match their names and shortcuts. Enter tunes.");
+            type.SelectedItem = "Broadcast";
+            controls.OfType<CheckBox>().Single(c => c.Text.StartsWith("Scheduled")).Checked = true;
+        }
+        using var second = Open();
+        var restored = Fields(second);
+        check(restored.OfType<ComboBox>().Single(box => box.AccessibleName == "Type").Text == "Broadcast"
+            && restored.OfType<CheckBox>().Single(c => c.Text.StartsWith("Scheduled")).Checked,
+            "Leaving and reopening Frequencies preserves Broadcast and Scheduled now.");
+    }
+
     internal static async Task Run(Action<bool, string> check, string testDirectory)
     {
+        Exception? uiError = null;
+        var ui = new Thread(() =>
+        {
+            try { CheckFrequencyFilters(check, Path.Combine(testDirectory, "FrequencyFilters")); }
+            catch (Exception e) { uiError = e; }
+        });
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        ui.Join();
+        if (uiError != null) throw uiError;
+        TuningMemory.Folder = Path.Combine(testDirectory, "Tunings");
+        TuningMemory.Save(0.549m, KiwiMode.AM);
+        check(TuningMemory.Read(new KiwiBand(0.001m, 30m), [KiwiMode.AM]) == (0.549m, KiwiMode.AM)
+            && TuningMemory.Read(new KiwiBand(0.001m, 30m), [KiwiMode.USB]) == null,
+            "Web-888 carries 549 kHz AM to a Kiwi but never requests an unsupported mode.");
+        TuningMemory.Folder = Path.Combine(testDirectory, "SessionChecks");
+        var uk = FrequencyDirectory.ReceiverCountry("", "Chichester UK");
+        var ukRelay = FrequencyDirectory.Find(1, 30, ["AM"], "3955 KBS", 0, 0, false, false, country: uk);
+        check(uk == "United Kingdom" && ukRelay.Length > 0 && ukRelay.All(row => row.Country == uk) &&
+            FrequencyDirectory.Find(1, 30, ["AM"], "3955 KBS", 0, 0, false, false, country: "Germany").Length == 0,
+            "Country matches the relay transmitter, even when the broadcaster is abroad.");
+        check(FrequencyDirectory.ReceiverCountry("Wellington, New Zealand") == "New Zealand" &&
+            FrequencyDirectory.ReceiverCountry("Bonn, Germany") == "Germany" &&
+            FrequencyDirectory.ReceiverCountry("Unknown") == null, "Only recognised receiver locations filter the directory.");
+        var aviation = Array.IndexOf(FrequencyDirectory.Categories, "Aviation");
+        var compact = FrequencyDirectory.Find(1, 30, ["USB"], "17.919", aviation, 0, false, false, compact: true).Single();
+        check(compact.Label.StartsWith("Multiple listings") && compact.Details.Contains("Barrow") && compact.Details.Contains("Agana") &&
+            FrequencyDirectory.Find(1, 30, ["USB"], "17.919 Barrow", aviation, 0, false, false, compact: true).Single().Label.StartsWith("Barrow"),
+            "Group after filtering while retaining individual transmitter details.");
+        var signals = FrequencyDirectory.Find(1, 30, ["AM","USB","CW","LSB"], "", 0, 0, false, false, compact: true);
+        check(signals.Select(x => x.Key).Distinct().Count() == signals.Length && signals.Select(x => x.Dial).Distinct().Count() < signals.Length,
+            "Compact view keeps distinct modes on the same dial.");
+        var fax = FrequencyDirectory.Find(1, 30, ["AM", "USB"], "7880 Germany", 0, 0, true, false,
+            new DateTimeOffset(2026, 12, 29, 7, 30, 0, TimeSpan.Zero));
+        check(FrequencyDirectory.CurrentIndex(fax, 7.8781m, "USB") == 0 &&
+            FrequencyDirectory.CurrentIndex(fax, 7.88m, "AM") == 0 &&
+            FrequencyDirectory.CurrentIndex(fax, 7.878101m, "USB") == -1, "Match the dial or assigned frequency exactly, never the nearest row.");
+        check(fax.Length == 1 && fax[0].Mode == "USB" && fax[0].Dial == 7.8781m && fax[0].Details.Contains("1.9"),
+            "Assigned frequency lookup uses the USB dial and the UTC schedule.");
+        check(!fax[0].Scheduled(new DateTimeOffset(2026, 12, 29, 11, 55, 0, TimeSpan.Zero)) &&
+            FrequencyDirectory.Find(1, 30, ["AM"], "DDK3", 0, 0, false, false).Length == 0,
+            "Schedule end is exclusive and unsupported modes are filtered.");
+        check(FrequencyDirectory.Find(1, 30, ["USB"], "4-5 Buzzer", 0, 0, false, false).Single().Dial == 4.625m,
+            "Range plus text narrows down a signal.");
+        var web888 = SdrDirectory.Read("""{"devices":[{"name":"Shortwave","url":"http://rx.example.org:8073","status":"active","bands":"0-64000000"}]}"""u8.ToArray(), "Web-888").Single();
+        check(FmdxReceiver.FromStation(web888.ToStation())?.Provider == "Web-888", "Web-888 favourite retains its provider.");
+        var shared = new FmdxReceiver("Local", "", "", "", new Uri("https://fm.example/"));
+        check(shared.ToString().Contains("FM-DX") && !shared.HasSessionTuning, "FM-DX is named on receiver rows");
         var uber = SdrDirectory.Read("""
             {"instances":[{"name":"Radio","public_url":"https://radio.example","is_online":true,"human_check":false,
              "country_code":"gb","tuning_range":{"min_frequency":10000,"max_frequency":32000000}},
@@ -84,7 +184,7 @@ internal static class FmdxChecks
         check(FmdxReceiver.FromStation(imported) is { } restored && restored.Address == chosen.Address &&
             restored.Name == chosen.Name && FmdxReceiver.FromStation(imported with { IsTrack = true }) == null,
             "An FM favourite round-trips through a playlist as a receiver rather than a direct audio address.");
-        check(chosen.ToString() == "Hörne Receiver, Winchester, GB" &&
+        check(chosen.ToString() == "Hörne Receiver, Winchester, GB, FM-DX" &&
             chosen.Address.AbsolutePath == "/receiver/" && chosen.Matches("horne gb") &&
             chosen.Matches("United Kingdom") && !chosen.Matches("London"),
             "FMDX receiver text, subpath and accent-insensitive search.");
@@ -147,6 +247,16 @@ internal static class FmdxChecks
         check(resumed.SequenceEqual(audio) && Volatile.Read(ref opened) == 2,
             "A player can resume an established receiver after the initial startup timeout has elapsed.");
 
+        const int startupBytes = 2048;
+        byte[] shortBurst = [0x82, 0x7e, 8, 0, .. new byte[startupBytes], 0x88, 0x02, 0x03, 0xe8];
+        using (var burst = new FmdxAudioStream(WebSocket.CreateFromStream(new MemoryStream(shortBurst),
+            isServer: false, subProtocol: null, keepAliveInterval: TimeSpan.Zero)))
+        {
+            await burst.PrimeAsync(CancellationToken.None);
+            check(await burst.ReadAsync(new byte[startupBytes], CancellationToken.None) == startupBytes,
+                "FM relay starts with a 2 KiB burst and keeps every byte.");
+        }
+
         int length = FmdxRelay.MetadataInterval + 16;
         byte[] incoming = [0x82, 0x7e, (byte)(length >> 8), (byte)(length & 255),
             .. new byte[length], 0x88, 0x02, 0x03, 0xe8];
@@ -173,6 +283,43 @@ internal static class FmdxChecks
         check(playback.SequenceEqual(new[] { true, false }) && !titledRelay.IsPlaying,
             "FMDX enables tuning only between the first audio write and the end of delivery.");
 
+        foreach (bool metadata in new[] { true, false })
+        {
+            using var personal = new FmdxRelay(_ => Task.FromResult<ReceiverAudioStream>(new TestDial()),
+                () => throw new InvalidOperationException("Relay failed."), "Test SDR", kiwi: true);
+            using var get = new HttpRequestMessage(HttpMethod.Get, personal.Address);
+            if (metadata) get.Headers.TryAddWithoutValidation("Icy-MetaData", "1");
+            using var response = await player.SendAsync(get);
+            byte[] data = await response.Content.ReadAsByteArrayAsync();
+            check(response.Headers.Contains("icy-metaint") == metadata, "FLAC metadata must be opt-in.");
+            int cursor = 0;
+            foreach (var dial in new[] { 0.04m, 0.040001m })
+            {
+                check(data.AsSpan(cursor, start).ToArray().All(b => b == 42), "Metadata must not overwrite FLAC audio.");
+                cursor += start;
+                if (!metadata) continue;
+                int size = data[cursor++] * 16;
+                var expected = FrequencyDirectory.ScheduledTitle(dial, "CW", DateTimeOffset.UtcNow) ?? "Test SDR";
+                check(Encoding.UTF8.GetString(data, cursor, size).TrimEnd('\0') == $"StreamTitle='{expected}';",
+                    "FLAC scheduled title follows tuning and clears on a miss.");
+                cursor += size;
+            }
+            check(data.Length == cursor + 16, "Keep remaining FLAC bytes unmodified.");
+        }
+        foreach (var method in new[] { HttpMethod.Head, HttpMethod.Get })
+        {
+            using var personal = new FmdxRelay(_ => Task.FromResult<ReceiverAudioStream>(new TestDial()),
+                () => { }, "Test SDR", kiwi: true);
+            using var get = new HttpRequestMessage(method, personal.Address);
+            get.Headers.UserAgent.ParseAdd("foobar2000/2.26.5");
+            get.Headers.TryAddWithoutValidation("Icy-MetaData", "1");
+            using var response = await player.SendAsync(get);
+            check(response.Content.Headers.ContentType?.MediaType == "audio/flac" && !response.Headers.Contains("icy-metaint"),
+                "Foobar needs native SDR FLAC even when it requests titles.");
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            check(method == HttpMethod.Head ? bytes.Length == 0 : bytes.Length == 2 * start + 16 && bytes.All(b => b == 42),
+                "Foobar receives unmodified audio across retuning.");
+        }
         await CheckHttpsUpgradeAsync(check);
     }
 
@@ -186,10 +333,11 @@ internal static class FmdxChecks
         const string defaultTune = "SET mod=am low_cut=-3500 high_cut=3500 freq=5000.000";
         const string savedTune = "SET mod=usb low_cut=350 high_cut=5350 freq=7173.125";
 
-        check(await StartSessionAsync(receiver, band, changeTuning: true) == defaultTune,
-            "A new Kiwi starts at its default frequency and mode.");
-        check(await StartSessionAsync(other, band) == defaultTune,
-            "A different Kiwi does not inherit the last receiver's tuning.");
+        TuningMemory.Save(0.549m, KiwiMode.AM);
+        check(await StartSessionAsync(receiver, band, changeTuning: true) == "SET mod=am low_cut=-3500 high_cut=3500 freq=549.000",
+            "A Kiwi starts on the shared personal SDR dial before its first audio frame.");
+        check(await StartSessionAsync(other, band) == "SET mod=usb low_cut=300 high_cut=2700 freq=7173.125",
+            "Another Kiwi starts with the same dial and mode but its own passband.");
         check(await StartSessionAsync(receiver, band) == savedTune,
             "A new audio connection to the same Kiwi starts with its last frequency, mode and passband.");
         check(await StartSessionAsync(receiver, new KiwiBand(1m, 6m)) == defaultTune,
@@ -224,6 +372,7 @@ internal static class FmdxChecks
             var samples = new byte[10 + KiwiFlac.BlockBytes];
             "SND"u8.CopyTo(samples);
             await socket.SendAsync(samples.AsMemory(), WebSocketMessageType.Binary, true, token);
+            await audio.PrimeAsync(token);
             int received = await audio.ReadAsync(new byte[4096], token);
             check(received > 0, "Kiwi sends audio on the new listening connection.");
             var command = new byte[256];
@@ -236,6 +385,19 @@ internal static class FmdxChecks
                 await audio.TuneAsync(target ?? 7.173125m, KiwiMode.USB, token);
                 await audio.SetPassbandAsync(new KiwiPassband(350, 5350), token);
                 check(target == null || audio.Frequency == target, "The tuner reports the RF frequency after tuning.");
+            }
+            if (changeTuning)
+            {
+                await socket.SendAsync("MSG too_busy=1"u8.ToArray().AsMemory(), WebSocketMessageType.Binary, true, token);
+                try
+                {
+                    while (await audio.ReadAsync(new byte[4096], token) != 0) { }
+                    check(false, "A busy response must end the listening session.");
+                }
+                catch (InvalidDataException error)
+                {
+                    check(error.Message == KiwiAudio.BusyMessage, "A busy Kiwi gives an actionable capacity message.");
+                }
             }
             return startingTune;
         }

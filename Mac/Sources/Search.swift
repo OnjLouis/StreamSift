@@ -110,7 +110,14 @@ struct PodcastShow: Decodable, Equatable {
     var label: String { publisher.map { "\(title), \($0)" } ?? title }
 }
 
+struct MediaFolder: Decodable {
+    let name: String
+    let url: String
+    let up: Bool
+}
+
 struct SearchResult: Decodable {
+    let folders: [MediaFolder]?
     let podcastShows: [PodcastShow]?
     let entryWasWebsite: Bool?
     let entryWasFileIndex: Bool?
@@ -128,6 +135,7 @@ struct SearchResult: Decodable {
         let count = stations.count
         let caption: String
         switch count {
+        case 0 where folders?.isEmpty == false: caption = "Choose a folder."
         case 0 where entryWasFileIndex == true: caption = listingNotice ?? "No supported audio files listed."
         case 0: caption = listingNotice ?? "No playable streams or files found."
         case 1 where stations[0].isPodcastEpisode == true: caption = "1 episode listed."
@@ -141,7 +149,7 @@ struct SearchResult: Decodable {
         default: caption = "\(count) streams found."
         }
         return caption + " Checked \(requests) \(requests == 1 ? "address" : "addresses")." +
-            (unreachable > 0 ? " \(unreachable) unavailable." : "") + (limitReached ? " Search limit reached." : "") +
+            (unreachable > 0 ? " \(unreachable) unavailable." : "") + (limitReached ? " " + (listingNotice ?? "Search limit reached.") : "") +
             ((attempts ?? 0) > 1 ? " Tried \(attempts ?? 0) methods." : "") +
             ((failedMethods ?? 0) > 0 ? " Methods that could not finish: \(failedMethods ?? 0)." : "")
     }

@@ -13,6 +13,18 @@ internal sealed partial class MainForm : AppearanceForm
         DropDownStyle = ComboBoxStyle.DropDown, MaxLength = 4096, MaxDropDownItems = SearchHistory.Capacity };
     private readonly ShortcutButton find = new() { Text = "Find streams and files", ShortcutText = "Ctrl+Enter", AutoSize = true, TabIndex = 1 };
     private readonly ShortcutButton browseReceivers = new() { Text = "Radio Receivers", ShortcutText = "Ctrl+M", AutoSize = true };
+    private readonly ShortcutButton upFolder = new()
+    {
+        Text = "↑  Up one level", AccessibleName = "Up one level", ShortcutText = "Backspace",
+        AutoSize = true, Visible = false, TabIndex = 3
+    };
+    private readonly TypeAheadListBox browseFolders = new()
+    {
+        Dock = DockStyle.Fill, Visible = false, TabIndex = 4, AccessibleName = "Folders (Ctrl+B)",
+        DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false
+    };
+    private readonly FolderTrail folderTrail = new();
+    private IReadOnlyList<MediaFolder> folders = [];
     private readonly ShortcutButton browseGenres = new() { Text = "Browse genres...", ShortcutText = "Ctrl+G", AutoSize = true };
     private readonly ShortcutButton cancel = new() { Text = "Cancel", ShortcutText = "Esc", AutoSize = true, Enabled = false, TabIndex = 2 };
     private readonly StreamList results = new()
@@ -137,7 +149,7 @@ internal sealed partial class MainForm : AppearanceForm
         var entry = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2, RowCount = 2, Margin = new(0), TabIndex = 0
+            ColumnCount = 2, RowCount = 4, Margin = new(0), TabIndex = 0
         };
         entry.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         entry.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -155,6 +167,12 @@ internal sealed partial class MainForm : AppearanceForm
             Dock = DockStyle.Fill, Margin = new(0), TabIndex = 2
         };
         buttons.Controls.AddRange([find, browseReceivers, browseGenres, cancel]);
+        entry.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        entry.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        entry.Controls.Add(upFolder, 0, 2);
+        entry.SetColumnSpan(upFolder, 2);
+        entry.Controls.Add(browseFolders, 0, 3);
+        entry.SetColumnSpan(browseFolders, 2);
         entry.Controls.Add(urlLabel, 0, 0);
         entry.Controls.Add(url, 1, 0);
         entry.Controls.Add(buttons, 0, 1);
@@ -204,16 +222,25 @@ internal sealed partial class MainForm : AppearanceForm
         Controls.Add(menus);
 
         help[url] = "Enter a public website, stream, file or folder address, station name, call sign, genre or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
-        help[find] = "Search a public address for streams and files, or find live radio by station name, call sign or genre.";
-        help[browseReceivers] = "Browse and play public FM-DX, KiwiSDR, UberSDR and PhantomSDR receivers.";
-        help[browseGenres] = "Browse or filter the alphabetical list of radio genres. Select a genre to find verified live stations.";
-        help[cancel] = "Stop the current search. You can also press Escape.";
+        help[find] = "Ctrl+Enter. Search for streams, files or podcasts.";
+        help[browseReceivers] = "Ctrl+M. Browse and play public radio receivers.";
+        help[browseGenres] = "Ctrl+G. Find radio stations by genre.";
+        help[cancel] = "Escape. Stop the search.";
         help[results] = ContextGuide.Streams(0);
         help[details] = "Select a row in Details to read its available commands.";
-        help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
-        help[tuneReceiver] = "Change the frequency of the receiver currently playing. You can also press Ctrl+T.";
+        help[status] = "Alt+U. Read the latest search or playback result.";
+        help[tuneReceiver] = "Ctrl+T. Tune the playing receiver.";
         find.Click += async (_, _) => await FindAsync();
         browseReceivers.Click += async (_, _) => await BrowseFmReceiversAsync();
+        help[browseFolders] = "Ctrl+B focuses folders. Type the first few letters or use the arrows. Enter opens a folder. Backspace goes up one level.";
+        help[upFolder] = "Backspace. Return to the parent folder.";
+        upFolder.Click += (_, _) =>
+        {
+            if (folders.FirstOrDefault() is { Up: true } parent)
+                _ = FindAsync(newInput: parent.Url.AbsoluteUri, navigation: parent);
+        };
+        browseFolders.DrawItem += DrawFolder;
+        browseFolders.DoubleClick += (_, _) => OpenFolder();
         browseGenres.Click += (_, _) => BrowseGenres();
         cancel.Click += (_, _) => scan?.Cancel();
         tuneReceiver.Click += async (_, _) => await TuneFmReceiverAsync();
@@ -225,6 +252,11 @@ internal sealed partial class MainForm : AppearanceForm
             UpdateTrayIcon();
             CleanHandoffs();
             StartFavouriteSync();
+            if (restoreLastResults)
+            {
+                _ = DirectoryDiscovery.PrepareRadioBrowserAsync(Path.Combine(Preferences.UserDirectory, "Cache"));
+                _ = Task.Run(FrequencyDirectory.CheckForUpdates);
+            }
             await CheckAtStartupAsync();
         };
         Activated += (_, _) => PresentStartupOffer();
@@ -307,6 +339,42 @@ internal sealed partial class MainForm : AppearanceForm
         SetStatus($"{count} {kind}{(count == 1 ? "" : "s")} selected.");
     }
 
+    private void ShowFolders()
+    {
+        browseFolders.BeginUpdate();
+        browseFolders.Items.Clear();
+        browseFolders.ItemHeight = Math.Max(Font.Height + 6, LogicalToDeviceUnits(22));
+        foreach (var folder in folders)
+            if (!folder.Up) browseFolders.Items.Add(folder);
+        browseFolders.Height = browseFolders.ItemHeight * Math.Min(browseFolders.Items.Count, 5) + 4;
+        if (browseFolders.Items.Count != 0)
+            browseFolders.SelectedIndex = Math.Max(0, folderTrail.Selection(folders) - (folders[0].Up ? 1 : 0));
+        browseFolders.EndUpdate();
+    }
+
+    private void DrawFolder(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= browseFolders.Items.Count) return;
+        var folder = (MediaFolder)browseFolders.Items[e.Index]!;
+        e.DrawBackground();
+        int size = e.Bounds.Height - 6, x = e.Bounds.Left + 4, y = e.Bounds.Top + 3;
+        var brush = SystemInformation.HighContrast ? SystemBrushes.WindowText : Brushes.Goldenrod;
+        e.Graphics.FillRectangle(brush, x, y, size / 2, size / 3);
+        e.Graphics.FillRectangle(brush, x, y + size / 5, size, size * 4 / 5);
+        var text = e.Bounds;
+        text.X += size + 10;
+        text.Width -= size + 10;
+        TextRenderer.DrawText(e.Graphics, folder.Name, Font, text, e.ForeColor,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        e.DrawFocusRectangle();
+    }
+
+    private void OpenFolder()
+    {
+        if (browseFolders.SelectedItem is MediaFolder folder && browseFolders.Enabled)
+            _ = FindAsync(newInput: folder.Url.AbsoluteUri, navigation: folder);
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (IsSearchKey(keyData, url.ContainsFocus && !url.DroppedDown))
@@ -316,6 +384,39 @@ internal sealed partial class MainForm : AppearanceForm
                 if (url.ContainsFocus) url.DroppedDown = false;
                 find.PerformClick();
             }
+            return true;
+        }
+        if (browseFolders.Focused && keyData == Keys.Enter) { OpenFolder(); return true; }
+        if (browseFolders.Focused && keyData == Keys.Down && browseFolders.SelectedIndex == browseFolders.Items.Count - 1 && results.Items.Count > 0)
+        {
+            results.Focus();
+            return true;
+        }
+        if (results.Focused && keyData == Keys.Up && results.FocusedItem?.Index == 0 && browseFolders.Visible)
+        {
+            browseFolders.SelectedIndex = browseFolders.Items.Count - 1;
+            browseFolders.Focus();
+            return true;
+        }
+        if (upFolder.Visible && upFolder.Enabled && (keyData == Keys.Back &&
+            (results.ContainsFocus || details.ContainsFocus || browseFolders.Focused || upFolder.Focused) ||
+            keyData == Keys.Up && (browseFolders.Focused && browseFolders.SelectedIndex == 0 ||
+                results.Focused && results.FocusedItem?.Index == 0 && !browseFolders.Visible)))
+        {
+            if (keyData == Keys.Back) upFolder.PerformClick();
+            else upFolder.Focus();
+            return true;
+        }
+        if (upFolder.Focused && keyData == Keys.Down)
+        {
+            if (browseFolders.Visible) browseFolders.Focus();
+            else if (results.Items.Count > 0) results.Focus();
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.B) && (browseFolders.Visible || upFolder.Visible) && browseFolders.Enabled)
+        {
+            if (browseFolders.Visible) browseFolders.Focus();
+            else upFolder.Focus();
             return true;
         }
         if (favouritePlaylists.Focused && keyData is Keys.Left or Keys.Right) return true;
@@ -381,7 +482,7 @@ internal sealed partial class MainForm : AppearanceForm
     }
 
     private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null,
-        PodcastShow? selectedPodcast = null)
+        PodcastShow? selectedPodcast = null, MediaFolder? navigation = null)
     {
         if (scan != null || updateCheck != null) return;
         bool refreshing = refreshInput != null;
@@ -462,7 +563,9 @@ internal sealed partial class MainForm : AppearanceForm
         {
             var sequence = new SearchSequence(client, Path.Combine(Preferences.UserDirectory, "Cache"));
             var recentSearches = requestedMethod == SearchMethod.Passive ? history : null;
-            var run = selectedPodcast != null
+            if (navigation != null) folderTrail.Open(navigation);
+            var cached = folderTrail.Begin(navigation != null, refreshing);
+            var run = cached != null ? new SearchRun(cached, SearchMethod.Passive, 0, 0) : selectedPodcast != null
                 ? new SearchRun(await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token)),
                     SearchMethod.Podcast, 1, 0)
                 : await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
@@ -505,8 +608,8 @@ internal sealed partial class MainForm : AppearanceForm
             }
             if (selectedPodcast != null && podcastBrowse is { } browse)
                 podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
-            var recent = SearchHistory.Remember(history, searchText,
-                found.EntryWasWebsite ? found.Stations.Count : found.Stations.Count(s => !s.IsVideo && !s.IsTrack));
+            var recent = navigation != null || refreshing ? history : SearchHistory.Remember(history, searchText,
+                found.Folders.Any(folder => !folder.Up) ? 1 : found.EntryWasWebsite ? found.Stations.Count : found.Stations.Count(s => !s.IsVideo && !s.IsTrack));
             if (!ReferenceEquals(recent, history))
             {
                 history = recent;
@@ -514,6 +617,8 @@ internal sealed partial class MainForm : AppearanceForm
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { historyNotSaved = true; }
                 RefreshHistory();
             }
+            folders = folderTrail.Remember(found);
+            ShowFolders();
             searchResults = found.Stations.ToArray();
             bool sameResultType = fileIndexResults == found.EntryWasFileIndex;
             fileIndexResults = found.EntryWasFileIndex;
@@ -533,6 +638,8 @@ internal sealed partial class MainForm : AppearanceForm
             var refreshed = refreshing ? "Refresh finished. " : "";
             var summary = found.Stations switch
             {
+                [] when folders.Count == 1 && folders[0].Up => found.ListingNotice ?? "No playable files. Up one level returns to the parent folder.",
+                [] when folders.Count > 0 => MediaFolder.Caption(folders) + ".",
                 [] when found.EntryWasFileIndex => found.ListingNotice ?? "No supported audio files listed.",
                 [] => found.ListingNotice ?? "No playable streams or files found.",
                 [{ IsPodcastEpisode: true }] => "1 episode listed.",
@@ -546,9 +653,9 @@ internal sealed partial class MainForm : AppearanceForm
                 _ => $"{found.Stations.Count} streams found."
             };
             SetStatus(refreshed + sourceLabel + summary +
-                $" Checked {found.Requests} {(found.Requests == 1 ? "address" : "addresses")}." +
+                (cached == null ? $" Checked {found.Requests} {(found.Requests == 1 ? "address" : "addresses")}." : " Returned to folder.") +
                 (found.Unreachable > 0 ? $" {found.Unreachable} unavailable." : "") +
-                (found.LimitReached ? " Search limit reached." : "") +
+                (found.LimitReached ? " " + (found.ListingNotice ?? "Search limit reached.") : "") +
                 (run.Attempts > 1 ? $" Tried {run.Attempts} methods." : "") +
                 (run.FailedMethods > 0 ? $" Methods that could not finish: {run.FailedMethods}." : "") +
                 (refreshing && resultView.Format != null
@@ -556,7 +663,7 @@ internal sealed partial class MainForm : AppearanceForm
                 (refreshing && previousFormat != null && resultView.Format == null && found.Stations.Count != 0
                     ? $" {previousFormat} is no longer available. Showing all formats." : "") +
                 (historyNotSaved ? " Recent searches could not be saved." : ""));
-            sounds.SearchCompleted(found.Stations.Count);
+            sounds.SearchCompleted(found.Stations.Count + folders.Count);
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         {
@@ -595,9 +702,11 @@ internal sealed partial class MainForm : AppearanceForm
                 browserCommand.Enabled = true;
                 directoryCommand.Enabled = genresCommand.Enabled = true;
                 UpdateSelection();
-                if (focus || focusSearch)
+                if (focus || focusSearch || navigation != null && ActiveControl == null)
                 {
-                    var destination = focusSearch ? url : focusResults ? (Control)results : status;
+                    Control destination = focusSearch ? url :
+                        browseFolders.Visible && (folderTrail.ReturnTo != null || !focusResults) ? browseFolders :
+                        focusResults ? results : upFolder.Visible ? upFolder : status;
                     ActiveControl = destination;
                     if (ContainsFocus) destination.Focus();
                 }
@@ -881,6 +990,11 @@ internal sealed partial class MainForm : AppearanceForm
         refreshCommand.Text = showingFavourites ? "R&efresh Favourites" : "R&efresh results";
         refreshCommand.Enabled = scan == null && updateCheck == null &&
             (showingFavourites ? favourites.SharedFolder != null : lastSearch.HasValue);
+        upFolder.Visible = !showingFavourites && folders.FirstOrDefault() is { Up: true };
+        upFolder.Enabled = scan == null && updateCheck == null;
+        browseFolders.Visible = !showingFavourites && folders.Any(folder => !folder.Up);
+        browseFolders.Enabled = scan == null && updateCheck == null;
+
         choosePodcastCommand.Enabled = !showingFavourites && scan == null && updateCheck == null && podcastBrowse != null;
         filterCommand.Enabled = scan == null && ActiveResults.Length != 0;
         findResultCommand.Enabled = nextResultCommand.Enabled = previousResultCommand.Enabled = scan == null && visibleResults.Length != 0;
@@ -936,6 +1050,7 @@ internal sealed partial class MainForm : AppearanceForm
 
     private void ClearResults()
     {
+        folders = [];
         searchResults = visibleResults = [];
         podcastBrowse = null;
         fileIndexResults = false;
@@ -1159,7 +1274,7 @@ internal sealed partial class MainForm : AppearanceForm
                 (showingFavourites ? "\r\nEscape returns to search results." : podcastBrowse != null
                     ? "\r\nEscape returns to the podcast picker." : ""))
             : ("Context help", focused == null ? help[url] : help[focused]);
-        using var dialog = new TextDialog(title, text, OpenManual);
+        using var dialog = new TextDialog(title, text, OpenManual, isHelp: true);
         dialog.ShowDialog(this);
         if (focused?.CanFocus == true) focused.Focus();
     }
@@ -1192,6 +1307,16 @@ internal sealed partial class MainForm : AppearanceForm
 
     internal int CheckControls()
     {
+        using (var findDialog = ResultDialog.Find("test", () => { }, out _))
+        {
+            var confirm = findDialog.HelpFor((Control)findDialog.AcceptButton!);
+            var cancelHelp = findDialog.HelpFor((Control)findDialog.CancelButton!);
+            if (confirm == cancelHelp || !cancelHelp.Contains("Escape"))
+            {
+                Console.Error.WriteLine("Find and Cancel must have their own F1 help.");
+                return 1;
+            }
+        }
         using (var typeAhead = new TypeAheadListBox())
         {
             typeAhead.Items.AddRange(["Canberra", "Cheltenham", "Cluj"]);
@@ -1318,6 +1443,82 @@ internal sealed partial class MainForm : AppearanceForm
             frequency.UpButton();
             if (frequency.Value != 0.5525m) return 1;
         }
+        using (var tuning = ResultDialog.TuneFmReceiver(other, 5m, () => { }, 0, _ => { },
+            value => Task.FromResult(("Tuned.", true))))
+        using (var nested = new FrequencyBrowser(new KiwiBand(0.001m, 30m), [KiwiMode.AM, KiwiMode.USB],
+            _ => Task.FromResult("Tuned."), () => { }, checkUpdates: false))
+        {
+            bool orphaned = false;
+            using var deadline = new System.Windows.Forms.Timer { Interval = 500 };
+            deadline.Tick += (_, _) =>
+            {
+                deadline.Stop();
+                orphaned = true;
+                nested.Close();
+            };
+            tuning.Opacity = nested.Opacity = 0;
+            tuning.Shown += (_, _) => tuning.BeginInvoke(() =>
+            {
+                nested.Shown += (_, _) => nested.BeginInvoke(() =>
+                {
+                    deadline.Start();
+                    CloseTuning(tuning);
+                });
+                nested.ShowDialog(tuning);
+                deadline.Stop();
+            });
+            tuning.ShowDialog();
+            if (orphaned) return 51;
+        }
+        var browseFolder = Path.Combine(Path.GetTempPath(), "StreamSift-frequency-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            for (int pass = 0; pass < 3; pass++)
+            {
+                using var sampleBrowser = new FrequencyBrowser(new KiwiBand(0.001m, 30m), [KiwiMode.AM, KiwiMode.USB],
+                    _ => Task.FromResult("Test"), () => { }, checkUpdates: false, settingsFolder: browseFolder, country: "Germany", dial: 7.8781m, mode: "USB");
+                var local = sampleBrowser.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<FlowLayoutPanel>()
+                    .SelectMany(panel => panel.Controls.OfType<CheckBox>()).Single(box => Control.IsMnemonic('r', box.Text));
+                var frequencyRows = sampleBrowser.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<ListBox>().Single().Items.Cast<FrequencyEntry>();
+                if (sampleBrowser.ActiveControl is not ListBox { SelectedItem: FrequencyEntry { Dial: 7.8781m } }) return 49;
+                if (local.Checked != (pass != 1) || !frequencyRows.Any() || frequencyRows.All(row => row.Country == "Germany") != local.Checked) return 48;
+                if (pass != 2) local.Checked = !local.Checked;
+                var preview = sampleBrowser.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<FlowLayoutPanel>()
+                    .SelectMany(panel => panel.Controls.OfType<CheckBox>()).Single(box => Control.IsMnemonic('b', box.Text));
+                if (preview.Checked != (pass == 1)) return 47;
+                if (pass != 2) preview.Checked = !preview.Checked;
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(browseFolder))
+            {
+                File.Delete(Path.Combine(browseFolder, "TuneAsIBrowse.txt"));
+                File.Delete(Path.Combine(browseFolder, "ReceiverCountryOnly.txt"));
+                Directory.Delete(browseFolder);
+            }
+        }
+        FrequencyEntry? requested = null;
+        using (var browser = new FrequencyBrowser(new KiwiBand(0.001m, 30m), [KiwiMode.AM, KiwiMode.USB],
+            row => { requested = row; return Task.FromResult("Test"); }, () => { }, checkUpdates: false))
+        {
+            var grid = browser.Controls.OfType<TableLayoutPanel>().Single();
+            var search = grid.Controls.OfType<TextBox>().Single(field => !field.ReadOnly);
+            var list = grid.Controls.OfType<ListBox>().Single();
+            search.Text = "7880 Germany";
+            if (list.Items.Count == 0 || !grid.Controls.OfType<Label>().Any(label => Control.IsMnemonic('l', label.Text))) return 41;
+            browser.Show();
+            var command = typeof(FrequencyBrowser).GetMethod("ProcessCmdKey",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            command.Invoke(browser, [new Message(), Keys.Alt | Keys.L]);
+            if (browser.ActiveControl != list) return 42;
+            browser.AcceptButton!.PerformClick();
+            command.Invoke(browser, [new Message(), Keys.F3]);
+            if (browser.ActiveControl != search) return 43;
+            if (search.SelectedText != "7880 Germany") return 44;
+            if (requested?.Dial != 7.8781m || requested.Mode != "USB") return 45;
+            browser.Close();
+        }
         var sentModes = new List<(decimal Frequency, KiwiMode Mode)>();
         using (var tuning = ResultDialog.TuneFmReceiver(other, 7.173m, () => { }, 0, _ => { },
             value => Task.FromResult(($"Tuned to {value} MHz.", true)),
@@ -1330,7 +1531,8 @@ internal sealed partial class MainForm : AppearanceForm
         {
             var grid = tuning.Controls.OfType<TableLayoutPanel>().Single();
             var mode = grid.Controls.OfType<ComboBox>().Single(field => field.AccessibleName == "Demodulation mode");
-            var more = grid.Controls.OfType<Button>().Single();
+            var more = grid.Controls.OfType<Button>().Single(button => Control.IsMnemonic('m', button.Text));
+            if (!grid.Controls.OfType<Button>().Any(button => Control.IsMnemonic('r', button.Text))) return 46;
             if (!Control.IsMnemonic('m', more.Text) || !tuning.HelpFor(more).Contains("Alt+M", StringComparison.Ordinal))
                 return 32;
             var status = grid.Controls.OfType<TextBox>().Single(field => field.Name == "TunerStatus");
@@ -1350,7 +1552,7 @@ internal sealed partial class MainForm : AppearanceForm
             frequency.Text = 7.2m.ToString(System.Globalization.CultureInfo.CurrentCulture);
             mode.SelectedItem = nameof(KiwiMode.USB);
             if (!sentModes.SequenceEqual(new[] { (7.173m, KiwiMode.QAM), (7.173m, KiwiMode.LSB), (7.2m, KiwiMode.USB) }) ||
-                status.Text != $"Tuning sent for {7.2m:0.######} MHz, USB.")
+                !status.Text.StartsWith($"Tuning sent for {7.2m:0.######} MHz, USB.", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine($"A changed frequency must still be sent and reported. Got: {status.Text}");
                 return 32;
@@ -1371,6 +1573,12 @@ internal sealed partial class MainForm : AppearanceForm
             var receiverList = grid.Controls.OfType<ListBox>().Single();
             var playReceiver = (Button)picker.AcceptButton!;
             var receiverButtons = playReceiver.Parent!;
+            if (receiverButtons.Controls.OfType<Button>().Any(button =>
+                picker.HelpFor(button) == picker.HelpFor(filter) || picker.HelpFor(button).StartsWith("Tab moves")))
+            {
+                Console.Error.WriteLine("Each receiver action needs its own F1 help.");
+                return 1;
+            }
             var website = receiverButtons.Controls.OfType<Button>().SingleOrDefault(button => button.Text == "Open receiver &website");
             if (website == null || !website.Enabled || !picker.HelpFor(website).Contains("Alt+Enter", StringComparison.Ordinal))
             {
@@ -1856,6 +2064,14 @@ internal sealed partial class MainForm : AppearanceForm
         if (results.AccessibilityObject.GetChild(0)?.Name != "Theme, MP3, Size 631 KiB, Date modified 5 December 2019, 13:38") return 20;
         ok &= results.CurrentLine == "Theme, MP3, Size 631 KiB, Date modified 5 December 2019, 13:38" &&
             results.Items[1].SubItems[2].Text == "Not listed" && results.Items[1].SubItems[3].Text == "Not listed";
+        folders = [new MediaFolder("Up one level", new Uri("https://example.org/media/"), true)];
+        ShowFolders();
+        UpdateSelection();
+        if (browseFolders.Items.Count != 0 || browseFolders.Parent!.Controls.OfType<ShortcutButton>()
+            .All(button => button.AccessibilityObject.KeyboardShortcut != "Backspace")) return 171;
+        folders = [];
+        ShowFolders();
+        UpdateSelection();
         var originalRow = results.Items[0];
         var originalRowName = results.AccessibilityObject.GetChild(0)?.Name;
         WindowsAppearance.ApplyCustom(this, true);

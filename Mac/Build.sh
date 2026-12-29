@@ -8,6 +8,12 @@ case "$scratch/" in "$source_dir/"*) echo "Build outside the source tree." >&2; 
 app="$scratch/StreamSift.app"
 [[ ! -e "$app" ]]
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$scratch/cache"
+# Keep the updater's existing archive layout by compiling the offline schedule into the app.
+{
+  printf 'func bundledSchedule() -> String { String(decoding: Data(base64Encoded: "'
+  /usr/bin/base64 -i "$source_dir/Core/Frequencies.tsv" | /usr/bin/tr -d '\r\n'
+  printf '")!, as: UTF8.self) }\nimport Foundation\n'
+} > "$scratch/BundledSchedule.swift"
 scanners=()
 for arch in arm64 x64; do
   scanner="$scratch/scanner-$arch"
@@ -23,7 +29,7 @@ for arch in arm64 x64; do
   swift_arch="$arch"
   [[ "$swift_arch" != x64 ]] || swift_arch=x86_64
   xcrun swiftc -O -warnings-as-errors -swift-version 5 -target "$swift_arch-apple-macosx13.0" \
-    -module-cache-path "$scratch/cache" "$source_dir"/Mac/Sources/*.swift -o "$scratch/StreamSift-$arch"
+    -module-cache-path "$scratch/cache" "$source_dir"/Mac/Sources/*.swift "$scratch/BundledSchedule.swift" -o "$scratch/StreamSift-$arch"
 done
 xcrun lipo -create "$scratch/StreamSift-arm64" "$scratch/StreamSift-x64" -output "$app/Contents/MacOS/StreamSift"
 xcrun lipo -create "${scanners[@]}" -output "$app/Contents/MacOS/Scanner"

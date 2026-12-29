@@ -80,6 +80,13 @@ func selfTest() throws {
                 charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code))!
         }
         try require(window.makeFirstResponder(tabs), "The settings tab control takes keyboard focus")
+        for item in tabs.tabViewItems {
+            tabs.selectTabViewItem(item)
+            for control in window.keyOrder?() ?? [] {
+                try require(control.accessibilityHelp()?.isEmpty == false, "Missing Settings help on \(control)")
+            }
+        }
+        tabs.selectTabViewItem(at: 0)
         let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
         window.sendEvent(key(kVK_RightArrow, right))
         try require(tabs.selectedTabViewItem?.identifier as? String == "Playlists and Favourites",

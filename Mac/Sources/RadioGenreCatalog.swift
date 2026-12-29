@@ -47,7 +47,7 @@ enum RadioGenreCatalog {
         confirm.keyEquivalent = "\r"
         fmReceivers.target = self
         fmReceivers.action = #selector(openReceivers)
-        label("Radio Receivers", for: fmReceivers, hint: "Browses public FM-DX, KiwiSDR, UberSDR and PhantomSDR receivers.")
+        label("Radio Receivers", for: fmReceivers, hint: "Browse public receivers instead of genres.")
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(dismiss))
         cancel.keyEquivalent = "\u{1b}"
         let caption = NSTextField(labelWithString: "Filter genres:")
@@ -72,12 +72,9 @@ enum RadioGenreCatalog {
             return matches.isEmpty ? [filter, fmReceivers, cancel] : [filter, list, confirm, fmReceivers, cancel]
         }
         panel.cancel = { [weak self] in self?.dismiss(); return true }
-        panel.help = { [weak panel, weak filter] in
-            guard let panel else { return }
-            let focus = panel.focusedView
-            let hint = focus?.accessibilityHelp() ?? filter?.accessibilityHelp() ?? ""
-            HelpPanel(title: focus?.accessibilityLabel() ?? "Browse Genres", text: hint, manual: manual).present(on: panel)
-        }
+        confirm.setAccessibilityHelp("Return. Find stations in the selected genre.")
+        cancel.setAccessibilityHelp("Escape. Return without searching.")
+        panel.enableControlHelp(manual: manual)
     }
 
     func present(on parent: NSWindow, browseReceivers: @escaping () -> Void, accepted: @escaping (String) -> Void) {

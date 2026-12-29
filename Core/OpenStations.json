@@ -1,0 +1,646 @@
+{
+  "updated": "2026-11-21",
+  "source": "https://github.com/niftyopen/OpenStations",
+  "license": "CC BY 4.0",
+  "attribution": "OpenStations by niftyopen — https://github.com/niftyopen/OpenStations",
+  "licenseURL": "https://creativecommons.org/licenses/by/4.0/",
+  "changes": "Selected fields and public links without query strings. Fields renamed for StreamSift.",
+  "stations": [
+    {
+      "name": "Groove Salad",
+      "url": "https://ice1.somafm.com/groovesalad-128-mp3",
+      "countrycode": "US",
+      "genre": "Ambient"
+    },
+    {
+      "name": "Drone Zone",
+      "url": "https://ice1.somafm.com/dronezone-128-mp3",
+      "countrycode": "US",
+      "genre": "Ambient"
+    },
+    {
+      "name": "Space Station Soma",
+      "url": "https://ice1.somafm.com/spacestation-128-mp3",
+      "countrycode": "US",
+      "genre": "Ambient"
+    },
+    {
+      "name": "Beat Blender",
+      "url": "https://ice1.somafm.com/beatblender-128-mp3",
+      "countrycode": "US",
+      "genre": "Electronic"
+    },
+    {
+      "name": "Sonic Universe",
+      "url": "https://ice1.somafm.com/sonicuniverse-128-mp3",
+      "countrycode": "US",
+      "genre": "Jazz"
+    },
+    {
+      "name": "Radio Paradise Main Mix",
+      "url": "https://stream.radioparadise.com/mp3-192",
+      "countrycode": "US",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Radio Paradise Mellow Mix",
+      "url": "https://stream.radioparadise.com/mellow-192",
+      "countrycode": "US",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "KEXP 90.3 Seattle",
+      "url": "https://kexp.streamguys1.com/kexp160.aac",
+      "countrycode": "US",
+      "genre": "Alternative"
+    },
+    {
+      "name": "WFMU 91.1 Freeform",
+      "url": "https://stream0.wfmu.org/freeform-128k.mp3",
+      "countrycode": "US",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "France Culture",
+      "url": "https://icecast.radiofrance.fr/franceculture-hifi.aac",
+      "countrycode": "FR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "France Musique",
+      "url": "https://icecast.radiofrance.fr/francemusique-hifi.aac",
+      "countrycode": "FR",
+      "genre": "Classical"
+    },
+    {
+      "name": "BBC World Service",
+      "url": "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+      "countrycode": "GB",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "RTHK Radio 1",
+      "url": "http://stm.rthk.hk/radio1",
+      "countrycode": "HK",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "RTHK Radio 3",
+      "url": "http://stm.rthk.hk/radio3",
+      "countrycode": "HK",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "RTHK Radio 4",
+      "url": "http://stm.rthk.hk/radio4",
+      "countrycode": "HK",
+      "genre": "Classical"
+    },
+    {
+      "name": "France Inter",
+      "url": "https://stream.radiofrance.fr/franceinter/franceinter_hifi.m3u8",
+      "countrycode": "FR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "RTÉ lyric fm",
+      "url": "https://icecast.rte.ie/lyric",
+      "countrycode": "IE",
+      "genre": "Classical"
+    },
+    {
+      "name": "RTÉ Radio 1",
+      "url": "https://icecast.rte.ie/radio1",
+      "countrycode": "IE",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "BBC Radio 4",
+      "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/aks/bbc_radio_fourfm.m3u8",
+      "countrycode": "GB",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "BBC Radio 6 Music",
+      "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/aks/bbc_6music.m3u8",
+      "countrycode": "GB",
+      "genre": "Alternative"
+    },
+    {
+      "name": "triple j",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038308/triplejnsw/masterhq.m3u8",
+      "countrycode": "AU",
+      "genre": "Alternative"
+    },
+    {
+      "name": "ABC NewsRadio",
+      "url": "https://mediaserviceslive.akamaized.net/hls/live/2038311/rnnsw/masterhq.m3u8",
+      "countrycode": "AU",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "RTHK Radio 5",
+      "url": "http://stm.rthk.hk/radio5",
+      "countrycode": "HK",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "BBC Radio 1",
+      "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/aks/bbc_radio_one.m3u8",
+      "countrycode": "GB",
+      "genre": "Pop"
+    },
+    {
+      "name": "BBC Radio 3",
+      "url": "https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B/audio/simulcast/hls/nonuk/pc_hd_abr_v2/aks/bbc_radio_three.m3u8",
+      "countrycode": "GB",
+      "genre": "Classical"
+    },
+    {
+      "name": "WWOZ 90.7 New Orleans",
+      "url": "https://wwoz-sc.streamguys1.com/wwoz-hi.mp3",
+      "countrycode": "US",
+      "genre": "Jazz"
+    },
+    {
+      "name": "RTHK Radio 2",
+      "url": "http://stm.rthk.hk/radio2",
+      "countrycode": "HK",
+      "genre": "Pop"
+    },
+    {
+      "name": "WQXR 105.9",
+      "url": "https://stream.wqxr.org/wqxr",
+      "countrycode": "US",
+      "genre": "Classical"
+    },
+    {
+      "name": "NPR Program Stream",
+      "url": "https://npr-ice.streamguys1.com/live.mp3",
+      "countrycode": "US",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Radio Swiss Pop",
+      "url": "https://stream.srg-ssr.ch/m/rsp/mp3_128",
+      "countrycode": "CH",
+      "genre": "Pop"
+    },
+    {
+      "name": "Deutschlandfunk",
+      "url": "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3",
+      "countrycode": "DE",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Deutschlandfunk Kultur",
+      "url": "https://st02.sslstream.dlf.de/dlf/02/128/mp3/stream.mp3",
+      "countrycode": "DE",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Deutschlandfunk Nova",
+      "url": "https://st03.sslstream.dlf.de/dlf/03/128/mp3/stream.mp3",
+      "countrycode": "DE",
+      "genre": "Pop"
+    },
+    {
+      "name": "WNYC 93.9 FM",
+      "url": "https://fm939.wnyc.org/wnycfm",
+      "countrycode": "US",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "franceinfo",
+      "url": "https://icecast.radiofrance.fr/franceinfo-hifi.aac",
+      "countrycode": "FR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Mouv'",
+      "url": "https://icecast.radiofrance.fr/mouv-hifi.aac",
+      "countrycode": "FR",
+      "genre": "Hip-Hop"
+    },
+    {
+      "name": "Radio Swiss Classic",
+      "url": "https://stream.srg-ssr.ch/m/rsc_de/mp3_128",
+      "countrycode": "CH",
+      "genre": "Classical"
+    },
+    {
+      "name": "Radio Swiss Jazz",
+      "url": "https://stream.srg-ssr.ch/m/rsj/mp3_128",
+      "countrycode": "CH",
+      "genre": "Jazz"
+    },
+    {
+      "name": "Secret Agent",
+      "url": "https://ice1.somafm.com/secretagent-128-mp3",
+      "countrycode": "US",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "FIP",
+      "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
+      "countrycode": "FR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Metal Detector",
+      "url": "https://ice1.somafm.com/metal-128-mp3",
+      "countrycode": "US",
+      "genre": "Rock"
+    },
+    {
+      "name": "Suburbs of Goa",
+      "url": "https://ice1.somafm.com/suburbsofgoa-128-mp3",
+      "countrycode": "US",
+      "genre": "World"
+    },
+    {
+      "name": "ThistleRadio",
+      "url": "https://ice1.somafm.com/thistle-128-mp3",
+      "countrycode": "US",
+      "genre": "Folk"
+    },
+    {
+      "name": "Indie Pop Rocks!",
+      "url": "https://ice1.somafm.com/indiepop-128-mp3",
+      "countrycode": "US",
+      "genre": "Alternative"
+    },
+    {
+      "name": "Lush",
+      "url": "https://ice1.somafm.com/lush-128-mp3",
+      "countrycode": "US",
+      "genre": "Electronic"
+    },
+    {
+      "name": "Seven Inch Soul",
+      "url": "https://ice1.somafm.com/7soul-128-mp3",
+      "countrycode": "US",
+      "genre": "Soul"
+    },
+    {
+      "name": "Fluid",
+      "url": "https://ice1.somafm.com/fluid-128-mp3",
+      "countrycode": "US",
+      "genre": "Hip-Hop"
+    },
+    {
+      "name": "Left Coast 70s",
+      "url": "https://ice1.somafm.com/seventies-128-mp3",
+      "countrycode": "US",
+      "genre": "Rock"
+    },
+    {
+      "name": "Boot Liquor",
+      "url": "https://ice1.somafm.com/bootliquor-128-mp3",
+      "countrycode": "US",
+      "genre": "Country"
+    },
+    {
+      "name": "Heavyweight Reggae",
+      "url": "https://ice1.somafm.com/reggae-128-mp3",
+      "countrycode": "US",
+      "genre": "Reggae"
+    },
+    {
+      "name": "Folk Forward",
+      "url": "https://ice1.somafm.com/folkfwd-128-mp3",
+      "countrycode": "US",
+      "genre": "Folk"
+    },
+    {
+      "name": "J1 Hits",
+      "url": "https://jenny.torontocast.com:2000/stream/J1HITS",
+      "countrycode": "JP",
+      "genre": "Pop"
+    },
+    {
+      "name": "J-Club Club Bandstand (Asia DREAM Radio)",
+      "url": "https://cast1.torontocast.com:2060/;.mp3",
+      "countrycode": "JP",
+      "genre": "Jazz"
+    },
+    {
+      "name": "J-Club Powerplay HipHop (Asia DREAM Radio)",
+      "url": "https://kathy.torontocast.com:3350/;",
+      "countrycode": "JP",
+      "genre": "Hip-Hop"
+    },
+    {
+      "name": "Jazz Sakura (Asia DREAM Radio)",
+      "url": "https://kathy.torontocast.com:3330/;",
+      "countrycode": "JP",
+      "genre": "Jazz"
+    },
+    {
+      "name": "J-Rock Powerplay (Asia DREAM Radio)",
+      "url": "https://kathy.torontocast.com:3340/stream",
+      "countrycode": "JP",
+      "genre": "Rock"
+    },
+    {
+      "name": "J-Pop Sakura (Asia DREAM Radio)",
+      "url": "https://quincy.torontocast.com:2070/stream.mp3",
+      "countrycode": "JP",
+      "genre": "Pop"
+    },
+    {
+      "name": "Gensokyo Radio",
+      "url": "https://stream.gensokyoradio.net/3/",
+      "countrycode": "JP",
+      "genre": "Electronic"
+    },
+    {
+      "name": "R/a/dio",
+      "url": "https://relay0.r-a-d.io/main.mp3",
+      "countrycode": "JP",
+      "genre": "Pop"
+    },
+    {
+      "name": "Japan Hits (Asia DREAM Radio)",
+      "url": "https://quincy.torontocast.com:2020/stream.mp3",
+      "countrycode": "JP",
+      "genre": "Pop"
+    },
+    {
+      "name": "Ottava",
+      "url": "https://ottava2.out.airtime.pro/ottava2_a",
+      "countrycode": "JP",
+      "genre": "Classical"
+    },
+    {
+      "name": "LISTEN.moe J-Pop",
+      "url": "https://listen.moe/fallback",
+      "countrycode": "JP",
+      "genre": "Pop"
+    },
+    {
+      "name": "NHK WORLD-JAPAN Radio",
+      "url": "https://masterpl.hls.nhkworld.jp/hls/r1/live/master.m3u8",
+      "countrycode": "JP",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Shonan Beach FM 78.9",
+      "url": "https://shonanbeachfm.out.airtime.pro/shonanbeachfm_a",
+      "countrycode": "JP",
+      "genre": "Jazz"
+    },
+    {
+      "name": "Nightwave Plaza",
+      "url": "https://radio.plaza.one/mp3",
+      "countrycode": "JP",
+      "genre": "Electronic"
+    },
+    {
+      "name": "J-Pop Powerplay Kawaii (Asia DREAM Radio)",
+      "url": "https://kathy.torontocast.com:3060/;",
+      "countrycode": "JP",
+      "genre": "Pop"
+    },
+    {
+      "name": "FM Setagaya 83.4",
+      "url": "https://fmsetagaya834.out.airtime.pro/fmsetagaya834_a",
+      "countrycode": "JP",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "ARA FM",
+      "url": "http://141.164.38.238/listen/ara_fm/radio.mp3",
+      "countrycode": "KR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "WOW CCM",
+      "url": "http://wowccm.iptime.org:8000/stream/1/",
+      "countrycode": "KR",
+      "genre": "Pop"
+    },
+    {
+      "name": "Andong MBC AM",
+      "url": "http://andong.webcasting.co.kr:1935/live/amlive/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Andong MBC FM4U",
+      "url": "https://live.andongmbc.co.kr/live/fmlive/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "Pop"
+    },
+    {
+      "name": "BeFM Busan English FM",
+      "url": "http://befm905.live.smilecdn.com:1935/befm905_live/live/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "iFM Gyeongin Broadcasting",
+      "url": "https://stream.ifm.kr/live/aod1/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "OBS Radio",
+      "url": "https://vod3.obs.co.kr:444/live/obsstream1/radio.stream/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "TBN Traffic Radio (Gyeongin)",
+      "url": "http://radio2.tbn.or.kr:1935/gyeongin/myStream/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Gugak FM",
+      "url": "https://mgugaklive.nowcdn.co.kr/gugakradio/gugakradio.stream/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "World"
+    },
+    {
+      "name": "Arirang Radio",
+      "url": "http://amdlive.ctnd.com.edgesuite.net/arirang_3ch/smil:arirang_3ch.smil/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "YTN Radio",
+      "url": "https://radiolive.ytn.co.kr/radio/_definst_/20211118_fmlive/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Fred Film Radio (Korean)",
+      "url": "https://s10.webradio-hosting.com/proxy/fredradiokr/stream",
+      "countrycode": "KR",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "CBS Music FM",
+      "url": "https://m-aac.cbs.co.kr/mweb_cbs939/_definst_/cbs939.stream/playlist.m3u8",
+      "countrycode": "KR",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Oldpop Cafe",
+      "url": "http://cast.oldpopcafe.net:7080/",
+      "countrycode": "KR",
+      "genre": "Pop"
+    },
+    {
+      "name": "LISTEN.moe K-Pop",
+      "url": "https://listen.moe/kpop/fallback",
+      "countrycode": "KR",
+      "genre": "Pop"
+    },
+    {
+      "name": "MCOT Radio Chumphon (Lang Suan)",
+      "url": "https://lb-media.mcot.net/RegionRadio/ChumphonLangsuan.stream_aac/playlist.m3u8",
+      "countrycode": "TH",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "COOLfahrenheit 93",
+      "url": "https://coolism-web.cdn.byteark.com/;stream/1",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "JS100 Radio",
+      "url": "http://103.246.19.203:8004/stream",
+      "countrycode": "TH",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "FM91 Traffic Pro",
+      "url": "https://www.fm91bkk.com:8900/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Flex 104.5",
+      "url": "https://streaming.flexconnect.net/voiceflex/voiceflex/playlist.m3u8",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "94 Bangkok Smile",
+      "url": "http://fm94.tv5.co.th:8000/fm94ch3",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "90 Rak Thai",
+      "url": "http://radio11.plathong.net:8896/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "Country"
+    },
+    {
+      "name": "Isan FM 98",
+      "url": "http://radio11.plathong.net:8900/stream.mp3",
+      "countrycode": "TH",
+      "genre": "Country"
+    },
+    {
+      "name": "106 Family News Radio",
+      "url": "https://radio11.plathong.net/7138/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Wat Sanghathan Radio",
+      "url": "https://cdn-th2.livestreaming.in.th/shoutcast/8615",
+      "countrycode": "TH",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Muslim FM 104.25",
+      "url": "https://radio12.plathong.net/7234/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Smooth FM 105.5 (MCOT)",
+      "url": "http://rstream.mcot.net:8000/fm1055",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "City Radio Pattaya",
+      "url": "https://media.onair.one:8200/stream/1/",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "Banmai Radio 93.5",
+      "url": "https://radio10.plathong.net/7590/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "BKK.FM",
+      "url": "https://rsas.bkk.fm/radio",
+      "countrycode": "TH",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Looktung Network",
+      "url": "http://media.login.in.th:8200/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "Country"
+    },
+    {
+      "name": "Chili Radio Classics",
+      "url": "https://stream.chiliradio.app/chiliclassics",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "Radio Red Phuket",
+      "url": "https://stream.chiliradio.app/radiored",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "Keangun Radio",
+      "url": "https://radio9.plathong.net/7054/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Fabulous 103",
+      "url": "https://fabulous.thailandstreaming.net/fabulous.mp3",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "Rad Radio",
+      "url": "http://radio1.serverradio.net:8592/;",
+      "countrycode": "TH",
+      "genre": "Pop"
+    },
+    {
+      "name": "Lanna Radio",
+      "url": "https://inter.lannaradio.com/radio/8000/radio.mp3",
+      "countrycode": "TH",
+      "genre": "Eclectic"
+    },
+    {
+      "name": "Dhamma Home Radio",
+      "url": "https://radio10.plathong.net/7238/;stream.mp3",
+      "countrycode": "TH",
+      "genre": "News / Talk"
+    },
+    {
+      "name": "Bluewave 97",
+      "url": "http://112.121.151.133:8109/live",
+      "countrycode": "TH",
+      "genre": "Pop"
+    }
+  ]
+}

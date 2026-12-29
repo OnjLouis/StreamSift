@@ -52,7 +52,9 @@ Website scans recognise supported SecureNet, Triton and TuneIn station pages. Th
 same search also understands publicly advertised server listings, including
 Icecast, SHOUTcast, Global and the Locus Sonus soundmap. The
 public-directory command matches websites against Radio Browser; station
-names and call signs are matched against Radio Browser and the
+names and call signs are matched against Radio Browser, the bundled selection from
+[OpenStations by niftyopen](https://github.com/niftyopen/OpenStations) (adapted under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and the
 [International Public Radio Directory](https://iprd-org.github.io/iprd/).
 If these yield no playable match, station-name searches also check the public
 [Xiph Icecast directory](https://dir.xiph.org/).

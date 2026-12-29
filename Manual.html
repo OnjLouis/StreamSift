@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.4.32</p>
+<p id="current-version">Version 1.5.0</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -28,6 +28,13 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.5.0</h3>
+<ul>
+<li>Browse subfolders on public file indexes, Dropbox and Google Drive. Go up a level without repeating the search.</li>
+<li>Search the Frequency Directory by station, country, language or frequency. Tune the frequency and mode together, save favourite tunings and see scheduled broadcasts in compatible players.</li>
+<li>Listen on Web-888 receivers. When you switch between personal SDRs, StreamSift carries over your last frequency and mode if the next receiver supports them.</li>
+<li>Search OpenStations alongside other radio directories. StreamSift refreshes Radio Browser in the background on launch when the local copy is more than a day old. If a refresh fails, StreamSift can check stations from the previous catalogue for up to 30 days.</li>
+</ul>
 <h3>1.4.32</h3>
 <ul>
 <li>Browse and tune public UberSDR and compatible PhantomSDR receivers from Radio Receivers.</li>
@@ -322,9 +329,22 @@ dd { margin-bottom: .5rem; }
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your device. If a normal name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Recent successful searches are stored in the User folder beside the app. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address, including any parameters.</p>
 <p>For a TuneIn station page, website search sends the station ID to TuneIn's public service. StreamSift removes recognised location and listener identifiers from addresses found through that service before checking or listing them. Some stream addresses still use provider-specific parameters that may expire.</p>
 <h2 id="fm-receivers">Radio receivers</h2>
+<p>Web-888 joins the receiver list. Like KiwiSDR, it uses an individual listening channel. Some operators limit access or the number of listeners.</p>
+<p>Personal SDRs share the last successfully chosen frequency and mode on this device. Try tuning a Kiwi to 7.1 MHz LSB, then opening a Web-888. If it supports those settings, it starts there too. Unsupported settings leave the saved choice intact. FM-DX is shared, so connecting never retunes it.</p>
+<h3>Browse folders</h3>
+<p>When a public file index, shared Dropbox page or public Google Drive folder lists subfolders, they appear above the tracks. Press <kbd>Ctrl+B</kbd> to focus the folders and Enter to open one. Choose Up one level or press <kbd>Backspace</kbd> from the folder list to return to the previous listing. Refresh to check for changes. Some shared pages only show part of a folder. Google Drive lists audio with an available Download button. You can also paste a public Drive file link. Only the address you entered appears in Recent Searches. Random and playlists use audio entries only.</p>
+<h3>Frequency Directory</h3>
+<p>Press <kbd>Alt+R</kbd> in Tune to open the Frequency Directory. <kbd>F3</kbd> selects the search text and <kbd>Alt+L</kbd> moves to the list. <kbd>F1</kbd> explains the focused control. Search for a name, country, language, mode or frequency in kHz or MHz. Combine words or enter a range such as 7-8. Try <strong>7880 Germany</strong> to find the Pinneberg weather fax. The listing sets 7.8781 MHz USB so you can hear the tones.</p>
+<p>The directory remembers type, sort order, Scheduled now and Favourites only. The search text stays when you reopen the directory during this session. Compatible players can display a scheduled name for the current dial, mode and UTC time. This is a timetable match, not confirmation of reception.</p>
+<p>Use Alt+T for Type, Alt+S for Sort by, Alt+C for Compact view and Enter to tune. Type the first few letters in the frequency list to move to a listing.</p>
+<p>The directory opens on the current frequency when it matches a listing. Receiver country only starts checked for recognised locations and follows you between receivers. Clear it to search worldwide. StreamSift remembers the choice. For relays the country is the transmitter site when known.</p>
+<p>Compact view combines matching listings on the same frequency and mode. Read the details for the individual stations and times, or clear Compact view to show each separately.</p>
+<p>Filter by signal type, scheduled now or favourites. Use the arrows to browse and press Enter to tune without leaving the list. Enable Tune as I browse to tune after a short pause. This choice is remembered across receivers and restarts. Review the details for other frequencies and listening notes. Save favourite frequency and mode pairs separately from favourite receivers. Press Escape to return to Tune.</p>
+<p>Listings use <a href="http://www.eibispace.de/">EiBi</a> schedules and selected amateur frequencies. Times are UTC. The schedule tells you what may be on air. Reception depends on the receiver and local conditions. StreamSift checks onj.me for a signed schedule at most once a day. You can browse the saved listings offline. Listening still needs an internet connection. Your searches, saved frequencies and tuning history stay on your device.</p>
+<h3>Choosing a receiver</h3>
 <p>Choose UberSDR or PhantomSDR in the receiver type filter, or type the name in the search field. Playback uses your own tuning session. UberSDR requires guest access. PhantomSDR needs the receiver’s Kiwi bridge enabled. If an operator has disabled access or all slots are busy, try another receiver.</p>
 <p>Typing in tuner frequency and filter fields replaces the selected value. Listening Options shows Enter for Apply Bandwidth and Escape for Close.</p>
-<p>Press <kbd>Ctrl+M</kbd> to browse FM-DX, KiwiSDR, UberSDR and PhantomSDR together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Enter to play the selected receiver in your media player. After it starts playing, press Enter again to open Tune. <kbd>Ctrl+T</kbd> and <kbd>Shift+Enter</kbd> also work. Press <kbd>Ctrl+D</kbd> to save the receiver to Favourites.</p>
+<p>Press <kbd>Ctrl+M</kbd> to browse FM-DX, KiwiSDR, UberSDR, PhantomSDR and Web-888 together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Enter to play the selected receiver in your media player. After it starts playing, press Enter again to open Tune. <kbd>Ctrl+T</kbd> and <kbd>Shift+Enter</kbd> also work. Press <kbd>Ctrl+D</kbd> to save the receiver to Favourites.</p>
 <p>To use the receiver's web player, highlight the receiver and choose <strong>Open receiver website</strong> or press <kbd>Alt+Enter</kbd>. This opens the page in your default browser and keeps the receiver list open.</p>
 <p>While a tunable receiver is playing, <kbd>Ctrl+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune receiver</strong> or press <kbd>Alt+T</kbd>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
 <p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, SSB, CW and narrowband FM modes. SAS and QAM play both stereo channels. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
@@ -335,6 +355,7 @@ dd { margin-bottom: .5rem; }
 <p><strong>Signal strength</strong> is available in Tune when the receiver reports it. In <strong>More Tuning Options</strong>, <strong>Narrow bandwidth</strong> takes effect immediately. OpenWebRX uses its full filter while a decoder is active. OpenWebRX also offers squelch and any text decoders advertised by the active receiver and compatible with USB or LSB. Use <strong>Apply</strong> for squelch, decoder and tone changes. <strong>Read latest</strong> moves to the newest line. <strong>Pause updates</strong> freezes the display while audio continues.</p>
 <p>Use Up and Down to tune, or type a frequency and press Enter. If the receiver supports it, check <strong>Force mono</strong> to reduce noise on a weak signal. Press <kbd>Alt+U</kbd> to read the tuner status, or reach it at the end of the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <h2 id="credits">Credits and support</h2>
+<p>Selected listings from <a href="https://github.com/niftyopen/OpenStations">OpenStations by niftyopen</a> are adapted for local search under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
 <p>Artwork by Alice Louis</p>
 <p>Thanks to Cory for contributing video discovery.</p>
 <p>Thanks to Jeff Bishop and <a href="https://github.com/Community-Access/quill">QUILL Radio</a> for the TuneIn and Radio Browser contributions.</p>

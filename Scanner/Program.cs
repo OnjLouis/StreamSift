@@ -23,6 +23,12 @@ static string FmStateReply(FmdxLiveState state, bool supportsMono = true)
     return FormattableString.Invariant($"frequency {state.Frequency:0.###}\t{state.StationName}\t{mode}");
 }
 
+if (args is ["--refresh-radio"])
+{
+    await DirectoryDiscovery.PrepareRadioBrowserAsync();
+    return 0;
+}
+
 if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
 {
     try
@@ -64,7 +70,7 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
         {
             if (command == "playing")
             {
-                Console.WriteLine(relay.IsPlaying ? "yes" : "no");
+                Console.WriteLine(relay.IsPlaying ? "yes" : relay.EndReason ?? "no");
                 continue;
             }
             if (!relay.IsPlaying)
@@ -364,7 +370,7 @@ catch (Exception error) when (method is SearchMethod.Directory or SearchMethod.P
 var found = run.Result;
 var output = new Reply(found.Stations.Select(ScannerRow).ToArray(), found.Requests, found.Unreachable, found.LimitReached,
     Argument(run.Method), run.Attempts, run.FailedMethods, found.EntryWasWebsite, found.EntryWasFileIndex,
-    found.PreferListedOrder, found.ListingNotice, found.PodcastShows.ToArray());
+    found.PreferListedOrder, found.ListingNotice, found.PodcastShows.ToArray(), found.Folders.ToArray());
 await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), output, ScannerJson.Default.Reply);
 return 0;
 
@@ -388,7 +394,7 @@ internal sealed record ReceiverListeningReply(int? SignalDbm, bool NarrowBandwid
     public KiwiPassband[]? PresetPassbands { get; init; }
 }
 internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable, bool LimitReached, string Method, int Attempts, int FailedMethods,
-    bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows);
+    bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows, MediaFolder[] Folders);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Reply))]

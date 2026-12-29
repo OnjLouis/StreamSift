@@ -12,6 +12,7 @@ internal sealed partial class MainWindow
         var status = Gtk.Entry.New();
         status.Editable = false;
         Accessibility.SetLabel(status, "Listening status");
+        status.SetTooltipText("Alt+U. Read the latest signal level and receiver messages.");
         void Report(string message, bool announce = true)
         {
             if (lifetime.IsCancellationRequested) return;
@@ -29,6 +30,7 @@ internal sealed partial class MainWindow
         }
 
         var signal = Gtk.Button.NewWithMnemonic("Read _Signal Level");
+        signal.SetTooltipText("Read the latest signal strength.");
         signal.OnClicked += (_, _) => ReadSignal(true);
         dialog.Content.Append(signal);
         var narrow = Gtk.CheckButton.NewWithMnemonic("_Narrow bandwidth");
@@ -62,6 +64,10 @@ internal sealed partial class MainWindow
             low.OnValueChanged += (_, _) => { if (!loading) presets.Selected = 0; };
             high.OnValueChanged += (_, _) => { if (!loading) presets.Selected = 0; };
             var apply = Gtk.Button.NewWithMnemonic("_Apply Bandwidth");
+            presets.SetTooltipText("Fill both cutoffs. Choose Apply Bandwidth to send them.");
+            low.SetTooltipText("Enter the lower offset in hertz from the tuned frequency.");
+            high.SetTooltipText("Enter the upper offset in hertz from the tuned frequency.");
+            apply.SetTooltipText("Send both filter cutoffs without restarting playback.");
             dialog.Content.Append(apply);
             apply.OnClicked += async (_, _) =>
             {
@@ -145,6 +151,10 @@ internal sealed partial class MainWindow
             }
 
             var apply = Gtk.Button.NewWithMnemonic(decoders.Length == 0 ? "_Apply Squelch" : "_Apply Squelch and Decoder");
+            squelch.SetTooltipText("Mute signals below this threshold. Minus 150 dBm keeps squelch open.");
+            tone.SetTooltipText("Choose the audio frequency the decoder follows.");
+            decoder.SetTooltipText("Choose a decoder supported by this mode or Off to stop decoding.");
+            apply.SetTooltipText("Send the squelch and any selected decoder settings.");
             apply.OnClicked += async (_, _) =>
             {
                 if (!IsCurrent()) { Report("Play this receiver to change its listening options."); return; }
@@ -171,12 +181,14 @@ internal sealed partial class MainWindow
             {
                 var transcript = Dialogs.ReadOnlyText("", wrap: true);
                 Accessibility.SetLabel(transcript, "Decoded text");
+                transcript.SetTooltipText("Read or select the receiver’s decoded text.");
                 var scroller = Gtk.ScrolledWindow.New();
                 scroller.SetChild(transcript);
                 scroller.SetSizeRequest(-1, 135);
                 dialog.Content.Append(scroller);
                 var pause = Gtk.CheckButton.NewWithMnemonic("_Pause decoded text updates");
                 Accessibility.SetLabel(pause, "Pause decoded text updates");
+                pause.SetTooltipText("Freeze the displayed text while listening continues.");
                 string text = "";
                 int revision = -1;
                 void ReadTranscript(bool requested)
@@ -201,10 +213,12 @@ internal sealed partial class MainWindow
                 }
 
                 var latest = Gtk.Button.NewWithMnemonic("Read _Latest");
+                latest.SetTooltipText("Read the latest decoded message.");
                 latest.OnClicked += (_, _) => ReadTranscript(true);
                 dialog.Content.Append(latest);
                 dialog.Content.Append(pause);
                 var copy = Gtk.Button.NewWithMnemonic("Cop_y Decoded Text");
+                copy.SetTooltipText("Copy decoded text to the clipboard.");
                 copy.OnClicked += (_, _) =>
                 {
                     if (text.Length == 0) Report("No decoded text yet.");

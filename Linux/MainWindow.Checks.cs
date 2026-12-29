@@ -12,6 +12,16 @@ internal sealed partial class MainWindow
             !IsEnabled("copy") && !IsEnabled("toggle-favourite") && !IsEnabled("clear-history") && IsEnabled("find"),
             "An empty window offers only search commands.");
         Check(StatusText == "Ready.", "Status starts at Ready.");
+        var sample = new ModalDialog<bool>(Window, "Receiver test");
+        var close = sample.AddButton("_Close", () => sample.Finish(false));
+        Check(close.GetTooltipText()?.Contains("Escape") == true, "Dialog buttons describe how to close with the keyboard.");
+        var listForHelp = Gtk.ListBox.New();
+        listForHelp.SetTooltipText("Receiver list help");
+        var rowForHelp = Dialogs.TextRow("A receiver");
+        listForHelp.Append(rowForHelp);
+        sample.Content.Append(listForHelp);
+        Check(ModalDialog<bool>.HelpFor(rowForHelp) == "Receiver list help", "F1 on a list row reaches its parent control.");
+        sample.Window.Destroy();
         Check(IsEnabled("browse-genres") && browseGenres.Sensitive && RadioGenres.Names.Count >= 150 &&
             RadioGenres.Names.Contains("Afrobeats") && RadioGenres.Names.Contains("Drum and Bass"),
             "The window offers genre discovery from the shared catalogue.");

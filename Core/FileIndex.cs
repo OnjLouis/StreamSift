@@ -5,6 +5,7 @@ namespace StreamSift;
 
 internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, bool PreferListedOrder = false, string? Notice = null)
 {
+    internal IReadOnlyList<MediaFolder> Folders { get; init; } = [];
     internal const int TrackLimit = 512;
     private const int MinimumLinkedMedia = 24, LinkedMediaLimit = 1024;
     private const long Kibibyte = 1024, Mebibyte = Kibibyte * Kibibyte, Gibibyte = Mebibyte * Kibibyte, Tebibyte = Gibibyte * Kibibyte;
@@ -17,9 +18,13 @@ internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, 
         if (!folder.EndsWith('/')) return null;
         var heading = "Index of " + Uri.UnescapeDataString(folder).TrimEnd('/');
         if (document.Title?.Trim().TrimEnd('/') != heading ||
-            document.QuerySelector("h1")?.TextContent.Trim().TrimEnd('/') != heading) return null;
+            document.QuerySelector("h1")?.TextContent.Trim().TrimEnd('/') != heading &&
+            (document.QuerySelector("table th a[href^='?C=N;']") == null ||
+             document.QuerySelector("table th a[href^='?C=M;']") == null)) return null;
 
         var tracks = new List<Station>();
+        var folders = new List<MediaFolder>();
+        bool truncated = false;
         var seen = new HashSet<Uri>();
         var columnsByTable = new Dictionary<IElement, (int Date, int Size)>();
         foreach (var link in document.QuerySelectorAll("a[href]"))
@@ -31,12 +36,19 @@ internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, 
                 !SameOrigin(page, address) || !address.AbsolutePath.StartsWith(folder, StringComparison.Ordinal) ||
                 address.Segments.Length != page.Segments.Length + 1) continue;
 
+            if (address.AbsolutePath.EndsWith('/'))
+            {
+                var child = Uri.UnescapeDataString(address.Segments[^1][..^1]);
+                if (folders.Count < TrackLimit && MediaFolder.ValidName(child) && seen.Add(address))
+                    folders.Add(new(child, address));
+                continue;
+            }
             var file = Uri.UnescapeDataString(address.Segments[^1]);
             if (file.Contains('/') || file.Contains('\\') || file.Any(char.IsControl)) continue;
             var extension = Path.GetExtension(file);
             var format = AudioFormat(file);
             if (format == null || !seen.Add(address)) continue;
-            if (tracks.Count == TrackLimit) return new(tracks, true);
+            if (tracks.Count == TrackLimit) { truncated = true; continue; }
             var name = Extraction.Label(file[..^extension.Length]) ?? file;
             var track = new Station(name, address, format, null, page, false, IsTrack: true);
             if (link.Closest("tr") is IElement row && row.Closest("table") is IElement table)
@@ -53,7 +65,10 @@ internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, 
             }
             tracks.Add(track);
         }
-        return new(tracks, false);
+        var parent = new Uri(page, "../");
+        bool canGoUp = parent.AbsolutePath != "/" && document.QuerySelectorAll("a[href]").Any(link =>
+            PublicNetwork.TryUrl(link.GetAttribute("href") ?? "", page, out var target) && target == parent);
+        return new(tracks, truncated) { Folders = MediaFolder.Sorted(folders, canGoUp ? parent : null) };
     }
 
     internal static string? AudioFormat(string path) => Path.GetExtension(path).ToLowerInvariant() switch
@@ -135,7 +150,7 @@ internal sealed record FileIndex(IReadOnlyList<Station> Tracks, bool Truncated, 
             Array.FindIndex(names, name => name is "SIZE" or "FILE SIZE"));
     }
 
-    private static (long Bytes, string Label)? FileSize(string text)
+    internal static (long Bytes, string Label)? FileSize(string text)
     {
         text = text.Trim();
         int end = 0;

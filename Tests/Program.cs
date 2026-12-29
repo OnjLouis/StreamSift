@@ -5,6 +5,38 @@ using System.IO.Compression;
 using System.Text;
 using StreamSift;
 
+if (args is ["--folders"])
+{
+    using var client = PublicNetwork.CreateClient();
+    var scanner = new SearchSequence(client);
+    string? query = Console.ReadLine();
+    while (query != null)
+    {
+        var result = (await scanner.FindAsync(query, SearchMethod.Passive, true, CancellationToken.None)).Result;
+        Console.WriteLine($"{result.Folders.Count} folder actions, {result.Stations.Count} tracks, limited={result.LimitReached}, {result.ListingNotice}");
+        var choice = Console.ReadLine();
+        query = result.Folders.FirstOrDefault(f => f.Name == choice)?.Url.AbsoluteUri;
+    }
+    return;
+}
+
+if (args is ["--schedule", var manifestPath, var schedulePath])
+{
+    string signedIndex = File.ReadAllText(manifestPath);
+    byte[] payload = File.ReadAllBytes(schedulePath);
+    if (ScheduleUpdates.Validate(signedIndex, payload) == 0 ||
+        ScheduleUpdates.Validate(signedIndex.Replace("StreamSift-1 2", "StreamSift-1 3"), payload) != 0)
+        throw new InvalidDataException("Directory signature failure.");
+    payload[^1] ^= 1;
+    if (ScheduleUpdates.Validate(signedIndex, payload) != 0 ||
+        FrequencyDirectory.Find(1, 30, ["USB"], "7.880000 Germany", 0, 0, false, false).Length == 0)
+        throw new InvalidDataException("Damaged update or offline lookup failure.");
+    if (!FrequencyDirectory.Find(1, 30, ["AM"], "3955 KBS", 0, 0, false, false).Any(row => row.Country == "United Kingdom"))
+        throw new InvalidDataException("The UK relay of KBS must be listed under its transmitter country.");
+    Console.WriteLine("Signed schedule, changed revision, damaged data and offline lookup passed.");
+    return;
+}
+
 if (args.Length >= 3 && args[0] == "--directory-live")
 {
     using var directoryClient = PublicNetwork.CreateClient();
@@ -618,6 +650,41 @@ Require(indexed.Stations.Count == 33 && indexed.Stations.All(row => row.IsTrack 
         [("#Welcome Home", "MP3"), ("Piano", "M4A"), ("Field Notes", "FLAC")]) &&
     handler.Seen.Skip(indexBefore).SequenceEqual([fileIndex.TrimEnd('/'), fileIndex]) && !indexed.LimitReached,
     "List only direct child audio from a public media index, in index order, without fetching the files.");
+var trail = new FolderTrail();
+var childFolder = new MediaFolder("Example", new Uri("https://example.org/media/Example/"));
+var parentListing = new SearchResult([], 1, 0, false) { Folders = [childFolder] };
+trail.Remember(parentListing);
+trail.Open(childFolder);
+Require(trail.Begin(true, false) == null, "Entering a new subfolder reads its listing.");
+Require(trail.Remember(new SearchResult([], 1, 0, false)) is [{ Up: true }],
+    "Even an empty child without a directory heading keeps the cached route back.");
+trail.Open(new MediaFolder("Up one level", new Uri("https://example.org/media/"), true));
+Require(trail.Begin(true, false) == parentListing && trail.ReturnTo == childFolder.Url &&
+    trail.Begin(false, true) == null, "Going up restores the cached listing and child while refresh requests new data.");
+
+var filterTest = Directory.CreateTempSubdirectory("frequency-filters-").FullName;
+try
+{
+    int broadcastType = Array.IndexOf(FrequencyDirectory.Categories, "Broadcast");
+    Require(broadcastType > 0 && FrequencyDirectory.SaveFilters(broadcastType, 2, true, false, filterTest)
+        && FrequencyDirectory.ReadFilters(filterTest) == (broadcastType, 2, true, false),
+        "Reopening the directory restores Broadcast, country order and Scheduled now");
+    File.WriteAllLines(Path.Combine(filterTest, "FrequencyFilters.txt"), ["Removed type", "Unknown order", "0", "1"]);
+    Require(FrequencyDirectory.ReadFilters(filterTest) == (0, 0, false, true),
+        "Obsolete schedule categories fall back safely without losing other filters");
+}
+finally
+{
+    File.Delete(Path.Combine(filterTest, "FrequencyFilters.txt"));
+    Directory.Delete(filterTest);
+}
+Require(indexed.Folders.Any(folder => folder.Name == "sub" && folder.Url.AbsoluteUri == fileIndex + "sub/"),
+    "Expose direct child folders separately from playback without crawling them.");
+var midnight = new DateTimeOffset(2026, 12, 29, 0, 0, 0, TimeSpan.Zero);
+var scheduled = FrequencyDirectory.ScheduledTitle(0.04m, "CW", midnight);
+Require(scheduled?.Contains("JJY") == true && FrequencyDirectory.ScheduledTitle(0.04m, "USB", midnight) == null &&
+    FrequencyDirectory.ScheduledTitle(0.04m, "CW", midnight.AddYears(1)) == null,
+    "Only identify active schedules for the tuned dial and mode.");
 Require(indexed.EntryWasFileIndex && indexed.EntryWasWebsite, "Remember the public index and identify its track results.");
 Require(indexed.Stations[0] is { FileSizeBytes: 646144, FileSizeLabel: "631 KiB" } &&
     indexed.Stations[0].DateModified == new DateTime(2020, 10, 15, 11, 42, 0) &&
@@ -644,6 +711,56 @@ handler.Text("https://files.example/empty/", "<title>Index of /empty</title><h1>
 var emptyIndex = await new SearchSequence(fixtureClient).FindAsync("https://files.example/empty/", SearchMethod.Passive, true, CancellationToken.None);
 Require(emptyIndex.Result.EntryWasFileIndex && emptyIndex.Result.Stations.Count == 0 && emptyIndex.Attempts == 1,
     "An index with no supported files reports an empty track listing without other search methods.");
+
+handler.Text("https://files.example/media/Multitracks/", """
+    <title>Index of /media/Multitracks</title><pre>Information about these recordings</pre>
+    <table><tr><th><a href="?C=N;O=D">Name</a></th><th><a href="?C=M;O=A">Modified</a></th></tr>
+    <tr><td><a href="/media/">Parent Directory</a></td></tr>
+    <tr><td><a href="Hardware/">Hardware/</a></td></tr></table>
+    """);
+var customIndex = await engine.FindAsync(new Uri("https://files.example/media/Multitracks/"), CancellationToken.None);
+Require(customIndex.EntryWasFileIndex && customIndex.Folders.Count == 2 && customIndex.Folders[0].Up &&
+    customIndex.Folders[1].Name == "Hardware", "Apache folder listings with a custom introduction retain their parent and children.");
+
+const string driveRoot = "https://drive.google.com/drive/folders/root_123456789012345?usp=sharing";
+const string driveView = "https://drive.google.com/file/d/track_12345678901234/view";
+const string driveFile = "https://drive.usercontent.google.com/uc?id=track_12345678901234&export=download";
+handler.Text(driveRoot, """
+    <table aria-rowcount="6">
+    <tr data-target="doc" data-id="child_12345678901234"><td><div aria-label="Effects Shared folder"><strong>Effects</strong></div></td></tr>
+    <tr data-target="doc" data-id="track_12345678901234"><td><strong>Wind &amp; Rain.wav</strong><button aria-label="Download"></button></td></tr>
+    <tr data-target="doc" data-id="locked_1234567890123"><td><strong>Locked.mp3</strong><button disabled aria-label="Download"></button></td></tr>
+    <tr data-target="doc" data-id="hidden_1234567890123"><td><strong>Hidden.mp3</strong></td></tr>
+    <tr data-target="doc" data-id="../bad?other=0123456"><td><strong>Invalid.wav</strong><button aria-label="Download"></button></td></tr>
+    </table>
+    """);
+int beforeDrive = handler.Seen.Count;
+var driveResult = await new SearchSequence(fixtureClient).FindAsync(driveRoot, SearchMethod.Passive, true, CancellationToken.None);
+Require(driveResult.Result.Folders is [{ Name: "Effects" }] &&
+    driveResult.Result.Folders[0].Url.AbsoluteUri == "https://drive.google.com/drive/folders/child_12345678901234" &&
+    driveResult.Result.Stations is [{ Name: "Wind & Rain", IsTrack: true, Format: "WAV" }] &&
+    driveResult.Result.Stations[0].Url.AbsoluteUri == driveFile && driveResult.Result.LimitReached &&
+    handler.Seen.Skip(beforeDrive).SequenceEqual([driveRoot]), "Drive exposes public downloadable audio and folders without fetching children.");
+var driveTrail = new FolderTrail();
+driveTrail.Remember(driveResult.Result);
+driveTrail.Open(driveResult.Result.Folders[0]);
+driveTrail.Begin(true, false);
+Require(driveTrail.Remember(new SearchResult([], 1, 0, false)) is [{ Up: true } up] &&
+    up.Url.AbsoluteUri == driveRoot, "Drive Up must restore the actual parent ID, not truncate the child URL.");
+handler.Text(driveView, """
+    <meta property="og:title" content="Steps.wav"><script>var link="https://drive.usercontent.google.com/uc?id\u003dtrack_12345678901234\u0026export\u003ddownload";</script>
+    """);
+var driveSingle = await engine.FindAsync(new Uri(driveView), CancellationToken.None);
+Require(driveSingle.Stations is [{ Name: "Steps", IsTrack: true }] && driveSingle.Stations[0].Url.AbsoluteUri == driveFile,
+    "Use only a matching public Drive file link from the viewer.");
+handler.Text(driveView, """<meta property="og:title" content="Private.wav"><a href="https://elsewhere.example/leak.mp3">Download</a>""");
+var driveLocked = await new SearchSequence(fixtureClient).FindAsync(driveView, SearchMethod.Passive, true, CancellationToken.None);
+Require(driveLocked.Attempts == 1 && driveLocked.Result.Stations.Count == 0 && driveLocked.Result.ListingNotice != null &&
+    handler.Seen.Count == beforeDrive + 3, "Drive viewer with no public file stops without probing a fallback.");
+handler.Redirect(driveRoot, "https://accounts.google.com/signin");
+var driveLogin = await engine.FindAsync(new Uri(driveRoot), CancellationToken.None);
+Require(driveLogin.EntryWasFileIndex && driveLogin.Stations.Count == 0 && handler.Seen.Count == beforeDrive + 4,
+    "Do not follow sign-in redirects from Drive.");
 
 const string mediaListing = "https://files.example/catalogue.html";
 handler.Text(mediaListing, "<title>Music and videos</title>" +
@@ -1168,11 +1285,16 @@ try
             return Task.FromResult<IReadOnlyList<string?>>([]);
         }
     };
+    int beforeWarmup = handler.Seen.Count;
+    await lookup.WarmRadioBrowserAsync(CancellationToken.None);
+    await lookup.WarmRadioBrowserAsync(CancellationToken.None);
+    Require(handler.Seen.Skip(beforeWarmup).SequenceEqual([directoryApi]),
+        "Startup downloads only the public directory once, without probing or playing any stations.");
     int beforeDirectory = handler.Seen.Count;
     var listed = await lookup.FindAsync(new Uri(directoryHome), CancellationToken.None);
     Require(listed.Stations is [{ Name: "Named local news", Format: "MP3" }] &&
         listed.Stations[0].Url.AbsolutePath == "/main-mount" &&
-        handler.Seen.Skip(beforeDirectory).SequenceEqual(new[] {directoryApi,
+        handler.Seen.Skip(beforeDirectory).SequenceEqual(new[] {
             "https://radio.example/main-mount", "https://radio.example/current-edge"}),
         "Directory mode must confirm the exact host and channel, preserve the name and retain the playable redirect.");
     int beforeCached = handler.Seen.Count;
@@ -1436,19 +1558,65 @@ try
         "Recognize a podcast title with ordinary punctuation without turning a private address into a name search.");
 
     var xiphCache = Path.Combine(directoryCache.FullName, "xiph-v2.json.gz");
+    const string soma = "https://ice1.somafm.com/spacestation-128-mp3";
+    handler.Audio(soma, mp3);
+    int beforeOpenStations = handler.Seen.Count;
+    var curated = await lookup.FindByNameAsync("Space Station Soma", CancellationToken.None);
+    Require(curated.Stations is [{ Name: "Space Station Soma" }] &&
+        curated.Stations[0].FoundOn.AbsoluteUri == "https://github.com/niftyopen/OpenStations" &&
+        handler.Seen.Skip(beforeOpenStations).SequenceEqual([soma]),
+        "OpenStations is searched locally and still requires a verified stream.");
+    var publicRef = FavouritePlaylist.Parse("https://edge.iono.fm/xice/362_medium.aac?ref=https%3A%2F%2Fwww.pretoriafm.co.za%2F"u8);
+    Require(publicRef.Stations.Length == 1 &&
+        FavouritePlaylist.Parse("https://edge.iono.fm/live?ref=https%3A%2F%2Fexample.org%2F%3Ftoken%3Dsecret"u8).Stations.Length == 0 &&
+        FavouritePlaylist.Parse("https://edge.iono.fm/live?ref=https%3A%2F%2Flocalhost%2F"u8).Stations.Length == 0 &&
+        FavouritePlaylist.Parse("https://edge.iono.fm/live?ref=token"u8).Stations.Length == 0,
+        "A public site origin can identify a radio stream, but ref must not become an arbitrary token field.");
     var previousXiph = File.ReadAllBytes(xiphCache);
+    File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));
+    handler.Text(xiphExport, "<directory></directory>", "application/xml");
+    var emptyRefresh = await lookup.FindByNameAsync("Xiph only radio", CancellationToken.None);
+    Require(emptyRefresh.Stations is [{ Name: "Xiph only radio" }] &&
+        File.ReadAllBytes(xiphCache).SequenceEqual(previousXiph),
+        "An empty directory refresh must not erase working stations from the last complete catalogue.");
+    var stationCache = Path.Combine(directoryCache.FullName, "radio-browser-v1.json.gz");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow.AddDays(-2));
+    handler.Fail(directoryApi, HttpStatusCode.ServiceUnavailable);
+    handler.Fail(new UriBuilder(directoryApi) { Host = "de2.api.radio-browser.info" }.Uri.AbsoluteUri, HttpStatusCode.BadGateway);
+    int beforeOutage = handler.Seen.Count;
+    var outage = await lookup.FindByNameAsync("Named local news", CancellationToken.None);
+    Require(outage.Stations is [{ Name: "Named local news" }] &&
+        handler.Seen.Skip(beforeOutage).Contains("https://radio.example/main-mount") &&
+        File.GetLastWriteTimeUtc(stationCache) < DateTime.UtcNow.AddDays(-1),
+        "Recheck a previously listed stream during a directory outage without marking the old catalogue fresh.");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow.AddDays(-60));
+    var tooOld = await lookup.FindByNameAsync("Named local news", CancellationToken.None);
+    Require(tooOld.Stations.Count == 0, "An obsolete directory must not be reused indefinitely.");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow);
+
     File.SetLastWriteTimeUtc(xiphCache, DateTime.UtcNow.AddDays(-2));
     handler.Text(xiphExport, """
         <!DOCTYPE directory SYSTEM "https://dir.xiph.org/never-fetch.dtd"><directory/>
         """, "application/xml");
     int beforeInvalidXiph = handler.Seen.Count;
     var invalidXiph = await lookup.FindByNameAsync("Xiph only radio", CancellationToken.None);
-    Require(invalidXiph.Stations.Count == 0 && invalidXiph.Unreachable == 1 &&
-        handler.Seen.Skip(beforeInvalidXiph).SequenceEqual([xiphExport]) &&
+    Require(invalidXiph.Stations is [{ Name: "Xiph only radio" }] &&
+        handler.Seen.Skip(beforeInvalidXiph).SequenceEqual([xiphExport, xiphMount]) &&
         File.ReadAllBytes(xiphCache).SequenceEqual(previousXiph),
-        "Reject external XML declarations and preserve the last valid public catalogue.");
+        "Reject external XML declarations, preserve the last valid catalogue and verify only its cached match.");
 
     // Files from the released version may predate the new writer-side validation.
+    handler.Text(directoryApi, """
+        [{"homepage":"https://news.example/","name":"Matched before timeout","url":"https://radio.example/other-live"},
+         {"homepage":"https://news.example/","name":"Matched before timeout","url":"http://127.0.0.1/private"},
+        """ + new string(' ', 50000), "application/json");
+    File.SetLastWriteTimeUtc(stationCache, DateTime.UtcNow.AddDays(-60));
+    var beforeCutoff = File.ReadAllBytes(stationCache);
+    var interrupted = await lookup.FindByNameAsync("Matched before timeout", CancellationToken.None);
+    Require(interrupted.Stations is [{ Name: "Matched before timeout" }] &&
+        File.ReadAllBytes(stationCache).SequenceEqual(beforeCutoff),
+        "A truncated catalogue can still verify complete public matches without replacing the saved catalogue.");
+
     var oldCachePath = Path.Combine(directoryCache.FullName, "radio-browser-v1.json.gz");
     using (var file = File.Create(oldCachePath))
     using (var zip = new GZipStream(file, CompressionMode.Compress))

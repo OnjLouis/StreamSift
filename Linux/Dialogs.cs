@@ -9,6 +9,9 @@ internal sealed class ModalDialog<T>
     internal Gtk.Window Window { get; }
     internal Gtk.Box Content { get; }
     internal Gtk.Box Buttons { get; }
+    internal Action? OpenManual { get; set; }
+    internal bool IsHelp { get; set; }
+    internal string? HelpTitle { get; set; }
 
     internal ModalDialog(Gtk.Window owner, string title, int width = 460)
     {
@@ -30,6 +33,17 @@ internal sealed class ModalDialog<T>
         footer.Append(Buttons);
         outer.Append(footer);
         Window.SetChild(outer);
+        var help = Gtk.EventControllerKey.New();
+        help.SetPropagationPhase(Gtk.PropagationPhase.Capture);
+        help.OnKeyPressed += (sender, args) =>
+        {
+            if (args.Keyval != Gdk.Constants.KEY_F1 ||
+                (args.State & (Gdk.ModifierType.ControlMask | Gdk.ModifierType.AltMask | Gdk.ModifierType.ShiftMask)) != 0)
+                return false;
+            if (!IsHelp) _ = ShowHelpAsync(title);
+            return true;
+        };
+        Window.AddController(help);
         var keys = Gtk.EventControllerKey.New();
         keys.OnKeyPressed += (_, args) =>
         {
@@ -45,9 +59,56 @@ internal sealed class ModalDialog<T>
         };
     }
 
-    internal Gtk.Button AddButton(string mnemonic, Action click, bool isDefault = false)
+    // Entries, lists and drop-downs delegate focus to child widgets.
+    internal static string? HelpFor(Gtk.Widget? widget)
+    {
+        for (var current = widget; current != null; current = current.GetParent())
+            if (current.GetTooltipText() is { Length: > 0 } hint) return hint;
+        return null;
+    }
+
+    private async Task ShowHelpAsync(string title)
+    {
+        var focused = Window.GetFocus();
+        string hint = HelpFor(focused) ?? "Tab moves through the controls. Escape closes this window.";
+        await Dialogs.TextAsync(Window, HelpTitle ?? title + " help", hint, manual: OpenManual, isHelp: true);
+        if (Window.Visible && focused?.GetRoot() == Window) focused.GrabFocus();
+    }
+
+    internal Gtk.Button AddButton(string mnemonic, Action click, bool isDefault = false, string? hint = null)
     {
         var button = Gtk.Button.NewWithMnemonic(mnemonic);
+        button.SetTooltipText(hint ?? mnemonic switch
+        {
+            "_Close" => "Escape. Close this window and return to the previous control.",
+            "_Cancel" => "Escape. Return without applying pending changes.",
+            "_Delete" => "Delete this playlist and its entries. Copies in other playlists stay.",
+            "_Remove" => "Remove the selected entries from this list.",
+            "_Later" => "Escape. Postpone the update.",
+            "_Install Update" => "Install the verified update and reopen StreamSift.",
+            "Open _releases" => "Open the release history in your browser.",
+            "Andre's software c_atalogue" => "Open the software catalogue in your browser.",
+            "_OK" => "Enter. Save preferences and close.",
+            "_Apply" => "Enter. Apply the selected filters and sort order.",
+            "_Find" => "Enter. Find matching text in the results.",
+            "_Open" => "Enter. Show episodes of the selected podcast.",
+            "_Search" => "Enter. Find stations in the selected genre.",
+            "Radio _Receivers" => "Browse public receivers instead of genres.",
+            "Open _manual" => "Open the StreamSift manual.",
+            "_Play" => "Enter. Play the selected receiver.",
+            "Play _Random" => "Play a random receiver from the filtered list.",
+            "Add to Fa_vourites" => "Ctrl+D. Save the selected receiver in Favourites.",
+            "Open receiver _website" => "Alt+Enter. Open the selected receiver in your browser.",
+            "Filter and _Sort" => "Filter receivers by type, country or tuning access and choose their order.",
+            "Check _Tuning Access" => "Check which matching receivers allow guest tuning.",
+            "Frequency di_rectory" => "Browse schedules and tune by frequency and mode.",
+            "_Listening Options" => "Adjust reception and read the signal level.",
+            "Read _Signal Level" => "Read the latest signal strength.",
+            "_Favourite" => "Save or remove the selected frequency and mode on this device.",
+            "_Previous" => "Show the previous page of frequencies.",
+            "Ne_xt" => "Show the next page of frequencies.",
+            _ => $"Choose {mnemonic.Replace("_", "")} in this dialog."
+        });
         button.OnClicked += (_, _) => click();
         Buttons.Append(button);
         if (isDefault) Window.SetDefaultWidget(button);
@@ -111,11 +172,13 @@ internal static class Dialogs
     /// <summary>Shows read-only text. Returns true when the primary action is chosen.</summary>
     internal static async Task<bool> TextAsync(Gtk.Window owner, string title, string body, bool wrap = true,
         string? primaryAction = null, (string Caption, Action Run)? link = null, Action? manual = null, bool review = false,
-        string cancelAction = "_Cancel", bool cancelByDefault = false)
+        string cancelAction = "_Cancel", bool cancelByDefault = false, bool isHelp = false)
     {
         var dialog = new ModalDialog<bool?>(owner, title, 560);
         var text = ReadOnlyText(body, wrap);
-        text.SetTooltipText(review ? "Read-only. Escape closes." : null);
+        dialog.IsHelp = isHelp;
+        if (review) dialog.HelpTitle = ReviewHelpTitle;
+        text.SetTooltipText(review ? ContextGuide.ReviewText : "Read or copy the text. Escape closes.");
         var scroller = Gtk.ScrolledWindow.New();
         scroller.SetChild(text);
         scroller.SetSizeRequest(-1, 220);
@@ -126,15 +189,7 @@ internal static class Dialogs
         if (manual != null) dialog.AddButton("Open _manual", manual);
         dialog.AddButton(primaryAction == null ? "_Close" : cancelAction, () => dialog.Finish(false),
             isDefault: primaryAction == null || cancelByDefault);
-        var help = Gtk.EventControllerKey.New();
-        help.OnKeyPressed += (sender, args) =>
-        {
-            if (args.Keyval != Gdk.Constants.KEY_F1) return false;
-            _ = TextAsync(dialog.Window, review ? ReviewHelpTitle : title + " help", review ? ContextGuide.ReviewText :
-                "Arrow keys read through the text. Escape closes this window.");
-            return true;
-        };
-        dialog.Window.AddController(help);
+
         return await dialog.ShowAsync(text) == true;
     }
 
@@ -157,6 +212,8 @@ internal static class Dialogs
         grid.Attach(format, 1, 0, 1, 1);
         grid.Attach(ModalDialog<ResultView?>.Caption("Sort _by:", sort), 0, 1, 1, 1);
         grid.Attach(sort, 1, 1, 1, 1);
+        format.SetTooltipText("Limit results to one format. All formats removes the filter.");
+        sort.SetTooltipText("Choose how to order matching results. Missing values appear last.");
         format.Hexpand = sort.Hexpand = true;
         dialog.Content.Append(grid);
         dialog.AddButton("_Apply", () => dialog.Finish(new ResultView(
@@ -170,6 +227,7 @@ internal static class Dialogs
     {
         var dialog = new ModalDialog<string?>(owner, "Find in results");
         var field = Gtk.Entry.New();
+        field.SetTooltipText("Find visible results by name, format or address.");
         field.SetText(current);
         field.ActivatesDefault = true;
         field.Hexpand = true;
@@ -193,9 +251,10 @@ internal static class Dialogs
 
     internal static Task<(string? Genre, bool BrowseReceivers)?> BrowseGenresAsync(Gtk.Window owner, Action openManual)
     {
-        const string hint = "Type to narrow the list, then Tab to Genres and use the arrow keys. Enter searches for live radio in the selected genre. Escape closes the picker.";
+        const string hint = "Type to filter genres. Tab enters the list.";
         var dialog = new ModalDialog<(string?, bool)?>(owner, "Browse Genres", 480);
         var filter = Gtk.Entry.New();
+        filter.SetTooltipText(hint);
         filter.ActivatesDefault = true;
         var list = Gtk.ListBox.New();
         list.SelectionMode = Gtk.SelectionMode.Browse;
@@ -205,6 +264,7 @@ internal static class Dialogs
         scroller.Vexpand = true;
         dialog.Content.Append(ModalDialog<(string?, bool)?>.Caption("_Filter genres:", filter));
         dialog.Content.Append(filter);
+        list.SetTooltipText("Arrows choose a genre. Enter searches for live radio.");
         dialog.Content.Append(ModalDialog<(string?, bool)?>.Caption("_Genres:", list));
         dialog.Content.Append(scroller);
         string[] matches = [];
@@ -232,23 +292,20 @@ internal static class Dialogs
         Filter();
         filter.OnChanged += (_, _) => Filter();
         dialog.AddButton("_Cancel", () => dialog.Finish(null));
-        var keys = Gtk.EventControllerKey.New();
-        keys.OnKeyPressed += (sender, args) =>
-        {
-            if (args.Keyval != Gdk.Constants.KEY_F1) return false;
-            _ = TextAsync(dialog.Window, "Genre help", hint, manual: openManual);
-            return true;
-        };
-        dialog.Window.AddController(keys);
+        dialog.OpenManual = openManual;
         return dialog.ShowAsync(filter);
     }
 
-    internal static Task<PodcastShow?> PodcastAsync(Gtk.Window owner, IReadOnlyList<PodcastShow> shows, PodcastShow? current)
+    internal static Task<PodcastShow?> PodcastAsync(Gtk.Window owner, IReadOnlyList<PodcastShow> shows, PodcastShow? current) =>
+        PickItem(owner, "Choose a podcast", "_Podcast shows:", shows, current, ShowLabel);
+
+    private static Task<T?> PickItem<T>(Gtk.Window owner, string title, string caption,
+        IReadOnlyList<T> shows, T? current, Func<T, string> label) where T : class
     {
-        var dialog = new ModalDialog<PodcastShow?>(owner, "Choose a podcast", 520);
+        var dialog = new ModalDialog<T?>(owner, title, 520);
         var list = Gtk.ListBox.New();
         list.SelectionMode = Gtk.SelectionMode.Browse;
-        foreach (var show in shows) list.Append(TextRow(ShowLabel(show)));
+        foreach (var show in shows) list.Append(TextRow(label(show)));
         int index = current == null ? 0 : Math.Max(0, shows.ToList().IndexOf(current));
         var selectedRow = list.GetRowAtIndex(index);
         if (selectedRow != null) list.SelectRow(selectedRow);
@@ -256,9 +313,10 @@ internal static class Dialogs
         scroller.SetChild(list);
         scroller.SetSizeRequest(-1, 260);
         scroller.Vexpand = true;
-        dialog.Content.Append(ModalDialog<PodcastShow?>.Caption("_Podcast shows:", list));
+        list.SetTooltipText("Choose a podcast with the arrows. Enter opens its episodes.");
+        dialog.Content.Append(ModalDialog<T?>.Caption(caption, list));
         dialog.Content.Append(scroller);
-        PodcastShow? Chosen() => list.GetSelectedRow() is { } row && row.GetIndex() is var i && i >= 0 && i < shows.Count ? shows[i] : null;
+        T? Chosen() => list.GetSelectedRow() is { } row && row.GetIndex() is var i && i >= 0 && i < shows.Count ? shows[i] : null;
         list.OnRowActivated += (_, _) => { if (Chosen() is { } show) dialog.Finish(show); };
         dialog.AddButton("_Open", () => { if (Chosen() is { } show) dialog.Finish(show); }, isDefault: true);
         dialog.AddButton("_Cancel", () => dialog.Finish(null));
@@ -276,7 +334,7 @@ internal static class Dialogs
         closeToTray.SetTooltipText("Keep receiver playback connected when you close the window. StreamSift minimises if there is no system tray. Use File, Quit to exit.");
         var theme = Gtk.DropDown.NewFromStrings(["System", "Light", "Dark"]);
         theme.Selected = (uint)current.Theme;
-        theme.SetTooltipText("Changes apply when StreamSift reopens.");
+        theme.SetTooltipText("Choose System, Light or Dark. Reopen StreamSift to apply.");
         var choices = Enum.GetValues<PlayerChoice>();
         var player = Gtk.DropDown.NewFromStrings(choices.Select(Players.DisplayName).ToArray());
         player.Selected = (uint)Array.IndexOf(choices, current.MediaPlayer);
@@ -333,6 +391,14 @@ internal static class Dialogs
         updates.Append(check);
         updates.Append(silent);
         tabs.AppendPage(updates, Gtk.Label.New("Updates"));
+        tabs.SetTooltipText("Left and Right switch pages. Tab enters the selected page.");
+        sounds.SetTooltipText("Play sounds while searching and when the search finishes.");
+        player.SetTooltipText("Choose the player that opens a result on Enter.");
+        customPath.SetTooltipText("Enter the path to the custom player executable.");
+        choosePlayer.SetTooltipText("Browse for a custom player executable.");
+        folder.SetTooltipText("Read the current folder for playlists and favourites.");
+        check.SetTooltipText("Check at startup. Shift+F1 checks now.");
+        silent.SetTooltipText("Install verified updates without prompting after a startup check.");
         dialog.Content.Append(tabs);
         dialog.Content.Append(error);
         void UpdateCustom() => customPath.Sensitive = choosePlayer.Sensitive = choices[player.Selected] == PlayerChoice.Custom;

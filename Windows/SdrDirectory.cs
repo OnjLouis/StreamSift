@@ -4,7 +4,8 @@ namespace StreamSift;
 
 internal sealed class SdrDirectory(string provider, Uri endpoint)
 {
-    internal const string Uber = "UberSDR", Phantom = "PhantomSDR";
+    internal const string Uber = "UberSDR", Phantom = "PhantomSDR", Web888 = "Web-888";
+    internal static readonly SdrDirectory Web888Directory = new(Web888, new("https://www.rx-888.com/api/devices"));
     internal static readonly SdrDirectory UberDirectory = new(Uber, new("https://instances.ubersdr.org/api/instances"));
     internal static readonly SdrDirectory PhantomDirectory = new(Phantom, new("https://sdr-list.xyz/api/v1/receivers"));
     private sealed record Snapshot(FmdxReceiver[] Rows, DateTimeOffset Expiry);
@@ -28,6 +29,26 @@ internal sealed class SdrDirectory(string provider, Uri endpoint)
     {
         using var json = JsonDocument.Parse(data);
         var rows = json.RootElement;
+        if (provider == Web888)
+        {
+            if (rows.ValueKind != JsonValueKind.Object || !rows.TryGetProperty("devices", out rows) ||
+                rows.ValueKind != JsonValueKind.Array) throw new InvalidDataException("Unexpected Web-888 directory.");
+            var listed = new Dictionary<Uri, FmdxReceiver>();
+            foreach (var device in rows.EnumerateArray().Take(2048))
+            {
+                if (device.ValueKind != JsonValueKind.Object || Text(device, "status") != "active" ||
+                    !KiwiCatalogue.TryAddress(Text(device, "url", 2048), out var url) ||
+                    Text(device, "bands").Split('-') is not [var lower, var upper] ||
+                    !int.TryParse(lower, out int start) || !int.TryParse(upper, out int end) ||
+                    KiwiBand.FromHertz(start, end, 0) is not { } range) continue;
+                var title = Text(device, "name");
+                if (title.Length == 0) continue;
+                var antenna = Text(device, "antenna");
+                listed.TryAdd(url, new(title, "", "", "", url, range,
+                    Notes: antenna.Length == 0 ? null : $"Antenna: {antenna}", Network: Web888));
+            }
+            return listed.Values.ToArray();
+        }
         bool uber = provider == Uber;
         if (uber && (rows.ValueKind != JsonValueKind.Object || !rows.TryGetProperty("instances", out rows)) ||
             rows.ValueKind != JsonValueKind.Array) throw new InvalidDataException($"Unexpected {provider} directory.");

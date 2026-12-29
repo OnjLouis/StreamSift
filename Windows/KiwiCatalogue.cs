@@ -138,9 +138,10 @@ internal sealed class ReceiverCatalogue
         var sdr = Load(kiwi.GetAsync(client, token));
         var uber = Load(SdrDirectory.UberDirectory.GetAsync(client, token));
         var phantom = Load(SdrDirectory.PhantomDirectory.GetAsync(client, token));
-        var groups = await Task.WhenAll(fm, sdr, uber, phantom).ConfigureAwait(false);
+        var web888 = Load(SdrDirectory.Web888Directory.GetAsync(client, token));
+        var groups = await Task.WhenAll(fm, sdr, uber, phantom, web888).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        string[] providers = ["FM-DX", "KiwiSDR", SdrDirectory.Uber, SdrDirectory.Phantom];
+        string[] providers = ["FM-DX", "KiwiSDR", SdrDirectory.Uber, SdrDirectory.Phantom, SdrDirectory.Web888];
         var rows = groups.SelectMany(group => group ?? []).DistinctBy(row => row.Address).ToArray();
         string status = $"{rows.Length} receivers. " + string.Join(", ", groups.Select((group, index) =>
             group == null ? $"{providers[index]} unavailable" : $"{group.Length} {providers[index]}")) + ".";

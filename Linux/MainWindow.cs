@@ -15,6 +15,10 @@ internal sealed partial class MainWindow
     private readonly Gtk.Entry urlEntry;
     private readonly Gtk.Button find = Gtk.Button.NewWithLabel("Find streams and files");
     private readonly Gtk.Button browseReceivers = Gtk.Button.NewWithLabel("Radio Receivers");
+    private readonly Gtk.ListBox browseFolders = Gtk.ListBox.New();
+    private readonly Gtk.ScrolledWindow folderPane = Gtk.ScrolledWindow.New();
+    private readonly FolderTrail folderTrail = new();
+    private IReadOnlyList<MediaFolder> folders = [];
     private readonly Gtk.Button browseGenres = Gtk.Button.NewWithLabel("Browse Genres");
     private readonly Gtk.Button cancel = Gtk.Button.NewWithLabel("Cancel");
     private readonly Gtk.ListBox results = Gtk.ListBox.New();
@@ -74,10 +78,6 @@ internal sealed partial class MainWindow
         var urlLabel = Gtk.Label.NewWithMnemonic("_Web address, station or podcast:");
         urlLabel.SetMnemonicWidget(urlEntry);
         urlEntry.OnActivate += (_, _) => _ = FindAsync();
-        find.SetTooltipText("Ctrl+Enter");
-        browseReceivers.SetTooltipText("Ctrl+M");
-        browseGenres.SetTooltipText("Ctrl+G");
-        cancel.SetTooltipText("Escape");
         cancel.Sensitive = false;
         find.OnClicked += (_, _) => _ = FindAsync();
         browseReceivers.OnClicked += (_, _) => BrowseFM();
@@ -94,6 +94,13 @@ internal sealed partial class MainWindow
         buttons.Append(find);
         buttons.Append(browseReceivers);
         buttons.Append(browseGenres);
+        browseFolders.SelectionMode = Gtk.SelectionMode.Browse;
+        browseFolders.ActivateOnSingleClick = false;
+        Accessibility.SetLabel(browseFolders, "Folders (Ctrl+B)");
+        help[browseFolders] = "Ctrl+B. Enter opens a folder. Backspace goes up one level.";
+        browseFolders.OnRowActivated += (_, args) => OpenFolder(args.Row.GetIndex());
+        folderPane.SetChild(browseFolders);
+        folderPane.Visible = false;
         buttons.Append(cancel);
 
         results.SelectionMode = Gtk.SelectionMode.Multiple;
@@ -122,6 +129,7 @@ internal sealed partial class MainWindow
         layout.MarginTop = layout.MarginBottom = layout.MarginStart = layout.MarginEnd = 12;
         layout.Append(entryRow);
         layout.Append(buttons);
+        layout.Append(folderPane);
         var resultsPanel = Gtk.Box.New(Gtk.Orientation.Vertical, 6);
         resultsPanel.Hexpand = true;
         resultsPanel.Append(resultsLabel);
@@ -145,16 +153,26 @@ internal sealed partial class MainWindow
         var windowKeys = Gtk.EventControllerKey.New();
         windowKeys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
         windowKeys.OnKeyPressed += (_, args) =>
-            args.Keyval == Gdk.Constants.KEY_Escape && (args.State & Modifiers) == 0 && EscapeMainWindow();
+        {
+            if ((args.State & Modifiers) != 0) return false;
+            if (args.Keyval == Gdk.Constants.KEY_BackSpace && folderPane.Visible && folders[0].Up &&
+                (HasFocus(browseFolders) || HasFocus(results) || HasFocus(details)))
+            {
+                OpenFolder(0);
+                return true;
+            }
+            return args.Keyval == Gdk.Constants.KEY_Escape && EscapeMainWindow();
+        };
         Window.AddController(windowKeys);
 
         help[urlEntry] = "Enter a public website, stream, file or folder address, station name, genre, call sign or podcast title. Alt+Down Arrow opens recent successful searches. Select an entry and press Enter to search.";
-        help[find] = "Search a public address for streams and files, or find a radio station by name or call sign.";
-        help[browseReceivers] = "Browse and play public FM-DX, KiwiSDR, UberSDR and PhantomSDR receivers.";
-        help[browseGenres] = "Choose a music genre and find live radio stations. You can also press Ctrl+G.";
-        help[cancel] = "Stop the current search. You can also press Escape.";
-        help[status] = "Read the latest search or playback result, including unavailable addresses and search limits.";
-        help[tuneReceiver] = "Change the frequency of the receiver currently playing. You can also press Ctrl+T.";
+        help[find] = "Ctrl+Enter. Search for streams, files or podcasts.";
+        help[browseReceivers] = "Ctrl+M. Browse and play public radio receivers.";
+        help[browseGenres] = "Ctrl+G. Find radio stations by genre.";
+        help[cancel] = "Escape. Stop the search.";
+        help[status] = "Alt+U. Read the latest search or playback result, including unavailable addresses and search limits.";
+        help[tuneReceiver] = "Ctrl+T. Tune the playing receiver.";
+        foreach (var (widget, hint) in help) widget.SetTooltipText(hint);
 
         Window.OnCloseRequest += (_, _) => OnCloseRequest();
         Window.OnNotify += (_, args) =>
@@ -173,6 +191,11 @@ internal sealed partial class MainWindow
         else urlEntry.GrabFocus();
         CleanHandoffs();
         StartFavouriteSync();
+        if (persist)
+        {
+            _ = DirectoryDiscovery.PrepareRadioBrowserAsync();
+            _ = Task.Run(FrequencyDirectory.CheckForUpdates);
+        }
     }
 
     private static Gtk.ScrolledWindow Scrolled(Gtk.Widget child, int weight)
@@ -398,6 +421,7 @@ internal sealed partial class MainWindow
 
     private void ClearResults()
     {
+        folders = [];
         searchResults = visibleResults = [];
         resultLines = [];
         podcastBrowse = null;
@@ -461,6 +485,9 @@ internal sealed partial class MainWindow
         Enable("browse-genres", idle);
         Enable("browse-fm", idle);
         browseGenres.Sensitive = idle;
+        folderPane.Visible = !showingFavourites && folders.Count != 0;
+        browseFolders.Sensitive = idle;
+        Enable("browse-folders", idle && folderPane.Visible);
         Enable("find-browser", idle);
         Enable("clear-history", idle && history.Length != 0);
         ShowDetails(DetailRow.Rows(selected, count));
@@ -519,6 +546,31 @@ internal sealed partial class MainWindow
             _ = FindAsync(request.Method, request.Input, selectedPodcast: podcastBrowse?.Selected);
     }
 
+    private void ShowFolders()
+    {
+        browseFolders.RemoveAll();
+        folderPane.SetSizeRequest(-1, 32 * Math.Min(folders.Count, 4));
+        foreach (var folder in folders)
+        {
+            var row = Gtk.Box.New(Gtk.Orientation.Horizontal, 6);
+            row.Append(Gtk.Image.NewFromIconName(folder.Up ? "go-up-symbolic" : "folder-symbolic"));
+            row.Append(Gtk.Label.New(folder.Name));
+            Accessibility.SetLabel(row, folder.ToString());
+            browseFolders.Append(row);
+        }
+        if (browseFolders.GetRowAtIndex(folderTrail.Selection(folders)) is { } selected)
+            browseFolders.SelectRow(selected);
+    }
+
+    private void FocusFolder() => browseFolders.GetSelectedRow()?.GrabFocus();
+
+    private void OpenFolder(int index)
+    {
+        if (!folderPane.Visible || !browseFolders.Sensitive || (uint)index >= folders.Count) return;
+        var folder = folders[index];
+        _ = FindAsync(newInput: folder.Url.AbsoluteUri, navigation: folder);
+    }
+
     private void ShowGenres() => _ = ShowGenresAsync();
 
     private async Task ShowGenresAsync()
@@ -552,7 +604,7 @@ internal sealed partial class MainWindow
     });
 
     private async Task FindAsync(SearchMethod mode = SearchMethod.Passive, string? refreshInput = null, string? newInput = null,
-        PodcastShow? selectedPodcast = null)
+        PodcastShow? selectedPodcast = null, MediaFolder? navigation = null)
     {
         if (!CanSearch || closing) return;
         bool refreshing = refreshInput != null;
@@ -628,7 +680,9 @@ internal sealed partial class MainWindow
         {
             var sequence = new SearchSequence(client);
             var recentSearches = requestedMethod == SearchMethod.Passive ? history : null;
-            var run = selectedPodcast != null
+            if (navigation != null) folderTrail.Open(navigation);
+            var cached = folderTrail.Begin(navigation != null, refreshing);
+            var run = cached != null ? new SearchRun(cached, SearchMethod.Passive, 0, 0) : selectedPodcast != null
                 ? new SearchRun(await Task.Run(() => sequence.FindPodcastEpisodesAsync(selectedPodcast.Feed, operation.Token)),
                     SearchMethod.Podcast, 1, 0)
                 : await Task.Run(() => stationSearch ? sequence.FindStationAsync(searchText, operation.Token, recentSearches,
@@ -673,8 +727,8 @@ internal sealed partial class MainWindow
             }
             if (selectedPodcast != null && podcastBrowse is { } browse)
                 podcastBrowse = (browse.Query, browse.Shows, selectedPodcast);
-            var recent = SearchHistory.Remember(history, searchText,
-                found.EntryWasWebsite ? found.Stations.Count : found.Stations.Count(s => !s.IsVideo && !s.IsTrack));
+            var recent = navigation != null || refreshing ? history : SearchHistory.Remember(history, searchText,
+                found.Folders.Any(folder => !folder.Up) ? 1 : found.EntryWasWebsite ? found.Stations.Count : found.Stations.Count(s => !s.IsVideo && !s.IsTrack));
             if (!ReferenceEquals(recent, history))
             {
                 history = recent;
@@ -685,6 +739,8 @@ internal sealed partial class MainWindow
                 }
                 RefreshHistory();
             }
+            folders = folderTrail.Remember(found);
+            ShowFolders();
             searchResults = found.Stations.ToArray();
             bool sameResultType = fileIndexResults == found.EntryWasFileIndex;
             fileIndexResults = found.EntryWasFileIndex;
@@ -703,6 +759,8 @@ internal sealed partial class MainWindow
             };
             var summary = found.Stations switch
             {
+                [] when folders.Count == 1 && folders[0].Up => found.ListingNotice ?? "No playable files. Up one level returns to the parent folder.",
+                [] when folders.Count > 0 => MediaFolder.Caption(folders) + ".",
                 [] when found.EntryWasFileIndex => found.ListingNotice ?? "No supported audio files listed.",
                 [] => found.ListingNotice ?? "No playable streams or files found.",
                 [{ IsPodcastEpisode: true }] => "1 episode listed.",
@@ -716,16 +774,16 @@ internal sealed partial class MainWindow
                 _ => $"{found.Stations.Count} streams found."
             };
             SetStatus((refreshing ? "Refresh finished. " : "") + sourceLabel + summary +
-                $" Checked {found.Requests} {(found.Requests == 1 ? "address" : "addresses")}." +
+                (cached == null ? $" Checked {found.Requests} {(found.Requests == 1 ? "address" : "addresses")}." : " Returned to folder.") +
                 (found.Unreachable > 0 ? $" {found.Unreachable} unavailable." : "") +
-                (found.LimitReached ? " Search limit reached." : "") +
+                (found.LimitReached ? " " + (found.ListingNotice ?? "Search limit reached.") : "") +
                 (run.Attempts > 1 ? $" Tried {run.Attempts} methods." : "") +
                 (run.FailedMethods > 0 ? $" Methods that could not finish: {run.FailedMethods}." : "") +
                 (refreshing && resultView.Format != null ? $" Showing {visibleResults.Length} {resultView.Format} results." : "") +
                 (refreshing && previousFormat != null && resultView.Format == null && found.Stations.Count != 0
                     ? $" {previousFormat} is no longer available. Showing all formats." : "") +
                 (historyNotSaved ? " Recent searches could not be saved." : ""));
-            sounds.SearchCompleted(found.Stations.Count);
+            sounds.SearchCompleted(found.Stations.Count + folders.Count);
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         {
@@ -764,6 +822,7 @@ internal sealed partial class MainWindow
                 if (focus || focusSearch)
                 {
                     if (focusSearch) urlEntry.GrabFocus();
+                    else if (folderPane.Visible && (!focusResults || folderTrail.ReturnTo != null)) FocusFolder();
                     else if (focusResults) FocusResults();
                     else status.GrabFocus();
                 }
@@ -1181,7 +1240,7 @@ internal sealed partial class MainWindow
             : ("Context help", focused == null ? help[urlEntry] : help[focused]);
         _ = Modal(async () =>
         {
-            await Dialogs.TextAsync(Window, title, text, manual: OpenManual);
+            await Dialogs.TextAsync(Window, title, text, manual: OpenManual, isHelp: true);
             focused?.GrabFocus();
         });
     }
