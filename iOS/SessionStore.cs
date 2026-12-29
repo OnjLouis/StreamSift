@@ -444,7 +444,7 @@ internal sealed class SessionStore(string directory)
     {
         var localOnly = ReadFavouriteGroups().Select(group => group with
         {
-            Stations = group.Stations.Where(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)).ToArray()
+            Stations = group.Stations.Where(station => !SharedFavouriteFolder.CanShare(station)).ToArray()
         });
         var joined = shared.Select(group => new FavouriteGroup(group.Key, group.Stations)).Concat(localOnly)
             .GroupBy(group => group.Key, StringComparer.OrdinalIgnoreCase)

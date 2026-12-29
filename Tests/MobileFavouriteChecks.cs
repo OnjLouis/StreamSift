@@ -90,11 +90,10 @@ internal static class MobileFavouriteChecks
             var localOnly = station with { Name = "Local Only", Url = localAddress, FoundOn = localAddress };
             Check(store.ImportFavourites([localOnly], "Local Playlist") == 1 &&
                 store.ApplySharedFavourites([new SharedFavouriteGroup("Remote Playlist", [next])]) &&
-                new SessionStore(root).ReadFavouriteGroups().Any(group =>
-                    group.Key == "Local Playlist" && group.Stations.Single().Url == localAddress) &&
+                !new SessionStore(root).ReadFavouriteGroups().Any(group => group.Key == "Local Playlist") &&
                 store.ReadFavouriteGroups().Any(group =>
                     group.Key == "Remote Playlist" && group.Stations.Single().Url == next.Url),
-                "Pulling favourites preserves a local-only address and its playlist.");
+                "Pulling favourites respects deletion of a shared HTTP station.");
             var feed = new PodcastShow("Existing", null, new Uri("https://example.com/feed"));
             var other = new PodcastShow("Another", null, new Uri("https://example.com/another"));
             Check(store.UpdateSubscription(feed, true), "The original podcast can be saved.");
