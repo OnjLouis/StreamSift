@@ -221,13 +221,12 @@ internal sealed partial class AndroidPlayback
         launchResume = false;
         if (Casting)
         {
-            if (!serviceAlreadyStarted && CastStation.ContentType(item) is { } mime)
+            if (!serviceAlreadyStarted)
             {
-                LoadCast(item, mime);
+                SwitchCastStation(item);
                 return;
             }
             DisconnectCast(resume: false);
-            if (!serviceAlreadyStarted) Failed?.Invoke("Casting stopped. This item plays on this device.");
         }
         if (!holdingFocus)
         {
@@ -289,6 +288,7 @@ internal sealed partial class AndroidPlayback
 
     internal void Pause()
     {
+        CancelCastLookup();
         CancelVoiceLookup();
         resumeAfterFocusGain = false;
         if (Casting)
@@ -628,6 +628,7 @@ internal sealed partial class AndroidPlayback
 
     private void ResetEngine()
     {
+        CancelCastLookup();
         CancelNext();
         if (reconnect != null) main.RemoveCallbacks(reconnect);
         if (watchStall != null) main.RemoveCallbacks(watchStall);

@@ -546,7 +546,7 @@ public sealed partial class MainActivity
         void RefreshQueueOptions()
         {
             castButton.Text = CastStation.ButtonLabel(playback.CastDeviceName);
-            castButton.Visibility = playback.Casting || CastStation.ContentType(playback.Current) != null ? ViewStates.Visible : ViewStates.Gone;
+            castButton.Visibility = playback.Casting || CastStation.ContentType(playback.Current) != null || CastStation.CanCheck(playback.Current) ? ViewStates.Visible : ViewStates.Gone;
             volume.Enabled = !playback.Casting;
             randomFromQueue.Visibility = playback.CanRandom ? ViewStates.Visible : ViewStates.Gone;
             fileOptions.Visibility = playback.Current?.IsTrack == true ? ViewStates.Visible : ViewStates.Gone;

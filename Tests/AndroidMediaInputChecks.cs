@@ -63,7 +63,41 @@ internal static class AndroidMediaInputChecks
         using var empty = await AndroidMediaInput.OpenAsync(atEnd, Origin, 4, null, false, CancellationToken.None);
         if (empty.Total != 4 || empty.Length != 0 || empty.Read(buffer, CancellationToken.None) != 0)
             throw new InvalidOperationException("An exact end position must be readable as EOF.");
-        return 9;
+        var station = new Station("Radio", new Uri("https://radio.example/stream"), "Audio", 0, Origin, false);
+        using var live = new HttpClient(new Responses(request =>
+        {
+            if (request.RequestUri == station.Url) return Redirect(Final);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+            response.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("audio/AAC; charset=UTF-8");
+            return response;
+        }));
+        using var playing = await AndroidMediaInput.OpenAsync(live, station.Url, 0, null, false, CancellationToken.None);
+        if (CastStation.ContentType(station) != "audio/aac")
+            throw new InvalidOperationException("Cast lost the AAC type for an extensionless station after redirect.");
+        int probes = 0;
+        using var check = new HttpClient(new Responses(request =>
+        {
+            probes++;
+            if (request.RequestUri!.AbsolutePath == "/listen") return Redirect(Final);
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue(
+                request.RequestUri == Final ? "audio/mpeg" : "text/html");
+            return response;
+        }));
+        if (await CastStation.ResolveAsync(station, default, check) != "audio/aac" || probes != 0)
+            throw new InvalidOperationException("Casting after playback made a redundant request.");
+        var next = station with { Url = new Uri("https://radio.example/listen") };
+        if (await CastStation.ResolveAsync(next, default, check) != "audio/mpeg" ||
+            await CastStation.ResolveAsync(next, default, check) != "audio/mpeg" || probes != 2)
+            throw new InvalidOperationException("A direct Cast switch must follow and remember the checked redirect.");
+        foreach (var unsafeItem in new[] { next with { IsTrack = true }, next with { LocalOnly = true },
+            next with { Url = new Uri("https://radio.example/listen?token=secret") },
+            next with { Url = new Uri("http://127.0.0.1/live") } })
+            if (await CastStation.ResolveAsync(unsafeItem, default, check) != null || probes != 2)
+                throw new InvalidOperationException("A Cast probe must not contact private or temporary media.");
+        if (await CastStation.ResolveAsync(next with { Url = Origin }, default, check) != null || probes != 3)
+            throw new InvalidOperationException("An HTML response must not be sent to a speaker.");
+        return 14;
     }
 
     private static async Task RejectAsync(HttpClient client, Uri address, long offset = 0, long? length = null)

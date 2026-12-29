@@ -30,10 +30,25 @@ internal sealed partial class AndroidPlayback
     internal bool Casting => castSession != null;
     internal string? CastDeviceName => Casting ? castSession?.CastDevice?.FriendlyName ?? "Cast device" : null;
 
-    internal void ChooseCast(Activity activity)
+    private CancellationTokenSource? castLookup;
+
+    private void CancelCastLookup()
+    {
+        castLookup?.Cancel();
+        castLookup = null;
+    }
+
+    internal async void ChooseCast(Activity activity)
     {
         if (Casting) { DisconnectCast(resume: Active); return; }
-        if (CastStation.ContentType(Current) == null) { Failed?.Invoke(CastStation.Unsupported); return; }
+        if (Current is not { } item) return;
+        CancelCastLookup();
+        using var lookup = castLookup = new CancellationTokenSource();
+        var mime = await CastStation.ResolveAsync(item, lookup.Token);
+        if (lookup != castLookup) return;
+        castLookup = null;
+        if (activity.IsFinishing || activity.IsDestroyed || Current != item) return;
+        if (mime == null) { Failed?.Invoke(CastStation.Unsupported); return; }
         try
         {
             // Delay discovery until the listener actually asks for a speaker.
@@ -60,6 +75,26 @@ internal sealed partial class AndroidPlayback
             Android.Util.Log.Warn("StreamSift.Cast", $"Device selection failed ({error.GetType().Name}).");
             Failed?.Invoke("Google Cast is unavailable. Check Google Play services and Wi-Fi.");
         }
+    }
+
+    private async void SwitchCastStation(Station item)
+    {
+        CancelCastLookup();
+        if (castPoll != null) main.RemoveCallbacks(castPoll);
+        castPoll = null;
+        using var lookup = castLookup = new CancellationTokenSource();
+        SetState(TransportState.Buffering);
+        var mime = await CastStation.ResolveAsync(item, lookup.Token);
+        if (lookup != castLookup) return;
+        castLookup = null;
+        if (mime != null)
+        {
+            LoadCast(item, mime);
+            return;
+        }
+        Failed?.Invoke(CastStation.LocalReason(item));
+        DisconnectCast(resume: false);
+        Play(serviceAlreadyStarted: false);
     }
 
     private void BeginCast(CastSession session)
@@ -147,6 +182,7 @@ internal sealed partial class AndroidPlayback
 
     private void DisconnectCast(bool resume, bool endSession = true)
     {
+        CancelCastLookup();
         if (!Casting) return;
         castSession = null;
         if (castPoll != null) main.RemoveCallbacks(castPoll);

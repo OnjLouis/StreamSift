@@ -59,6 +59,7 @@ internal sealed class AndroidMediaInput : IDisposable
                 return new AndroidMediaInput(response, Stream.Null, address, end, 0);
 
             response.EnsureSuccessStatusCode();
+            if (offset == 0 && privateRelay == null) CastStation.Observe(address, content.ContentType?.MediaType);
             if (content.ContentEncoding.Any(value => !value.Equals("identity", StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("Encoded audio byte ranges are unsupported.");
 
