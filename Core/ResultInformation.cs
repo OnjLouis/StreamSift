@@ -9,7 +9,7 @@ public static class ResultInformation
 {
     public static ResultInfoField[] Fields(Station row, string? playingTitle = null)
     {
-        string kind = row.IsVideo ? "Video" : row.IsPodcastEpisode ? "Podcast episode" : row.IsTrack ? "Track" : "Live stream";
+        string kind = FavouritePlaylist.IsPlaylist(row) ? "Playlist" : row.IsVideo ? "Video" : row.IsPodcastEpisode ? "Podcast episode" : row.IsTrack ? "Track" : "Live stream";
         var fields = new List<ResultInfoField>
         {
             new("Type", kind),

@@ -21,4 +21,7 @@
   <ItemGroup Condition="'$(StreamSiftWindows7)' != 'true'">
     <Compile Remove="BrowserDiscovery.Windows7.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Concentus" Version="2.2.2" />
+  </ItemGroup>
 </Project>

@@ -17,6 +17,7 @@ public sealed partial class MainActivity
 
     private sealed class FavouritesPanel
     {
+        private AlertDialog? favouritesDialog;
         private readonly MainActivity owner;
         private readonly ListView list;
         private readonly SwipeRefreshLayout refresh;
@@ -73,7 +74,7 @@ public sealed partial class MainActivity
         internal void Show()
         {
             Refresh();
-            var dialog = owner.OpenPanel("Favourites", content, owner.favouritesButton, scroll: false, closeTitle: "Close");
+            var dialog = favouritesDialog = owner.OpenPanel("Favourites", content, owner.favouritesButton, scroll: false, closeTitle: "Close");
             owner.favouritesList = list;
             owner.refreshFavourites = Refresh;
             owner.playback.Changed += UpdateTune;
@@ -126,8 +127,9 @@ public sealed partial class MainActivity
             {
                 List<(string, Action)> choices = [];
                 var entries = Store.ReadFavourites();
-                if (entries.Length != 0)
-                    choices.Add(("Play Random", () => owner.playback.PlayRandom(entries, Reveal, fromFavourites: true)));
+                var playable = entries.Where(item => !FavouritePlaylist.IsPlaylist(item)).ToArray();
+                if (playable.Length != 0)
+                    choices.Add(("Play Random", () => owner.playback.PlayRandom(playable, Reveal, fromFavourites: true)));
                 choices.Add(("Sync Favourites Now", () => _ = owner.SyncFavouriteFolder()));
                 choices.Add(("Import Playlists", () => owner.ChooseFavouriteDocument(export: false)));
                 choices.Add(("Import Results", () =>
@@ -322,7 +324,19 @@ public sealed partial class MainActivity
                 {
                     if (index >= panel.rows.Length || panel.rows[index] is not { IsHeader: false } current ||
                         current.Group.Stations[current.Index] != station) return;
-                    panel.owner.playback.Select(current.Group.Stations, current.Index, fromFavourites: true);
+                    if (FavouritePlaylist.IsPlaylist(station))
+                    {
+                        if (panel.owner.search != null)
+                        {
+                            Toast.MakeText(panel.owner, "A search is already running.", ToastLength.Short)?.Show();
+                            return;
+                        }
+                        panel.favouritesDialog?.Dismiss();
+                        _ = panel.owner.SearchFor(station.Url.AbsoluteUri);
+                        return;
+                    }
+                    var playable = current.Group.Stations.Where(item => !FavouritePlaylist.IsPlaylist(item)).ToArray();
+                    panel.owner.playback.Select(playable, Array.IndexOf(playable, station), fromFavourites: true);
                 }, remember: null, includeFavourite: false);
                 result.Bind(row.Group.Stations[row.Index], position);
                 return result;

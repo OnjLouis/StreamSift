@@ -26,6 +26,8 @@ Open **Radio Receivers** on the main toolbar or search for **fmdx.org**. Use **F
 
 While a receiver is playing, open **Tune** from its picker or **Now Playing** when guest tuning is available. For a saved receiver, Tune is also beside Now Playing in **Favourites**. Use the **Frequency step** and **Frequency** wheels or enter a frequency with the decimal keypad. The tuner shows the live frequency and any available station name. **Force mono** can help with weak FM-DX reception on receivers that support it. FM-DX changes apply to everyone listening to that receiver.
 
+Choose **UberSDR** or **PhantomSDR** in the receiver type filter, or search the receiver list by name. Tune uses the receiver’s frequency range and available modes. UberSDR needs guest access and PhantomSDR needs its Kiwi bridge enabled. If a receiver is busy or unavailable, try another one.
+
 Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, SSB, CW and narrowband FM. SAS and QAM play both stereo channels. Enter exact frequencies in MHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
 
 On iOS and Android, choose **Read Signal Level** at the top right of the FM-DX tuner when the receiver reports it. For KiwiSDR or OpenWebRX, open **More Tuning Options** and use **Read Signal Level** at the top right. **Narrow bandwidth** applies immediately or as soon as the receiver reconnects. OpenWebRX also offers squelch and any supported text decoders the receiver advertises. A selected decoder uses the full filter.
@@ -48,6 +50,8 @@ StreamSift remembers your position in up to 100 unfinished audio files and podca
 Set a duration under **Sleep Timer** on iPhone or **Timers** on Android. StreamSift fades the audio out before stopping.
 
 ## Favourites and playlists
+
+To save a public M3U, M3U8, PLS or XSPF playlist as one favourite, open a result’s Info and choose **Add Playlist to Favourites** below **Found on**. Tap that favourite to fetch the latest list. Random and Next skip saved playlists.
 
 Use a result's VoiceOver or TalkBack actions to add it to **Favourites**, copy its address, or choose **Open in Browser**. You can also touch and hold a result to open its menu. **Info** shows the source page, playback address and available metadata. Select the **Playing** or **Title** row in Info to copy the title.
 

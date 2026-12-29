@@ -129,6 +129,16 @@ public sealed partial class MainActivity
             var link = Button($"{field.Label}\n{field.Value}", () => OpenWebPage(field.Link!.AbsoluteUri));
             link.ContentDescription = $"{field.Label}, {field.Value}";
             content.AddView(link);
+            if (field.Link == row.FoundOn && row.Url != row.FoundOn &&
+                FavouritePlaylist.SourcePlaylist(row.FoundOn) is { } playlist)
+            {
+                content.AddView(Button("Add Playlist to Favourites", () =>
+                {
+                    if (playback.Store.IsFavourite(playlist))
+                        Toast.MakeText(this, "This playlist is already in Favourites.", ToastLength.Short)?.Show();
+                    else ResultAction(playlist, Resource.Id.favourite_result);
+                }));
+            }
         }
         content.AddView(Button("Copy Address", () => ResultAction(row, Resource.Id.copy_result_url)));
         OpenPanel(preferences.DisplayName(row.Name), content, returnFocus);

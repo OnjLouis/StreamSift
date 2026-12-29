@@ -86,7 +86,7 @@ internal sealed partial class AndroidPlayback
             State = TransportState.Paused;
             launchResume = savedPlace.WasPlaying && Preferences.ResumeOnLaunch;
             favouritesQueue = savedPlace.FavouritesQueue;
-            if (favouritesQueue) RestoreQueue(Store.ReadFavourites(), fromFavourites: true);
+            if (favouritesQueue) RestoreQueue(Store.ReadFavourites().Where(item => !FavouritePlaylist.IsPlaylist(item)).ToArray(), fromFavourites: true);
             else if (savedQueue == null && FmdxReceiver.FromStation(media) != null) legacyFmQueue = queue;
         }
         tick = Tick;

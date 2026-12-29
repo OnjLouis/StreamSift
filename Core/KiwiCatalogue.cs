@@ -137,13 +137,15 @@ public sealed class ReceiverCatalogue
     {
         var fm = Load(fmdx.GetAsync(client, token));
         var sdr = Load(kiwi.GetAsync(client, token));
-        await Task.WhenAll(fm, sdr).ConfigureAwait(false);
-        var fmRows = await fm.ConfigureAwait(false);
-        var kiwiRows = await sdr.ConfigureAwait(false);
-        string status = $"{fmRows?.Length ?? 0} FM-DX and {kiwiRows?.Length ?? 0} KiwiSDR receivers.";
-        if (fmRows == null) status += " FM-DX directory unavailable.";
-        if (kiwiRows == null) status += " KiwiSDR directory unavailable.";
-        return ([.. fmRows ?? [], .. kiwiRows ?? []], status);
+        var uber = Load(SdrDirectory.UberDirectory.GetAsync(client, token));
+        var phantom = Load(SdrDirectory.PhantomDirectory.GetAsync(client, token));
+        var groups = await Task.WhenAll(fm, sdr, uber, phantom).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        string[] providers = ["FM-DX", "KiwiSDR", SdrDirectory.Uber, SdrDirectory.Phantom];
+        var rows = groups.SelectMany(group => group ?? []).DistinctBy(row => row.Address).ToArray();
+        string status = $"{rows.Length} receivers. " + string.Join(", ", groups.Select((group, index) =>
+            group == null ? $"{providers[index]} unavailable" : $"{group.Length} {providers[index]}")) + ".";
+        return (rows, status);
 
         static async Task<FmdxReceiver[]?> Load(Task<FmdxReceiver[]> source)
         {

@@ -68,6 +68,10 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
     private readonly byte[] pcm = new byte[KiwiFlac.BlockBytes * StereoChannels];
     private readonly byte[] encoded = new byte[KiwiFlac.MaximumStereoFrameBytes];
     private int position, end, encodedPosition, encodedEnd, sampleRate;
+    private UberAudio? uber;
+    private bool phantom;
+    private static readonly KiwiMode[] PhantomModes = [KiwiMode.AM, KiwiMode.LSB, KiwiMode.USB, KiwiMode.CW, KiwiMode.NBFM];
+    private IReadOnlyList<KiwiMode> SessionModes => uber != null ? UberAudio.Modes : phantom ? PhantomModes : Modes;
     private bool authenticated, configured;
     private long nextKeepAlive;
     private volatile int frequencyHz;
@@ -110,7 +114,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         KiwiMode.SAS, KiwiMode.QAM, KiwiMode.LSB, KiwiMode.LSN, KiwiMode.USB, KiwiMode.USN,
         KiwiMode.CW, KiwiMode.CWN, KiwiMode.NBFM, KiwiMode.NNFM
     ];
-    IReadOnlyList<KiwiMode> ISessionReceiverAudio.SupportedModes => Modes;
+    IReadOnlyList<KiwiMode> ISessionReceiverAudio.SupportedModes => SessionModes;
     decimal ISessionReceiverAudio.AutomaticStepKHz(decimal frequency, KiwiMode mode) => stepPlan.StepFor(frequency, mode);
     public static bool TryFrequency(string text, KiwiBand band, out decimal mhz) =>
         KiwiCatalogue.TryFrequency(text, band, out mhz);
@@ -122,18 +126,53 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         if (receiver.Kiwi == null || !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out var address))
             throw new InvalidDataException("This is not a public KiwiSDR address.");
         using var client = PublicNetwork.CreateClient();
-        var statusAddress = new Uri(address, "status");
-        using var response = await RequestAsync(statusAddress).ConfigureAwait(false);
-        byte[] status;
-        if (TryStatusRedirect(statusAddress, response.Headers.Location, (int)response.StatusCode, out var redirected))
+        bool isUber = receiver.Network == SdrDirectory.Uber, isPhantom = receiver.Network == SdrDirectory.Phantom;
+        KiwiBand currentBand;
+        Uri target;
+        if (isUber || isPhantom)
         {
-            using var follow = await RequestAsync(redirected).ConfigureAwait(false);
-            status = await FmdxCatalogue.ReadDocumentAsync(follow, "text/plain", token).ConfigureAwait(false);
-            address = new Uri(redirected, "/");
+            // A synced favourite is not authority to send guest requests to an arbitrary host.
+            var directory = isUber ? SdrDirectory.UberDirectory : SdrDirectory.PhantomDirectory;
+            var entries = await directory.GetAsync(client, token).ConfigureAwait(false);
+            currentBand = entries.FirstOrDefault(row => row.Address == address)?.Kiwi ??
+                throw new InvalidDataException("This receiver is no longer listed for public listening.");
+            if (isUber)
+                target = await UberAudio.RequestListeningAsync(client, address, currentBand.Start, token).ConfigureAwait(false);
+            else
+            {
+                var statusUrl = new Uri(address, "status");
+                using var statusReply = await RequestAsync(statusUrl).ConfigureAwait(false);
+                HttpResponseMessage bridge = statusReply;
+                if (TryStatusRedirect(statusUrl, statusReply.Headers.Location, (int)statusReply.StatusCode, out var secure))
+                {
+                    address = new Uri(secure, "/");
+                    bridge = await RequestAsync(secure).ConfigureAwait(false);
+                }
+                using (bridge)
+                {
+                    var bytes = await FmdxCatalogue.ReadDocumentAsync(bridge, "text/html", token).ConfigureAwait(false);
+                    if (!Encoding.UTF8.GetString(bytes).Contains("Kiwi bridge OK", StringComparison.Ordinal))
+                        throw new InvalidDataException("This PhantomSDR does not offer a Kiwi bridge.");
+                }
+                target = new Uri(address, $"kiwi/{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}/SND");
+            }
         }
-        else status = await FmdxCatalogue.ReadDocumentAsync(response, "text/plain", token).ConfigureAwait(false);
-        KiwiBand currentBand = ReadStatus(Encoding.UTF8.GetString(status));
-        var socket = new UriBuilder(new Uri(address, $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}/SND"))
+        else
+        {
+            var statusAddress = new Uri(address, "status");
+            using var response = await RequestAsync(statusAddress).ConfigureAwait(false);
+            byte[] status;
+            if (TryStatusRedirect(statusAddress, response.Headers.Location, (int)response.StatusCode, out var redirected))
+            {
+                using var follow = await RequestAsync(redirected).ConfigureAwait(false);
+                status = await FmdxCatalogue.ReadDocumentAsync(follow, "text/plain", token).ConfigureAwait(false);
+                address = new Uri(redirected, "/");
+            }
+            else status = await FmdxCatalogue.ReadDocumentAsync(response, "text/plain", token).ConfigureAwait(false);
+            currentBand = ReadStatus(Encoding.UTF8.GetString(status));
+            target = new Uri(address, $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}/SND");
+        }
+        var socket = new UriBuilder(target)
         {
             Scheme = address.Scheme == "https" ? "wss" : "ws", Port = address.Port
         }.Uri;
@@ -142,9 +181,19 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         var audio = new KiwiAudio(transport, currentBand, receiver.Address);
         try
         {
-            await audio.SendAsync("SET auth t=kiwi p=#", token).ConfigureAwait(false);
-            await audio.SendAsync("SET ident_user=StreamSift", token).ConfigureAwait(false);
-            await audio.SendAsync("SET compression=0", token).ConfigureAwait(false);
+            if (isUber)
+            {
+                audio.uber = new UberAudio();
+                audio.sampleRate = UberAudio.Rate;
+                await audio.BeginTuningAsync(token).ConfigureAwait(false);
+            }
+            else
+            {
+                audio.phantom = isPhantom;
+                await audio.SendAsync("SET auth t=kiwi p=#", token).ConfigureAwait(false);
+                await audio.SendAsync("SET ident_user=StreamSift", token).ConfigureAwait(false);
+                await audio.SendAsync("SET compression=0", token).ConfigureAwait(false);
+            }
             if (!await audio.NextAudioAsync(token).ConfigureAwait(false)) throw new EndOfStreamException();
             var header = KiwiFlac.StreamInfo(audio.sampleRate, StereoChannels);
             header.CopyTo(audio.encoded, 0);
@@ -232,7 +281,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
 
     public Task TuneAsync(decimal mhz, KiwiMode selectedMode, CancellationToken token)
     {
-        if (!Modes.Contains(selectedMode)) throw new ArgumentOutOfRangeException(nameof(selectedMode));
+        if (!SessionModes.Contains(selectedMode)) throw new ArgumentOutOfRangeException(nameof(selectedMode));
         if (!band.Contains(mhz) || decimal.Round(mhz, 6) != mhz)
             throw new InvalidDataException($"Enter a frequency from {band}.");
         return SendTuningAsync(mhz, selectedMode, null, token);
@@ -283,7 +332,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         {
             if (configured && Environment.TickCount64 >= nextKeepAlive)
             {
-                await SendAsync("SET keepalive", token).ConfigureAwait(false);
+                await SendAsync(uber == null ? "SET keepalive" : "{\"type\":\"ping\"}", token).ConfigureAwait(false);
                 nextKeepAlive = Environment.TickCount64 + 4000;
             }
             int length = 0;
@@ -295,6 +344,13 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
                 if (reply.MessageType == WebSocketMessageType.Close) return false;
                 length += reply.Count;
             } while (!reply.EndOfMessage);
+            if (uber != null)
+            {
+                if (reply.MessageType != WebSocketMessageType.Binary) continue;
+                end = uber.Decode(frame.AsSpan(0, length), decoded);
+                position = 0;
+                return true;
+            }
             if (length >= 4 && frame.AsSpan(0, 3).SequenceEqual("MSG"u8))
                 await ApplyMessageAsync(Encoding.UTF8.GetString(frame, 4, length - 4), token).ConfigureAwait(false);
             if (!configured) continue;
@@ -356,10 +412,16 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
                 await SendAsync($"SET AR OK in={rate} out=48000", token).ConfigureAwait(false);
             }
         }
-        if (configured || !authenticated || sampleRate == 0) return;
+        // The PhantomSDR bridge sends audio_rate without Kiwi's separate badp acknowledgement.
+        if (configured || (!authenticated && !phantom) || sampleRate == 0) return;
         await SendAsync("SET agc=1 hang=0 thresh=-100 slope=6 decay=1000 manGain=50", token).ConfigureAwait(false);
+        await BeginTuningAsync(token).ConfigureAwait(false);
+    }
+
+    private async Task BeginTuningAsync(CancellationToken token)
+    {
         var saved = Volatile.Read(ref lastTuning);
-        if (saved != null && saved.Receiver == receiverAddress && band.Contains(saved.Frequency))
+        if (saved != null && saved.Receiver == receiverAddress && band.Contains(saved.Frequency) && SessionModes.Contains(saved.Mode))
         {
             var filter = saved.Passband is { } passband && passband.IsValid(CutoffLimitHz) ? passband : null;
             await SendTuningAsync(saved.Frequency, saved.Mode, saved.Narrow, token, filter, remember: false).ConfigureAwait(false);
@@ -398,7 +460,15 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             if (nextPassband is { } range && !range.IsValid(CutoffLimitHz))
                 throw new InvalidDataException(KiwiPassband.RangeHelp(CutoffLimitHz));
             // The tuner and reconnect state use RF. The receiver command uses baseband.
-            await WriteAsync(TuneCommand(band.BasebandMHz(mhz), nextMode, useNarrow, nextPassband), token).ConfigureAwait(false);
+            if (!SessionModes.Contains(nextMode)) throw new InvalidDataException("Unsupported receiver mode.");
+            string command;
+            if (uber != null)
+            {
+                var (_, low, high) = ModeFilter(nextMode, useNarrow);
+                command = UberAudio.Tune(mhz, nextMode, nextPassband?.LowHz ?? low, nextPassband?.HighHz ?? high);
+            }
+            else command = TuneCommand(band.BasebandMHz(mhz), nextMode, useNarrow, nextPassband);
+            await WriteAsync(command, token).ConfigureAwait(false);
             frequencyHz = (int)(mhz * 1000000m);
             mode = nextMode;
             NarrowBandwidth = useNarrow;
@@ -408,6 +478,10 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         finally { sends.Release(); }
     }
 
-    public override void Dispose() => connection.Dispose();
+    public override void Dispose()
+    {
+        connection.Dispose();
+        uber?.Dispose();
+    }
 }
 #endif

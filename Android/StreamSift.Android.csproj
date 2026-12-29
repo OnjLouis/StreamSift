@@ -7,8 +7,8 @@
     <AssemblyName>StreamSift</AssemblyName>
     <ApplicationTitle>StreamSift</ApplicationTitle>
     <ApplicationId>me.onj.streamsift</ApplicationId>
-    <ApplicationDisplayVersion>1.4.28</ApplicationDisplayVersion>
-    <ApplicationVersion>75</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.29</ApplicationDisplayVersion>
+    <ApplicationVersion>76</ApplicationVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
@@ -48,5 +48,8 @@
     <AndroidAsset Include="../AngleSharp-LICENSE.txt" Link="AngleSharp-LICENSE.txt" />
     <AndroidResource Include="../Windows/Assets/search.wav;../Windows/Assets/done.wav;../Windows/Assets/error.wav"
       Link="Resources/raw/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <AndroidAsset Include="Concentus-LICENSE.txt" Link="Assets/Concentus-LICENSE.txt" />
   </ItemGroup>
 </Project>

@@ -6,15 +6,15 @@ using System.Text.Json;
 namespace StreamSift;
 
 public sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address,
-    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null)
+    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null, string? Network = null)
 {
     public const string MediaFormat = "FM receiver";
     internal const string KiwiMediaFormat = "KiwiSDR receiver";
     public bool HasSessionTuning => OpenWebRx || Kiwi != null;
-    public string Provider => OpenWebRx ? OpenWebRxPage.Provider : Kiwi == null ? "FM-DX" : "KiwiSDR";
+    public string Provider => OpenWebRx ? OpenWebRxPage.Provider : Kiwi == null ? "FM-DX" : Network ?? "KiwiSDR";
 
     public Station ToStation() => new(Name, Address, OpenWebRx ? OpenWebRxPage.MediaFormat :
-        Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : KiwiMediaFormat,
+        Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : Provider + " receiver",
         null, Address, false) { LocalOnly = Local, ReceiverNotes = Notes };
 
     public static FmdxReceiver? FromStation(Station? row) =>
@@ -24,6 +24,9 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
                 new(row.Name, "", "", "", web, Local: row.LocalOnly, OpenWebRx: true),
             MediaFormat when PublicNetwork.TryUrl(row.Url.AbsoluteUri, null, out var fm) &&
                 fm.Scheme == Uri.UriSchemeHttps && fm.Query.Length == 0 => new(row.Name, "", "", "", fm),
+            "UberSDR receiver" or "PhantomSDR receiver" when KiwiCatalogue.TryAddress(row.Url.AbsoluteUri, out var sdr) =>
+                new(row.Name, "", "", "", sdr, new KiwiBand(0.001m, 30m), Notes: row.ReceiverNotes,
+                    Network: row.Format == "UberSDR receiver" ? SdrDirectory.Uber : SdrDirectory.Phantom),
             KiwiMediaFormat when KiwiCatalogue.TryAddress(row.Url.AbsoluteUri, out var kiwi) =>
                 new(row.Name, "", "", "", kiwi, new KiwiBand(0.001m, 30m)),
             LocalMedia.ReceiverFormat when row.LocalOnly && LocalMedia.TryInput(row.Url.AbsoluteUri, out var local) &&
@@ -31,7 +34,7 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
             _ => null
         } : null;
 
-    public override string ToString() => string.Join(", ", new[] { Name, City, Country, OpenWebRx ? Provider : Kiwi == null ? "" : $"KiwiSDR, {Kiwi}" }
+    public override string ToString() => string.Join(", ", new[] { Name, City, Country, OpenWebRx ? Provider : Kiwi == null ? "" : $"{Provider}, {Kiwi}" }
         .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
 
     public bool Matches(string query)

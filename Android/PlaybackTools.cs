@@ -83,7 +83,7 @@ public sealed partial class MainActivity
     private void ShowAlarm()
     {
         var previous = playback.Store.ReadAlarm();
-        var stations = playback.Store.ReadFavourites().Where(row => !row.IsTrack).ToArray();
+        var stations = playback.Store.ReadFavourites().Where(row => !row.IsTrack && !FavouritePlaylist.IsPlaylist(row)).ToArray();
         string status = previous is { } saved && saved.Time > DateTimeOffset.UtcNow && RadioAlarmScheduler.HasPermission(this)
             ? $"Scheduled for {saved.Time.LocalDateTime:f}. {preferences.DisplayName(saved.Station.Name)}."
             : "No alarm scheduled.";

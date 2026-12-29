@@ -39,7 +39,7 @@ internal sealed partial class AndroidPlayback
     internal void StartAlarm(Station station)
     {
         timers.CancelSleep();
-        var entries = Store.ReadFavourites();
+        var entries = Store.ReadFavourites().Where(item => !FavouritePlaylist.IsPlaylist(item)).ToArray();
         int selected = Array.FindIndex(entries, item => item.Url == station.Url);
         if (selected < 0)
             StartEntry([station], 0, fromFavourites: true, wake: true);

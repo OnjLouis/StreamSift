@@ -37,7 +37,7 @@ internal sealed partial class AndroidPlayback
             return;
         }
 
-        var saved = Store.ReadFavourites();
+        var saved = Store.ReadFavourites().Where(item => !FavouritePlaylist.IsPlaylist(item)).ToArray();
         if (IsFavouriteVoiceRequest(query))
         {
             var eligible = saved.Where(IsVoiceRadio).ToArray();
@@ -85,7 +85,7 @@ internal sealed partial class AndroidPlayback
 
             if (voiceLookup != lookup) return;
             if (station == null) Failed?.Invoke("Couldn't find that station. Try its full name.");
-            else PlayVoiceStation(station, Store.ReadFavourites());
+            else PlayVoiceStation(station, Store.ReadFavourites().Where(item => !FavouritePlaylist.IsPlaylist(item)).ToArray());
         }
         catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException or ArgumentException)
         {

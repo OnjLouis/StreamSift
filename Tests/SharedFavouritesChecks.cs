@@ -12,6 +12,22 @@ internal static class SharedFavouritesChecks
             var third = Station("Third", "https://audio.example/third");
             var insecure = Station("Local file", "http://audio.example/live.mp3") with { IsTrack = true };
             var radio = Station("Public HTTP", "http://audio.example/radio.m3u8") with { IsHls = true };
+            var address = new Uri("https://radio.example/stuff/tibtv/playlist.m3u");
+            var bookmark = FavouritePlaylist.SourcePlaylist(address);
+            Check(bookmark?.Name == "tibtv" && bookmark.Url == address && FavouritePlaylist.IsPlaylist(bookmark),
+                "Generic playlist filenames use the containing folder.");
+            Check(FavouritePlaylist.SourcePlaylist(new Uri("https://radio.example/City%20Radio.PLS"))?.Name == "City Radio" &&
+                FavouritePlaylist.SourcePlaylist(new Uri("https://radio.example/live.m3u8?token=x")) == null &&
+                FavouritePlaylist.SourcePlaylist(new Uri("https://radio.example/index.html")) == null &&
+                FavouritePlaylist.SourcePlaylist(new Uri("http://127.0.0.1/local.m3u")) == null,
+                "Only stable public playlist sources can be saved.");
+            var savedList = SharedFavouriteFolder.Sync(Directory.CreateDirectory(Path.Combine(root, "lists")).FullName,
+                [new("", [bookmark!, bookmark!])], null);
+            var exported = FavouritePlaylist.Parse(FavouritePlaylist.Export(savedList.Groups.Single().Stations));
+            Check(exported.Stations.Length == 1 && FavouritePlaylist.IsPlaylist(exported.Stations[0]) &&
+                exported.Stations[0].Url == address && !FavouritePlaylist.IsPlaylist(radio),
+                "One playlist favourite survives sync and export without reclassifying HLS.");
+
             var kiwi = Station("Receiver", "http://kiwi.example:8073/") with { Format = "KiwiSDR receiver" };
             string mixed = Directory.CreateDirectory(Path.Combine(root, "mixed")).FullName;
             var legacy = SharedFavouriteFolder.Sync(mixed, [new("", [first, second])], null);
@@ -70,7 +86,7 @@ internal static class SharedFavouritesChecks
             var pulled = SharedFavouriteFolder.Sync(root, b.Groups, b.Checkpoint);
             Check(pulled.Checkpoint == edited.Checkpoint && pulled.Groups.Last().Stations.SequenceEqual([second]),
                 "A non-seekable document provider reads the desktop history and publishes a compatible revision.");
-            return 14;
+            return 17;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
