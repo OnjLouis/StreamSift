@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.4.30</p>
+<p id="current-version">Version 1.4.31</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -28,6 +28,8 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.4.31</h3>
+<p>Shared favourites now include public HTTP radio stations and receivers. Previously saved stations sync automatically. Older versions can still sync their HTTPS stations.</p>
 <h3>1.4.30</h3>
 <p>Save stable live HLS radio links in Favourites and take them between devices in a playlist. StreamSift recognises more public station addresses and skips temporary links and individual media segments. In Radio Receivers, read and search the owner’s notes about the location, aerial and equipment when available.</p>
 <h3>1.4.29</h3>
@@ -244,7 +246,7 @@ dd { margin-bottom: .5rem; }
 <p>Use Export Favourites or Ctrl+Shift+E to save an M3U8 playlist. Use Import Favourites or Ctrl+Shift+I to open an M3U, M3U8 or PLS file. An imported playlist has its own group. Importing a StreamSift export adds missing entries to Saved in StreamSift. The import reports skipped entries.</p>
 <p>Select favourites with Shift or Ctrl, or use Ctrl+A to select all visible rows. Press Delete or choose Remove Selected Favourites in Favourites or the context menu. In a specific playlist, copies in other playlists stay there. In All Favourites, removal applies to every playlist. A confirmation names the scope.</p>
 <p>In Favourites, press Alt+P to reach the Favourite playlists list. Use Up and Down to choose a playlist, then press Tab for its entries. All Favourites shows the entire library. With focus on a playlist name, press Delete or choose Delete Playlist from the Shift+F10 menu. StreamSift asks for confirmation and keeps any copies of its entries that belong to other playlists.</p>
-<p>Open Preferences and select Playlists and Favourites. Choose the same synced folder on each device. StreamSift syncs quietly when it opens, when you open Favourites, and every 30 seconds while running. It merges changes from different devices automatically. Press F5 in Favourites to sync immediately. Use Default Folder turns off automatic sync. HTTP favourites stay on the PC.</p>
+<p>Open Preferences and select Playlists and Favourites. Choose the same synced folder on each device. StreamSift syncs quietly when it opens, when you open Favourites, and every 30 seconds while running. It merges changes from different devices automatically. Press F5 in Favourites to sync immediately. Use Default Folder turns off automatic sync. Stable public HTTP and HTTPS radio stations and receivers sync across updated devices. Private and temporary addresses are excluded.</p>
 <p>In Results, press Ctrl+A to select all results or hold Shift while moving through the list to select a range. Saving, copying or sending to Foobar2000 includes the full selection in list order. Details shows the first selected result when more than one is selected.</p>
 <p>In Details (Alt+D), use the arrow keys to choose a row. On <strong>Found on</strong>, Enter searches the source page. If the source is the exact same address as the stream, Enter scans the server root instead. That keeps the original scheme and port, but may find nothing if the server has no public listing. On <strong>Stream address</strong>, Enter opens Save Playlist for an HLS stream, or searches the address for other streams. The saved .m3u8 links to that one live stream; it does not download the broadcast. Enter still plays the stream when focus is in Results.</p>
 <p>On <strong>Stream address</strong>, press Shift+Enter to scan the server root, or choose <strong>Scan stream server</strong> from the context menu. Alt+Enter opens an address in your browser. Ctrl+C copies the selected value without the label or extra punctuation. Use the Application key or Shift+F10 to open the context menu.</p>

@@ -216,7 +216,7 @@ if (args is ["--sync-favourites", var folder])
         var changed = !SharedFavouriteFolder.Matches(request.Groups, synced.Checkpoint);
         var localOnly = request.Groups.Select(group => group with
         {
-            Stations = group.Stations.Where(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)).ToArray()
+            Stations = group.Stations.Where(station => !SharedFavouriteFolder.CanShare(station)).ToArray()
         });
         var groups = changed ? synced.Groups.Concat(localOnly)
             .GroupBy(group => group.Key, StringComparer.OrdinalIgnoreCase)

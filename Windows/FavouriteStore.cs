@@ -96,7 +96,7 @@ internal sealed class FavouriteStore
     {
         var localOnly = Groups.Select(group => group with
         {
-            Stations = group.Stations.Where(station => !FavouritePlaylist.CanSave(station, httpsOnly: true)).ToArray()
+            Stations = group.Stations.Where(station => !SharedFavouriteFolder.CanShare(station)).ToArray()
         });
         Save(groups.Concat(localOnly));
     }

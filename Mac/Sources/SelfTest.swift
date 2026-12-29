@@ -172,14 +172,14 @@ func selfTest() throws {
                           foundOn: "http://radio.example/")
     let macGroups = [FavouriteGroup(key: "", stations: [offline])]
     let joined = try Favourites.sync(shared, groups: macGroups, checkpoint: nil, merge: false)
-    try require(joined.checkpoint == remote.checkpoint && joined.groups?.map(\.key) == ["", "Radio Mix"] &&
+    try require(joined.checkpoint != remote.checkpoint && joined.groups?.map(\.key) == ["", "Radio Mix"] &&
                 joined.groups?.flatMap(\.stations).map(\.url) == [offline.url, savedRadio.url, savedTrack.url],
-                "Shared sync reads the other device's groups and preserves Mac-only HTTP favourites")
-    let nextRemote = [FavouriteGroup(key: "Radio Mix", stations: [savedTrack])]
-    _ = try Favourites.sync(shared, groups: nextRemote, checkpoint: remote.checkpoint, merge: false)
+                "Shared sync includes public HTTP favourites alongside the other device's groups")
+    let nextRemote = macGroups + [FavouriteGroup(key: "Radio Mix", stations: [savedTrack])]
+    _ = try Favourites.sync(shared, groups: nextRemote, checkpoint: joined.checkpoint, merge: false)
     let updated = try Favourites.sync(shared, groups: joined.groups ?? [], checkpoint: joined.checkpoint, merge: false)
     try require(updated.groups?.flatMap(\.stations).map(\.url) == [offline.url, savedTrack.url],
-                "Shared sync applies remote deletions without removing Mac-only favourites")
+                "Shared sync applies remote deletions without losing public HTTP favourites")
     let renamed = Station(name: "Local Name", url: savedTrack.url, format: savedTrack.format, bitrate: nil,
                           foundOn: savedTrack.foundOn, isTrack: true)
     let localEdit = [FavouriteGroup(key: "Radio Mix", stations: [renamed])]

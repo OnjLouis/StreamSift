@@ -408,8 +408,8 @@ var desktopOnly = directoryStation with { Name = "Desktop only", Url = httpAddre
 Check(savedFavourites.Merge([directoryStation, desktopOnly], "Playlist") == 2 &&
     savedFavourites.InGroup("Playlist").Length == 2, "A playlist keeps its own membership.");
 savedFavourites.ApplyShared([new SharedFavouriteGroup("Playlist", [directoryStation])]);
-Check(new FavouriteStore(prefsFolder).InGroup("Playlist").Select(row => row.Url).SequenceEqual([stableStream, httpAddress]),
-    "Pulling shared favourites preserves desktop-only HTTP favourites.");
+Check(new FavouriteStore(prefsFolder).InGroup("Playlist").Select(row => row.Url).SequenceEqual([stableStream]),
+    "A shared HTTP station removed on another device stays removed.");
 Check(savedFavourites.Merge([directoryStation], "") == 1 &&
     savedFavourites.RemoveGroup("playlist") && !savedFavourites.RemoveGroup("playlist") &&
     new FavouriteStore(prefsFolder).Groups is [{ Key: "" }] &&

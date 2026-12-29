@@ -10,8 +10,34 @@ internal static class SharedFavouritesChecks
             var first = Station("First", "https://audio.example/first");
             var second = Station("Second", "https://audio.example/second");
             var third = Station("Third", "https://audio.example/third");
-            var insecure = Station("Unshared HTTP station", "http://audio.example/live");
+            var insecure = Station("Local file", "http://audio.example/live.mp3") with { IsTrack = true };
             SharedFavouriteGroup[] source = [new("Playlist", [first, second, insecure])];
+            var radio = Station("Public HTTP", "http://audio.example/radio.m3u8") with { IsHls = true };
+            var kiwi = Station("Receiver", "http://kiwi.example:8073/") with { Format = "KiwiSDR receiver" };
+            string mixed = Directory.CreateDirectory(Path.Combine(root, "mixed")).FullName;
+            var legacy = SharedFavouriteFolder.Sync(mixed, [new("", [first, second])], null);
+            var upgraded = SharedFavouriteFolder.Sync(mixed, [new("", [first, radio, second]), new("Radio", [kiwi])], legacy.Checkpoint);
+            var fresh = SharedFavouriteFolder.Sync(mixed, [], null);
+            Check(fresh.Groups.Length == 2 && fresh.Groups[0].Stations.SequenceEqual([first, radio, second]) &&
+                fresh.Groups[1].Stations.Single() == kiwi, "HTTP live HLS and receivers sync in order after upgrade.");
+            string pathToHistory = Path.Combine(mixed, "StreamSift Shared Favourites");
+            var snapshot = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(pathToHistory, upgraded.Checkpoint.Revision.ToString("N") + ".json")))!;
+            Check(!snapshot["Groups"]!.ToJsonString().Contains("http://"), "Legacy clients see only HTTPS.");
+            var oldEdit = Guid.NewGuid();
+            var visible = new[] { new SharedFavouriteGroup("", [first, third]) };
+            File.WriteAllText(Path.Combine(pathToHistory, oldEdit.ToString("N") + ".json"),
+                System.Text.Json.JsonSerializer.Serialize(new { Version = 1, Id = oldEdit, Parents = new[] { upgraded.Checkpoint.Revision }, Groups = visible }));
+            var afterEdit = SharedFavouriteFolder.Sync(mixed, fresh.Groups, fresh.Checkpoint);
+            Check(afterEdit.Groups[0].Stations.SequenceEqual([first, radio, third]) && afterEdit.Groups[1].Stations.Single() == kiwi,
+                "Older clients can edit HTTPS stations without losing HTTP stations.");
+            var removed = SharedFavouriteFolder.Sync(mixed, visible, afterEdit.Checkpoint);
+            Check(SharedFavouriteFolder.Sync(mixed, [], null).Groups.Single().Stations.SequenceEqual([first, third]),
+                "Explicitly removing all HTTP stations sticks.");
+            Check(SharedFavouriteFolder.SyncSummary([new("", [radio, kiwi])]) == "Favourites synced." &&
+                SharedFavouriteFolder.Sync(mixed, [new("", [first, third, radio with { IsTrack = true },
+                    Station("LAN", "http://192.168.1.10/live"), Station("Temporary", "http://audio.example/live?token=private")])],
+                    removed.Checkpoint).Checkpoint == removed.Checkpoint, "Only stable, public live HTTP addresses can sync.");
+
             var a = SharedFavouriteFolder.Sync(root, source, null);
             Check(a.Groups.Single().Stations.SequenceEqual([first, second]), "Shared snapshots contain mobile-compatible favourites.");
             Check(SharedFavouriteFolder.SyncSummary(source).Contains("One favourite stays on this device", StringComparison.Ordinal) &&
@@ -74,7 +100,7 @@ internal static class SharedFavouritesChecks
                 "Joining cloud revisions keeps changes from both branches and respects removals.");
             Check(SharedFavouriteFolder.Sync(root, reunited.Groups, reunited.Checkpoint).Checkpoint == reunited.Checkpoint,
                 "The merged library has one stable revision.");
-            return 14;
+            return 19;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
