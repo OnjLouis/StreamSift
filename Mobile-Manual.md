@@ -28,6 +28,8 @@ While a receiver is playing, open **Tune** from its picker or **Now Playing** wh
 
 To use a receiver's own web player, touch and hold its row in **Radio Receivers**, then choose **Open Receiver Website** on iPhone and iPad or **Open in Browser** on Android. VoiceOver and TalkBack offer the same commands as row actions.
 
+Choose **UberSDR** or **PhantomSDR** in the receiver type filter, or search the receiver list by name. Tune uses the receiver’s frequency range and available modes. UberSDR needs guest access and PhantomSDR needs its Kiwi bridge enabled. If a receiver is busy or unavailable, try another one.
+
 Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, SSB, CW and narrowband FM. SAS and QAM play both stereo channels. Enter exact frequencies in MHz. Choose **Automatic** under **Frequency step** to use the receiver's band spacing where available, or select a manual step such as 9 kHz or 12.5 kHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
 
 See the [KiwiSDR mode glossary](https://onj.me/streamsift/kiwisdr.html) for what each mode means and when to use it.
@@ -51,6 +53,8 @@ StreamSift remembers your position in up to 100 unfinished audio files and podca
 Set a duration under **Sleep Timer** on iPhone or **Timers** on Android. StreamSift fades the audio out before stopping.
 
 ## Favourites and playlists
+
+To save a public M3U, M3U8, PLS or XSPF playlist as one favourite, open a result’s Info and choose **Add Playlist to Favourites** below **Found on**. Tap that favourite to fetch the latest list. Random and Next skip saved playlists.
 
 Use a result's VoiceOver or TalkBack actions to add it to **Favourites**, copy its address, or choose **Open in Browser**. You can also touch and hold a result to open its menu. **Info** shows the source page, playback address and available metadata. Select the **Playing** or **Title** row in Info to copy the title.
 
