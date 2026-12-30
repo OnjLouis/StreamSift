@@ -83,13 +83,14 @@ func selfTest() throws {
     prefs.recordingFolder = root.appendingPathComponent("Test recordings").path
     prefs.recordingFormat = "FLAC"
     prefs.skipSilenceDb = -60
+    prefs.playerHotkeys = ["Command Shift Keypad Plus", "Option Shift Page Down", "Unassigned"]
     prefs.customFolder = root.path
     prefs.save(to: defaults)
     try require(prefs == Preferences(reading: defaults), "Settings round trip")
     try MainActor.assumeIsolated {
         _ = NSApplication.shared
         let settings = PreferencesWindow(current: prefs, currentFolder: root, manual: {},
-            changeFolder: { _, _, _ in }, syncFavourites: { _ in }, apply: { _ in })
+            changeFolder: { _, _, _ in }, syncFavourites: { _ in }, apply: { _ in true })
         let window = settings.window
         guard let tabs = window.initialFirstResponder as? SettingsTabs else {
             throw UpdateFailure.invalid("Settings start on the tab control")
@@ -106,6 +107,42 @@ func selfTest() throws {
                 try require(control.accessibilityHelp()?.isEmpty == false, "Missing Settings help on \(control)")
             }
         }
+        tabs.selectTabViewItem(withIdentifier: "Global hotkeys")
+        window.sendEvent(key(kVK_Tab, "\t"))
+        guard let capture = window.focusedView as? NSTextField else {
+            throw UpdateFailure.invalid("Global hotkeys must accept a shortcut directly instead of offering presets")
+        }
+        try require(capture.stringValue == prefs.playerHotkeys[0] && capture.accessibilityLabel() == "Play or pause" &&
+                    window.helpControl === capture, "Saved hotkeys, names and F1 help follow keyboard focus")
+        let presets = ((1...12).map { "F\($0)" } + ["Minus", "Equals", "Keypad Minus", "Keypad Plus"]).map { "Command Shift " + $0 }
+            + ["Page Up", "Page Down", "Home", "End"].map { "Option Shift " + $0 }
+        for saved in presets {
+            try require(PlaybackShortcut(saved: saved)?.name == saved, "Keep the original shortcut \(saved)")
+        }
+        try require(PlaybackShortcut(saved: "Control Command F20")?.code == kVK_F20 &&
+                    PlaybackShortcut(saved: "Control F12")?.modifiers == controlKey &&
+                    PlaybackShortcut(saved: "Option Shift Keypad 4")?.code == kVK_ANSI_Keypad4 &&
+                    PlaybackShortcut(saved: "Command W") == nil && PlaybackShortcut(saved: "Shift J") == nil,
+                    "Parse custom shortcuts without capturing typing or common commands")
+        try require(window.performKeyEquivalent(with: key(kVK_PageUp, "", modifiers: [.shift, .option, .function])) &&
+                    capture.stringValue == "Option Shift Page Up", "Capture navigation keys before menu commands")
+        window.sendEvent(key(kVK_ANSI_J, "j", modifiers: [.command, .shift]))
+        try require(capture.stringValue == "Command Shift J" && capture.accessibilityValue() == capture.stringValue,
+                    "Capture a custom global hotkey and expose its value to VoiceOver")
+        window.sendEvent(key(kVK_UpArrow, ""))
+        try require(capture.stringValue == "Command Shift J", "Plain arrows cannot replace a shortcut")
+        window.sendEvent(key(kVK_Delete, ""))
+        try require(capture.stringValue == "Unassigned", "Delete clears the shortcut")
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        try require(window.focusedView === tabs, "Shift+Tab leaves hotkey capture")
+        for name in PlaybackKeys.names {
+            window.sendEvent(key(kVK_Tab, "\t"))
+            try require(window.focusedView is PlaybackKeyField && window.focusedView?.accessibilityLabel() == name,
+                        "Tab reaches \(name)")
+        }
+        window.sendEvent(key(kVK_Tab, "\t"))
+        try require((window.focusedView as? NSButton)?.title == "Cancel", "Tab leaves the last hotkey")
+        window.makeFirstResponder(tabs)
         tabs.selectTabViewItem(at: 0)
         let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
         window.sendEvent(key(kVK_RightArrow, right))

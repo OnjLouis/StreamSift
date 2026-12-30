@@ -1270,6 +1270,12 @@ enum DesktopQueue {
     private func registerPlayerKeys(_ keys: [String]) -> Bool {
         playbackKeys.configure(keys) { [weak self] action in
             guard let self else { return }
+            // Carbon delivers an already registered shortcut instead of a keyDown.
+            if let panel = settings?.window, panel.isKeyWindow, panel.attachedSheet == nil,
+               let field = panel.firstResponder as? PlaybackKeyField, keys.indices.contains(action) {
+                field.assign(keys[action])
+                return
+            }
             switch action {
             case 0: playPause()
             case 1: previousItem()
@@ -1872,11 +1878,12 @@ enum DesktopQueue {
                 self?.changePlaylistsAndFavouritesFolder(on: parent, useDefault: useDefault, changed: changed)
             },
             syncFavourites: { [weak self] in self?.syncSharedFavouritesNow(on: $0) }) { [weak self] choice in
-            guard let self else { return }
+            guard let self else { return false }
             guard registerPlayerKeys(choice.playerHotkeys) else {
+                let conflict = playbackKeys.failedAction ?? 0
                 _ = registerPlayerKeys(preferences.playerHotkeys)
-                showMessage("Global Hotkeys", "A shortcut is already in use. Choose a different hotkey. Settings have not changed.")
-                return
+                settings?.showKeyConflict(conflict)
+                return false
             }
             choice.save(to: defaults)
             preferences = choice
@@ -1885,6 +1892,7 @@ enum DesktopQueue {
             NSApp.appearance = choice.appearance.appKitAppearance
             if !choice.startupUpdates, pendingUpdate?.automatic == true { pendingUpdate = nil }
             setStatus("Settings saved.")
+            return true
         }
         settings = dialog
         dialog.window.makeKeyAndOrderFront(nil)

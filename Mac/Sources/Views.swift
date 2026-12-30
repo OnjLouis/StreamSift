@@ -56,6 +56,7 @@ class KeyboardWindow: NSWindow {
 
     // A menu key equivalent can arrive before sendEvent, especially in sheets.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if attachedSheet == nil, (firstResponder as? PlaybackKeyField)?.capture(event) == true { return true }
         if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .command,
            event.charactersIgnoringModifiers == "3", let focusDetails, attachedSheet == nil {
             focusDetails()
@@ -98,6 +99,7 @@ class KeyboardWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
+            if attachedSheet == nil, (firstResponder as? PlaybackKeyField)?.capture(event) == true { return }
             let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
             if playerKey?(Int(event.keyCode), flags) == true { return }
             switch (Int(event.keyCode), flags) {
@@ -430,7 +432,7 @@ final class StreamTable: NSTableView {
     private var outputs = ReceiverDevice.outputs()
     private let builtIn = NSPopUpButton()
     private let resume = NSButton(checkboxWithTitle: "Resume playback when StreamSift starts", target: nil, action: nil)
-    private var keyMenus: [NSPopUpButton] = []
+    private var keyFields: [PlaybackKeyField] = []
     private let closeToMenuBar = NSButton(checkboxWithTitle: "Keep running in the menu bar when closed", target: nil, action: nil)
     private let mediaPlayer = NSPopUpButton()
     private let choosePlayer = NSButton(title: "Choose Player...", target: nil, action: nil)
@@ -444,7 +446,7 @@ final class StreamTable: NSTableView {
     private let current: Preferences
     private let changeFolder: (NSWindow, Bool, @escaping (URL) -> Void) -> Void
     private let syncFavourites: (NSWindow) -> Void
-    private let apply: (Preferences) -> Void
+    private let apply: (Preferences) -> Bool
     private let manual: () -> Void
     private let soundsHint = "Play sounds when a search starts, succeeds or fails."
     private let folderHint = "Choose a shared folder for saved playlists and automatic favourites sync."
@@ -454,7 +456,7 @@ final class StreamTable: NSTableView {
 
     init(current: Preferences, currentFolder: URL, manual: @escaping () -> Void,
          changeFolder: @escaping (NSWindow, Bool, @escaping (URL) -> Void) -> Void, syncFavourites: @escaping (NSWindow) -> Void,
-         apply: @escaping (Preferences) -> Void) {
+         apply: @escaping (Preferences) -> Bool) {
         self.current = current
         self.manual = manual
         self.apply = apply
@@ -596,13 +598,21 @@ final class StreamTable: NSTableView {
         hotkeys.orientation = .vertical
         hotkeys.alignment = .leading
         hotkeys.edgeInsets = general.edgeInsets
+        hotkeys.addArrangedSubview(NSTextField(labelWithString: "Press a shortcut in a field. Delete clears it."))
         for (index, name) in PlaybackKeys.names.enumerated() {
-            let button = NSPopUpButton()
-            button.addItems(withTitles: PlaybackKeys.choices)
-            if current.playerHotkeys.indices.contains(index) { button.selectItem(withTitle: current.playerHotkeys[index]) }
-            label(name, for: button, hint: "Choose a global hotkey that works while StreamSift is in the background.")
-            keyMenus.append(button)
-            hotkeys.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: name), button]))
+            let field = PlaybackKeyField()
+            field.isEditable = false
+            field.isSelectable = false
+            field.focusRingType = .default
+            field.setAccessibilityRole(.textField)
+            field.stringValue = current.playerHotkeys.indices.contains(index) ? current.playerHotkeys[index] : PlaybackShortcut.unassigned
+            label(name, for: field, hint: "Press a shortcut for use in any app. Use two modifiers with a key, or one with a function key. Delete clears. Tab moves on. Return saves. Escape cancels.")
+            field.widthAnchor.constraint(equalToConstant: 340).isActive = true
+            let caption = NSTextField(labelWithString: name)
+            caption.widthAnchor.constraint(equalToConstant: 172).isActive = true
+            caption.setAccessibilityElement(false)
+            keyFields.append(field)
+            hotkeys.addArrangedSubview(NSStackView(views: [caption, field]))
         }
         for (name, content) in [("General", general), ("Playlists and Favourites", playlists), ("Recording", recording), ("Updates", updateStack), ("Global hotkeys", hotkeys)] {
             let tab = NSTabViewItem(identifier: name)
@@ -629,7 +639,7 @@ final class StreamTable: NSTableView {
             case "Recording":
                 let controls: [NSView?] = [tabs, recordingFormat, chooseRecording, resetRecording, silence, cancel, ok]
                 return controls.compactMap { $0 }
-            case "Global hotkeys": return [tabs] + keyMenus.map { $0 as NSView } + [cancel, ok]
+            case "Global hotkeys": return [tabs] + keyFields.map { $0 as NSView } + [cancel, ok]
             case "Updates": return [tabs, updates] + (silentUpdates.isEnabled ? [silentUpdates] : []) + [cancel, ok]
             case "Playlists and Favourites":
                 let controls: [NSView?] = [tabs, browse, reset, sync, cancel, ok]
@@ -710,6 +720,16 @@ final class StreamTable: NSTableView {
 
     @objc private func updateStartupOptions() { silentUpdates.isEnabled = updates.state == .on }
 
+    func showKeyConflict(_ index: Int) {
+        guard keyFields.indices.contains(index) else { return }
+        tabs.selectTabViewItem(withIdentifier: "Global hotkeys")
+        let field = keyFields[index]
+        window.makeFirstResponder(field)
+        let other = keyFields[..<index].firstIndex { $0.stringValue == field.stringValue }
+        let reason = other.map { "is already assigned to \(PlaybackKeys.names[$0])" } ?? "is unavailable"
+        HelpPanel(title: "Global Hotkeys", text: "\(field.stringValue) \(reason). Choose another shortcut for \(PlaybackKeys.names[index]) or press Delete to clear it.").present(on: window)
+    }
+
     @objc private func accept() {
         let choices = MediaPlayerChoice.choices(customPath: customPlayerPath)
         let selected = choices.indices.contains(mediaPlayer.indexOfSelectedItem)
@@ -727,14 +747,13 @@ final class StreamTable: NSTableView {
         chosen.builtInReceivers = builtIn.indexOfSelectedItem > 0
         chosen.internalAudio = builtIn.indexOfSelectedItem == 2
         chosen.resumeAudio = resume.state == .on
-        chosen.playerHotkeys = keyMenus.map { $0.titleOfSelectedItem ?? PlaybackKeys.choices[0] }
+        chosen.playerHotkeys = keyFields.map(\.stringValue)
         chosen.closeToMenuBar = closeToMenuBar.state == .on
         chosen.startupUpdates = updates.state == .on
         chosen.installUpdatesSilently = silentUpdates.state == .on
         chosen.mediaPlayer = selected
         chosen.customPlayerPath = customPlayerPath
-        apply(chosen)
-        dismiss()
+        if apply(chosen) { dismiss() }
     }
 
     func showHelp() {
