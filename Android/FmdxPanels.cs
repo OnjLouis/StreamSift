@@ -327,6 +327,13 @@ public sealed partial class MainActivity
         AddHeading(body, "Receiver Type");
         AddOptions(types.Select(type => type.Label).ToArray(), Array.FindIndex(types, type => type.Value == fmView.Provider),
             selected => fmView = fmView with { Provider = types[selected].Value });
+        var shared = new CheckBox(this) { Text = "Hide shared tuners", Checked = fmView.HideShared };
+        shared.SetMinHeight(Dp(48));
+        shared.CheckedChange += (_, _) => { fmView = fmView with { HideShared = shared.Checked }; changed(); };
+        body.AddView(shared);
+        AddHeading(body, "Advertised band");
+        AddOptions(FmReceiverView.Bands, Math.Max(0, Array.IndexOf(FmReceiverView.Bands, fmView.Band)),
+            selected => fmView = fmView with { Band = selected == 0 ? null : FmReceiverView.Bands[selected] });
         AddHeading(body, "Country");
         var country = Button(CountryName(), () => { });
         country.Click += (_, _) => ShowReceiverCountries(country, countries, selected =>

@@ -5,10 +5,11 @@ namespace StreamSift;
 
 internal static class ScheduleUpdates
 {
-    internal const long BundledRevision = 2026122902;
+    internal const long BundledRevision = 2026123001;
     private const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaNQ96Miia5tln8k1rPT5SYHKG0Fz4MFA/IAcEyqumnVdffXQohPzn4ncGGZgMv92r5y5QtA8NT/5ENUsthIwxw==";
     private const string Site = "https://onj.me/streamsift/frequencies.";
-    private const int MaximumBytes = 4_000_000;
+    private const int MaximumBytes = 10_000_000;
+    private const int MaximumRows = 100_000;
     private const int MaximumHeader = 256;
     private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "StreamSift", "Schedule");
@@ -53,7 +54,7 @@ internal static class ScheduleUpdates
     {
         using var stream = new MemoryStream(data);
         var result = FrequencyDirectory.Parse(stream);
-        if (result.Length is < 1000 or > 30000) throw new InvalidDataException();
+        if (result.Length is < 1000 or > MaximumRows) throw new InvalidDataException();
         return result;
     }
 
@@ -68,7 +69,7 @@ internal static class ScheduleUpdates
                 var last = File.GetLastWriteTimeUtc(LastCheck);
                 if (last <= DateTime.UtcNow && last > DateTime.UtcNow.AddDays(-1)) return;
                 File.WriteAllText(LastCheck, "");
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
                 using var client = PublicNetwork.CreateClient();
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("StreamSift");
                 async Task<byte[]> Download(string suffix, int limit)

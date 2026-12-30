@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace StreamSift;
 
 public sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address,
-    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null, string? Network = null)
+    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null, string? Network = null, string? AdvertisedBands = null)
 {
     public const string MediaFormat = "FM receiver";
     internal const string KiwiMediaFormat = "KiwiSDR receiver";
@@ -14,7 +14,7 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
     public string Provider => OpenWebRx ? OpenWebRxPage.Provider : Kiwi == null ? "FM-DX" : Network ?? "KiwiSDR";
 
     public Station ToStation() => new(Name, Address, OpenWebRx ? OpenWebRxPage.MediaFormat :
-        Local ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : Provider + " receiver",
+        Local && Kiwi == null ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : Network == "FlyDog" ? KiwiMediaFormat : Provider + " receiver",
         null, Address, false) { LocalOnly = Local, ReceiverNotes = Notes };
 
     public static FmdxReceiver? FromStation(Station? row) =>
@@ -23,7 +23,12 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
             OpenWebRxPage.MediaFormat when LocalMedia.TryPlaybackAddress(row, out var web) && web.Query.Length == 0 =>
                 new(row.Name, "", "", "", web, Local: row.LocalOnly, OpenWebRx: true),
             MediaFormat when PublicNetwork.TryUrl(row.Url.AbsoluteUri, null, out var fm) &&
-                fm.Scheme == Uri.UriSchemeHttps && fm.Query.Length == 0 => new(row.Name, "", "", "", fm),
+                fm.Query.Length == 0 => new(row.Name, "", "", "", fm),
+            KiwiMediaFormat or "Web-888 receiver" when row.LocalOnly &&
+                LocalMedia.TryInput(row.Url.AbsoluteUri, out var home) && LocalMedia.SameOrigin(home, row.FoundOn) &&
+                home.AbsolutePath == "/" && home.Query.Length == 0 =>
+                new(row.Name, "", "", "", home, new KiwiBand(0.001m, 30m), Local: true,
+                    Network: row.Format == KiwiMediaFormat ? null : SdrDirectory.Web888),
             "Web-888 receiver" or "UberSDR receiver" or "PhantomSDR receiver" when KiwiCatalogue.TryAddress(row.Url.AbsoluteUri, out var sdr) =>
                 new(row.Name, "", "", "", sdr, new KiwiBand(0.001m, 30m), Notes: row.ReceiverNotes,
                     Network: row.Format.Split(' ')[0]),
@@ -34,7 +39,23 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
             _ => null
         } : null;
 
-    public override string ToString() => string.Join(", ", new[] { Name, City, Country, Kiwi == null ? Provider : $"{Provider}, {Kiwi}" }
+    public bool SharedTuner => Kiwi == null;
+    public string Coverage
+    {
+        get
+        {
+            if (AdvertisedBands != null) return AdvertisedBands;
+            if (Kiwi == null) return "";
+            bool Covers(decimal low, decimal high) => Kiwi.Minimum < high && Kiwi.Maximum > low;
+            var names = new List<string>();
+            if (Covers(118, 137)) names.Add("Airband");
+            if (Covers(446, 446.2m)) names.Add("PMR446");
+            if (Covers(462.55m, 462.725m) || Covers(467.55m, 467.725m)) names.Add("GMRS");
+            return string.Join(", ", names);
+        }
+    }
+
+    public override string ToString() => string.Join(", ", new[] { Name, City, Country, Kiwi == null ? Provider : $"{Provider}, {Kiwi}", Coverage }
         .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
 
     public bool Matches(string query)
@@ -43,7 +64,7 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
             System.Globalization.CompareOptions.IgnoreNonSpace;
         return query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
             System.Globalization.CultureInfo.InvariantCulture.CompareInfo.IndexOf(
-                $"{Name} {City} {Country} {CountryName} {Provider} {Kiwi} {Address.IdnHost} {Notes}", word, options) >= 0);
+                $"{Name} {City} {Country} {CountryName} {Provider} {Kiwi} {Address.IdnHost} {Notes} {Coverage}", word, options) >= 0);
     }
 }
 
@@ -66,7 +87,7 @@ public sealed class FmdxCatalogue
             .ConfigureAwait(false);
         var bytes = await ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
         var receivers = Read(bytes);
-        if (receivers.Length == 0) throw new InvalidDataException("FMDX returned no public HTTPS receivers.");
+        if (receivers.Length == 0) throw new InvalidDataException("FMDX returned no public receivers.");
         cached = receivers;
         expires = DateTimeOffset.UtcNow.Add(CacheLifetime);
         return receivers;
@@ -86,7 +107,7 @@ public sealed class FmdxCatalogue
                 !entry.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.Number ||
                 !status.TryGetInt32(out int state) || state != PublicStatus ||
                 !PublicNetwork.TryUrl(Text(entry, "url", 2048), null, out var address) ||
-                address.Scheme != Uri.UriSchemeHttps || address.Query.Length != 0)
+                address.Query.Length != 0)
                 continue;
 
             var directory = new UriBuilder(address) { Path = address.AbsolutePath.TrimEnd('/') + "/" }.Uri;
@@ -149,7 +170,7 @@ public static class FmdxAudio
     internal static Uri SocketAddress(FmdxReceiver receiver, string path) =>
         new UriBuilder(new Uri(receiver.Address, path))
         {
-            Scheme = receiver.Local && receiver.Address.Scheme == Uri.UriSchemeHttp ? "ws" : "wss", Port = receiver.Address.Port
+            Scheme = receiver.Address.Scheme == Uri.UriSchemeHttp ? "ws" : "wss", Port = receiver.Address.Port
         }.Uri;
 
     public static async Task<ReceiverAudioStream> OpenAsync(FmdxReceiver receiver, CancellationToken token)
@@ -165,6 +186,7 @@ public static class FmdxAudio
             // Request the same read-only MP3 fallback used by the receiver's public player.
             await connection.Socket.SendAsync("{\"type\":\"fallback\",\"data\":\"mp3\"}"u8.ToArray().AsMemory(),
                 WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+            LastSquelch.Clear();
             return new FmdxAudioStream(connection.Socket, connection);
         }
         catch

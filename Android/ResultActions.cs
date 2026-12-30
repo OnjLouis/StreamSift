@@ -415,7 +415,7 @@ public sealed partial class MainActivity
                 station.DatePublishedLabel is string published ? $"Date published {published}" : null,
                 station.ScanTitle is string title ? $"Scan title: {title}" : null
             }.OfType<string>());
-            info.Text = details;
+            info.Text = FavouritePlaylist.IsPlaylist(station) ? "Opens in search results" : details;
             UpdateTitle(station);
         }
 
@@ -436,6 +436,7 @@ public sealed partial class MainActivity
         private void UpdateTitle(Station station)
         {
             string nameText = activity.preferences.DisplayName(station.Name);
+            if (FavouritePlaylist.IsPlaylist(station)) nameText = $"Playlist: {nameText}";
             string title = markedPlaying ? $"Playing {nameText}" : nameText;
             bool played = activity.playback.Store.IsPodcastPlayed(station);
             name.Text = played ? $"✓  {title}" : title;

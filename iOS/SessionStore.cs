@@ -51,7 +51,9 @@ internal sealed record FavouriteRow(FavouriteGroup Group, int Index)
 
     internal static FavouriteRow[] Visible(IEnumerable<FavouriteGroup> groups, IReadOnlySet<string> collapsed, bool expandAll = false) =>
         groups.SelectMany(group => (!expandAll && collapsed.Contains(group.Key) ? Enumerable.Empty<FavouriteRow>() :
-            Enumerable.Range(0, group.Stations.Length).Select(index => new FavouriteRow(group, index)))
+            Enumerable.Range(0, group.Stations.Length)
+                .OrderByDescending(index => !expandAll && FavouritePlaylist.IsPlaylist(group.Stations[index]))
+                .Select(index => new FavouriteRow(group, index)))
             .Prepend(new FavouriteRow(group, -1))).ToArray();
 }
 

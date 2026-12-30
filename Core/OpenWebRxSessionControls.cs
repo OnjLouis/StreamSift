@@ -15,8 +15,21 @@ internal sealed record ReceiverListeningOptions(bool NarrowFilter = false, int S
     internal const int MinimumToneHz = 400, MaximumToneHz = 2300;
 }
 
+internal sealed record ReceiverProfile(string Id, string Name);
+
 internal sealed class OpenWebRxSessionControls
 {
+    private volatile ReceiverProfile[] profiles = [];
+    private volatile string? activeProfile;
+    internal IReadOnlyList<ReceiverProfile> Profiles => profiles;
+    internal string? ActiveProfile => activeProfile;
+    internal const string ProfileWarning = "Changing this profile can switch bands for everyone using the same tuner.";
+
+    private static string? Field(JsonElement item, string key) =>
+        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value) &&
+        value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 192 } text &&
+        !string.IsNullOrWhiteSpace(text) && !text.Any(char.IsControl) ? text : null;
+
     private const int TranscriptLimit = 16384;
     private const int MaximumChunk = 4096;
     private readonly object textGate = new();
@@ -35,7 +48,17 @@ internal sealed class OpenWebRxSessionControls
 
     internal void Observe(string? type, JsonElement value)
     {
-        if (type == "modes" && value.ValueKind == JsonValueKind.Array)
+        if (type == "profiles" && value.ValueKind == JsonValueKind.Array)
+        {
+            var choices = new List<ReceiverProfile>();
+            foreach (var item in value.EnumerateArray().Take(512))
+                if (Field(item, "id") is { } id && id.Split('|') is [{ Length: > 0 }, { Length: > 0 }] &&
+                    Field(item, "name") is { } name) choices.Add(new(id, name));
+            profiles = choices.DistinctBy(item => item.Id).ToArray();
+        }
+        else if (type == "config" && Field(value, "sdr_id") is { } sdr && Field(value, "profile_id") is { } profile)
+            activeProfile = sdr + "|" + profile;
+        else if (type == "modes" && value.ValueKind == JsonValueKind.Array)
         {
             drmAvailable = value.EnumerateArray().Take(128).Any(IsDrmMode);
             decoders = value.EnumerateArray().Take(128).Select(ReadDecoder).OfType<ReceiverDecoder>()

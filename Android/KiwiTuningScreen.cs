@@ -32,6 +32,9 @@ public sealed partial class MainActivity
         var summary = Text("");
         var list = new ListView(this);
         body.AddView(filter);
+        var band = Button("Change band", () => { });
+        band.TooltipText = OpenWebRxSessionControls.ProfileWarning;
+        body.AddView(band);
         body.AddView(summary);
         body.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));
         int selected = -1;
@@ -45,6 +48,7 @@ public sealed partial class MainActivity
         body.AddView(Bar(previousFrequency, randomFrequency, nextFrequency));
         var page = OpenFmPage("Frequency Directory", body, anchor, out _, options);
         TrackTuning(page);
+        ISessionReceiverAudio? Connected() => playback.ConnectedReceiver(receiver);
         previousFrequency.Click += (_, _) => Browse(-1);
         randomFrequency.Click += (_, _) => Browse(0);
         nextFrequency.Click += (_, _) => Browse(1);
@@ -52,6 +56,16 @@ public sealed partial class MainActivity
         var country = FrequencyDirectory.ReceiverCountry(receiver.CountryName, receiver.Country, receiver.City);
         bool local = country != null && FrequencyDirectory.ReceiverCountryOnly;
         list.ChoiceMode = ChoiceMode.Single;
+        band.Click += (_, _) =>
+        {
+            if (Connected() is not OpenWebRxAudio web) return;
+            ChooseReceiverBand(page, band, web, Connected, message => summary.Text = message, () =>
+            {
+                tuning.Refresh();
+                Reload(opening: true);
+                summary.AnnounceForAccessibility(summary.Text);
+            });
+        };
         void UpdateButtons()
         {
             previousFrequency.Enabled = randomFrequency.Enabled = nextFrequency.Enabled =
@@ -100,7 +114,10 @@ public sealed partial class MainActivity
         void Reload(bool opening = false)
         {
             rows = tuning.Find(filter.Text ?? "", type, order, now, stars, local ? country : null);
-            summary.Text = $"{rows.Length} · {FrequencyDirectory.Categories[type]} · {(local ? country : FrequencyDirectory.Source)} · UTC";
+            var web = Connected() as OpenWebRxAudio;
+            band.Visibility = web?.Controls.Profiles.Count > 1 ? ViewStates.Visible : ViewStates.Gone;
+            var range = web == null ? "" : $"{web.Band} · ";
+            summary.Text = $"{range}{rows.Length} · {FrequencyDirectory.Categories[type]} · {(local ? country : FrequencyDirectory.Source)} · UTC";
             list.Adapter = new FrequencyRows(this, global::Android.Resource.Layout.SimpleListItemSingleChoice,
                 rows.Select(row => row.Label).ToArray());
             selected = FrequencyDirectory.CurrentIndex(rows, tuning.Frequency, tuning.Mode.ToString());
@@ -258,7 +275,7 @@ public sealed partial class MainActivity
         var more = ToolbarButton(Resource.Drawable.toolbar_more, "More Tuning Options", () => { });
         more.Click += (_, _) =>
         {
-            if (Listening() is { } current) ShowReceiverListening(receiver, current, more);
+            if (Listening() is { } current) ShowReceiverListening(receiver, current, more, tuning.Refresh);
         };
         var dialog = OpenFmPage("Tune", Scroll(body), anchor, out _, now, directory, more);
         TrackTuning(dialog);

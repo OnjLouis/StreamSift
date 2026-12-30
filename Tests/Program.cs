@@ -245,7 +245,19 @@ using (var titleClient = new HttpClient(titleFixture))
 }
 var engine = new Discovery(fixtureClient);
 
-const string webReceiverAddress = "https://receivers.example/shortwave/";
+var fmList = FmdxCatalogue.Read("""
+    {"dataset":[
+        {"status":1,"name":"Public","url":"http://167.248.204.133:8080/rx"},
+        {"status":1,"name":"Home","url":"http://192.168.1.5/"},
+        {"status":2,"name":"Locked","url":"http://locked.example/"}
+    ]}
+    """u8.ToArray());
+Require(fmList is [{ Local: false } publicFm] &&
+    FmdxReceiver.FromStation(publicFm.ToStation())?.Address == publicFm.Address &&
+    FmdxAudio.SocketAddress(publicFm, "audio").AbsoluteUri == "ws://167.248.204.133:8080/rx/audio" &&
+    FmdxAudio.SocketAddress(publicFm, "text").AbsoluteUri == "ws://167.248.204.133:8080/rx/text",
+    "FM-DX HTTP playback and tuning retain the port and path and exclude private directory entries.");
+const string webReceiverAddress = "http://receivers.example/shortwave/";
 var receiverFixture = new Fixture();
 receiverFixture.Text(webReceiverAddress, """
     <title>Shortwave fixture</title><div id="openwebrx-frequency-container"></div>

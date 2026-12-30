@@ -12,7 +12,37 @@ public sealed partial class MainActivity
 
     private static void SpeakReceiverSignal(View source, string reading) => source.AnnounceForAccessibility(reading);
 
-    private void ShowReceiverListening(FmdxReceiver receiver, ISessionReceiverAudio initial, View anchor)
+    private void ChooseReceiverBand(Dialog dialog, Button choose, OpenWebRxAudio web,
+        Func<ISessionReceiverAudio?> connected, Action<string> report, Action profileChanged)
+    {
+        var profiles = web.Controls.Profiles.ToArray();
+        int active = Array.FindIndex(profiles, item => item.Id == web.Controls.ActiveProfile);
+        int selected = active;
+        var picker = new AlertDialog.Builder(this).SetTitle("Change band for everyone using this tuner?")!
+            .SetSingleChoiceItems(profiles.Select(item => item.Name).ToArray(), active,
+                (_, args) => selected = args.Which)!
+            .SetNegativeButton("Cancel", (_, _) => { })!
+            .SetPositiveButton("Change band", async (_, _) =>
+            {
+                if (selected < 0 || selected == active || !dialog.IsShowing) return;
+                if (connected() != web) { report("Reconnect this receiver to change bands."); return; }
+                choose.Enabled = false;
+                try
+                {
+                    await web.SelectProfileAsync(profiles[selected].Id, CancellationToken.None);
+                    if (dialog.IsShowing) { choose.Enabled = true; profileChanged(); }
+                }
+                catch (Exception error) when (error is InvalidDataException or IOException or OperationCanceledException
+                    or ObjectDisposedException or System.Net.WebSockets.WebSocketException)
+                {
+                    if (dialog.IsShowing) { choose.Enabled = true; report("The receiver did not confirm the profile change."); }
+                }
+            })!.Show()!;
+        picker.DismissEvent += (_, _) => RestorePanelFocus(choose);
+        TrackTuning(picker);
+    }
+
+    private void ShowReceiverListening(FmdxReceiver receiver, ISessionReceiverAudio initial, View anchor, Action profileChanged)
     {
         ISessionReceiverAudio? Connected() => playback.ConnectedReceiver(receiver);
         bool Connecting() => playback.Current?.Url == receiver.Address &&
@@ -38,7 +68,22 @@ public sealed partial class MainActivity
         Java.Lang.Runnable refresh = null!;
         Action<bool>? refreshTranscript = null;
         if (initial is OpenWebRxAudio web)
+        {
+            var profiles = web.Controls.Profiles.ToArray();
+            if (profiles.Length > 1)
+            {
+                int active = Array.FindIndex(profiles, item => item.Id == web.Controls.ActiveProfile);
+                var choose = Button(active < 0 ? "Receiver profile" : $"Receiver profile · {profiles[active].Name}", () => { });
+                choose.TooltipText = OpenWebRxSessionControls.ProfileWarning;
+                body.AddView(choose);
+                choose.Click += (_, _) =>
+                {
+                    ChooseReceiverBand(dialog, choose, web, Connected, Report, () => { dialog.Dismiss(); profileChanged(); });
+                };
+                body.AddView(Text(OpenWebRxSessionControls.ProfileWarning));
+            }
             AddOpenWebRxListeningControls(body, web, Connected, Connecting, Report, out refreshTranscript);
+        }
         else if (initial is KiwiAudio kiwi)
             AddKiwiListeningControls(body, kiwi, Connected, Connecting, Report);
         body.AddView(feedback);

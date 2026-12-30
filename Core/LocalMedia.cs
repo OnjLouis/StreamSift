@@ -20,6 +20,7 @@ public static class LocalMedia
         bool local = IPAddress.TryParse(host.Trim('[', ']'), out var ip) ? IsLocalAddress(ip) :
             host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith(".home.arpa", StringComparison.OrdinalIgnoreCase);
         if (!local) return false;
         address = uri;
@@ -77,6 +78,19 @@ public static class LocalMedia
                     .ConfigureAwait(false);
                 if (status.IsSuccessStatusCode && status.Content.Headers.ContentType?.MediaType == "application/json")
                     return Result([receiver]);
+            }
+
+            if (input.AbsolutePath == "/" && input.Query.Length == 0)
+            {
+                var title = Extraction.Label(page.Title) ?? input.IdnHost;
+                bool web888 = title.Contains("Web-888", StringComparison.OrdinalIgnoreCase) ||
+                    title.Contains("Web888", StringComparison.OrdinalIgnoreCase);
+                if (web888 || title.Contains("KiwiSDR", StringComparison.OrdinalIgnoreCase) ||
+                    page.QuerySelector("#id-kiwi-container, script[src*='kiwi.js'], script[src*='kiwi.min.js']") != null)
+                {
+                    string format = web888 ? "Web-888 receiver" : "KiwiSDR receiver";
+                    return Result([new Station(title, input, format, null, input, false) { LocalOnly = true }]);
+                }
             }
 
             var rows = new List<Station>();

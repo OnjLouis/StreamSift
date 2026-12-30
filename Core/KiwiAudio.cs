@@ -123,12 +123,17 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
 
     public static async Task<KiwiAudio> OpenAsync(FmdxReceiver receiver, CancellationToken token)
     {
-        if (receiver.Kiwi == null || !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out var address))
-            throw new InvalidDataException("This is not a public KiwiSDR address.");
-        using var client = PublicNetwork.CreateClient();
+        if (receiver.Kiwi == null || (receiver.Local
+                ? receiver.Network is not (null or SdrDirectory.Web888) ||
+                  !LocalMedia.TryInput(receiver.Address.AbsoluteUri, out var address) ||
+                  address.AbsolutePath != "/" || address.Query.Length != 0
+                : !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out address)))
+            throw new InvalidDataException("This is not a valid KiwiSDR address.");
+        HttpClient ReceiverClient() => receiver.Local ? PublicNetwork.CreateLocalClient(receiver.Address) : PublicNetwork.CreateClient();
+        using var client = ReceiverClient();
         bool isUber = receiver.Network == SdrDirectory.Uber, isPhantom = receiver.Network == SdrDirectory.Phantom;
         bool isWeb888 = receiver.Network == SdrDirectory.Web888;
-        if (isWeb888 && !(await SdrDirectory.Web888Directory.GetAsync(client, token).ConfigureAwait(false))
+        if (isWeb888 && !receiver.Local && !(await SdrDirectory.Web888Directory.GetAsync(client, token).ConfigureAwait(false))
             .Any(entry => entry.Address == address))
             throw new InvalidDataException("This Web-888 is no longer publicly listed.");
         KiwiBand currentBand;
@@ -138,7 +143,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             // A synced favourite is not authority to send guest requests to an arbitrary host.
             var directory = isUber ? SdrDirectory.UberDirectory : SdrDirectory.PhantomDirectory;
             var entries = await directory.GetAsync(client, token).ConfigureAwait(false);
-            currentBand = entries.FirstOrDefault(row => row.Address == address)?.Kiwi ??
+            currentBand = entries.FirstOrDefault(row => row.Address == address && row.Network == receiver.Network)?.Kiwi ??
                 throw new InvalidDataException("This receiver is no longer listed for public listening.");
             if (isUber)
             {
@@ -169,7 +174,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             var statusAddress = new Uri(address, "status");
             using var response = await RequestAsync(statusAddress).ConfigureAwait(false);
             byte[] status;
-            if (TryStatusRedirect(statusAddress, response.Headers.Location, (int)response.StatusCode, out var redirected))
+            if (!receiver.Local && TryStatusRedirect(statusAddress, response.Headers.Location, (int)response.StatusCode, out var redirected))
             {
                 using var follow = await RequestAsync(redirected).ConfigureAwait(false);
                 status = await FmdxCatalogue.ReadDocumentAsync(follow, "text/plain", token).ConfigureAwait(false);
@@ -183,8 +188,8 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
         {
             Scheme = address.Scheme == "https" ? "wss" : "ws", Port = address.Port
         }.Uri;
-        var transport = await FmdxConnection.UpgradeAsync(PublicNetwork.CreateClient(), socket, null, token,
-            allowPlaintext: address.Scheme == "http").ConfigureAwait(false);
+        var transport = await FmdxConnection.UpgradeAsync(ReceiverClient(), socket, null, token,
+            allowPlaintext: address.Scheme == "http", local: receiver.Local).ConfigureAwait(false);
         var audio = new KiwiAudio(transport, currentBand, receiver.Address);
         try
         {
@@ -205,6 +210,7 @@ public sealed class KiwiAudio : ReceiverAudioStream, ISessionReceiverAudio
             var header = KiwiFlac.StreamInfo(audio.sampleRate, StereoChannels);
             header.CopyTo(audio.encoded, 0);
             audio.encodedEnd = header.Length;
+            LastSquelch.Clear();
             return audio;
         }
         catch { audio.Dispose(); throw; }

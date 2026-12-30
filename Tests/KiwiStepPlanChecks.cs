@@ -6,6 +6,9 @@ internal static class KiwiStepPlanChecks
     internal static int Run()
     {
         int checks = 0;
+        using (var bundled = typeof(FrequencyDirectory).Assembly.GetManifestResourceStream("StreamSift.Frequencies.tsv")!)
+            Check(FrequencyDirectory.Parse(bundled).Any(row => row.Country == "Switzerland" && row.Mode == "AM" &&
+                row.Dial == 125.725m && row.Category == "Aviation"), "The offline directory includes Swiss airband before any download.");
         var slots = FrequencyDirectory.Find(1, 30, ["USB"], "17.919", 0, 0, false, false);
         var compact = FrequencyDirectory.Find(1, 30, ["USB"], "17.919", 0, 0, false, false, compact: true);
         Check(slots.Length > 1 && compact.Length == 1 && compact[0].Details.Contains("Barrow"), "Compact aviation listings retain details");

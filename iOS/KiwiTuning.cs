@@ -116,11 +116,15 @@ internal sealed class KiwiTuning(Func<ISessionReceiverAudio?> listening, Action 
         Refresh();
     }
 
+    private string? activeProfile;
+
     internal void Refresh()
     {
         var current = attached ? listening() : null;
-        if (!ReferenceEquals(session, current))
+        var profile = (current as OpenWebRxAudio)?.Controls.ActiveProfile;
+        if (!ReferenceEquals(session, current) || activeProfile != profile)
         {
+            activeProfile = profile;
             queued = null;
             worker?.Cancel();
             session = current;

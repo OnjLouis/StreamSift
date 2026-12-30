@@ -18,7 +18,8 @@ internal sealed class FmdxConnection(WebSocket socket, IDisposable transport, Ht
             return await UpgradeAsync(PublicNetwork.CreateLocalClient(receiver.Address), endpoint, origin, token,
                 allowPlaintext: true, local: true).ConfigureAwait(false);
 #if NET6_0
-        return await UpgradeAsync(PublicNetwork.CreateClient(), endpoint, origin, token).ConfigureAwait(false);
+        return await UpgradeAsync(PublicNetwork.CreateClient(), endpoint, origin, token,
+            allowPlaintext: receiver.Address.Scheme == Uri.UriSchemeHttp).ConfigureAwait(false);
 #else
         var invoker = PublicNetwork.CreateWebSocketInvoker();
         var socket = new ClientWebSocket();
@@ -38,7 +39,7 @@ internal sealed class FmdxConnection(WebSocket socket, IDisposable transport, Ht
     }
 
     // .NET 6 cannot pass our public-address HTTP handler to ClientWebSocket.
-    // Use that same handler for the HTTPS upgrade, then let .NET handle WebSocket frames.
+    // Use that same handler for the WebSocket upgrade, then let .NET handle WebSocket frames.
     private const string WebSocketAcceptGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     internal static async Task<FmdxConnection> UpgradeAsync(HttpClient client, Uri endpoint, string? origin,
         CancellationToken token, bool allowPlaintext = false, bool local = false)
@@ -49,7 +50,7 @@ internal sealed class FmdxConnection(WebSocket socket, IDisposable transport, Ht
             var url = new UriBuilder(endpoint) { Scheme = endpoint.Scheme == "wss" ? "https" : "http" }.Uri.AbsoluteUri;
             if ((endpoint.Scheme != "wss" && !(allowPlaintext && endpoint.Scheme == "ws")) ||
                 !(local ? LocalMedia.TryInput(url, out var address) : PublicNetwork.TryUrl(url, null, out address)))
-                throw new WebSocketException(WebSocketError.InvalidMessageType, "The receiver does not have a public secure address.");
+                throw new WebSocketException(WebSocketError.InvalidMessageType, "The receiver has an invalid connection address.");
 
             using var request = new HttpRequestMessage(HttpMethod.Get, address) { Version = HttpVersion.Version11 };
             string key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));

@@ -22,7 +22,8 @@ public static class PublicNetwork
             if (!IPAddress.TryParse(host.Trim('[', ']'), out var ip) || !IsPublic(ip)) return false;
         }
         else if (!host.Contains('.') || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-                 host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
+                 host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase) ||
+                 host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
                  host.EndsWith(".home.arpa", StringComparison.OrdinalIgnoreCase)) return false;
         if (IsDiFm(parsed) && IsDiFmSubscriberRoute(parsed)) return false;
         uri = new UriBuilder(parsed) { Fragment = "" }.Uri;

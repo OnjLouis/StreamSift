@@ -12,6 +12,11 @@ internal static class MobileFavouriteChecks
             var url = new Uri("https://audio.example/radio");
             var station = new Station("listen", url, "MP2", 192, url, false);
             var next = station with { Name = "Next", Url = new Uri(url, "next") };
+            var link = FavouritePlaylist.SourcePlaylist(new Uri(url, "playlist.m3u"))!;
+            var saved = new FavouriteGroup("", [station, link, next]);
+            Check(FavouriteRow.Visible([saved], new HashSet<string>()).Select(row => row.Index).SequenceEqual([-1, 1, 0, 2]) &&
+                FavouriteRow.Visible([saved], new HashSet<string>(), expandAll: true).Select(row => row.Index).SequenceEqual([-1, 0, 1, 2]),
+                "Pin playlist links for browsing without changing saved positions in Edit.");
             var publicList = FavouritePlaylist.Parse("""
                 #EXTM3U
                 #EXTINF:-1,Radio
@@ -112,7 +117,7 @@ internal static class MobileFavouriteChecks
             }
             catch (InvalidDataException) { }
             Check(File.ReadAllText(subscriptions) == "{invalid", "Damaged subscriptions are preserved.");
-            return 24;
+            return 25;
         }
         finally { Directory.Delete(root, recursive: true); }
     }
