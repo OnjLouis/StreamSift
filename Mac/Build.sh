@@ -8,11 +8,21 @@ case "$scratch/" in "$source_dir/"*) echo "Build outside the source tree." >&2; 
 app="$scratch/StreamSift.app"
 [[ ! -e "$app" ]]
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$scratch/cache"
-# Keep the updater's existing archive layout by compiling the offline schedule into the app.
+# Each architecture carries its own copy. Compress before embedding to fit the 1.5 updater.
+xcrun swift - "$source_dir/Core/Frequencies.tsv" "$scratch/schedule.lzfse" <<'SWIFT'
+import Foundation
+let schedule = try NSData(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]), options: [])
+let compressed = try schedule.compressed(using: .lzfse)
+let restored = try compressed.decompressed(using: .lzfse)
+guard restored == schedule else { fatalError("Offline schedule round trip failed.") }
+try compressed.write(to: URL(fileURLWithPath: CommandLine.arguments[2]), options: .atomic)
+SWIFT
 {
-  printf 'func bundledSchedule() -> String { String(decoding: Data(base64Encoded: "'
-  /usr/bin/base64 -i "$source_dir/Core/Frequencies.tsv" | /usr/bin/tr -d '\r\n'
-  printf '")!, as: UTF8.self) }\nimport Foundation\n'
+  printf 'import Foundation\nfunc bundledSchedule() -> String {\n'
+  printf '  guard let compressed = NSData(base64Encoded: "'
+  /usr/bin/base64 -i "$scratch/schedule.lzfse" | /usr/bin/tr -d '\r\n'
+  printf '", options: []), let data = try? compressed.decompressed(using: .lzfse) else { return "" }\n'
+  printf '  return String(decoding: data as Data, as: UTF8.self)\n}\n'
 } > "$scratch/BundledSchedule.swift"
 scanners=()
 for arch in arm64 x64; do
@@ -57,3 +67,15 @@ else
 fi
 codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/StreamSift" --self-test
+
+# Existing updaters enforce both limits before they can run any new code.
+archive="$scratch/update-check.zip"
+max_download=$((32 * 1024 * 1024))
+max_extracted=$((48 * 1024 * 1024))
+/usr/bin/ditto -c -k --keepParent --norsrc --noextattr "$app" "$archive"
+download="$(/usr/bin/stat -f%z "$archive")"
+extracted="$(LC_ALL=C /usr/bin/zipinfo -t "$archive" | /usr/bin/awk '/ bytes uncompressed/ {print $3}')"
+if ! (( download > 0 && download <= max_download && extracted > 0 && extracted <= max_extracted )); then
+  echo "Mac updater size check failed ($download bytes compressed, $extracted extracted)." >&2
+  exit 1
+fi
