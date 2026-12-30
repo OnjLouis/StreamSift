@@ -385,9 +385,10 @@ internal sealed partial class MainWindow
     private void RenderResults(bool preserveSelection, Uri? restoredSelection = null)
     {
         bool fileColumns = FileColumns;
-        var next = showingFavourites ? favouriteView.ApplyFavourites(ActiveResults) : resultView.Apply(ActiveResults);
+        var next = showingFavourites ? favouriteView.ApplyFavourites(ActiveResults, playback.IsPlayed) : resultView.Apply(ActiveResults, isPlayed: playback.IsPlayed);
         bool podcasts = fileColumns && ActiveResults.Length != 0 && ActiveResults.All(row => row.IsPodcastEpisode);
         var names = DisplayNames(next);
+        for (int i = 0; i < names.Length; i++) if (playback.IsPlayed(next[i])) names[i] += ", Played";
         var lines = next.Select((station, i) => ResultLine(station, names[i], fileColumns, podcasts)).ToArray();
         if (!preserveSelection || !visibleResults.SequenceEqual(next) || !resultLines.SequenceEqual(lines))
         {
@@ -1160,7 +1161,7 @@ internal sealed partial class MainWindow
         if (!externalOnly && preferences.InternalAudio)
         {
             var selected = selection[0];
-            int position = paused && playback.Current?.Url == selected.Url ? playback.Position : 0;
+            int position = playback.ResumeAt(selected);
             PlayInternal(selected, position, selection.Length > 1 ? selection : visibleResults);
             return;
         }

@@ -10,7 +10,7 @@ internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFol
     Appearance Theme = Appearance.System, bool ShowToolbar = true, bool CheckForUpdates = true, bool SilentUpdates = false,
     bool CloseToTray = false, bool BuiltInReceivers = false, int ReceiverVolume = 100, string ReceiverDevice = "",
     bool InternalAudio = false, bool ResumeAudio = false, string[]? PlayerHotkeys = null, int SkipBack = 15, int SkipForward = 30,
-    string? RecordingFolder = null, string RecordingFormat = "WAV", int SkipSilenceDb = 0)
+    string? RecordingFolder = null, string RecordingFormat = "WAV", int SkipSilenceDb = 0, bool AutoAdvance = false)
 {
     private const string FileName = "Preferences.json";
     internal string ExportFolder => PlaylistFolder ?? LinuxPaths.DefaultPlaylistFolder;

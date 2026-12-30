@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace StreamSift;
@@ -5,8 +7,16 @@ namespace StreamSift;
 internal sealed class DesktopSession
 {
     private sealed record Snapshot(string Name, string Address, string Format, bool Track, bool Active, int Position,
-        int? Duration = null, Guid? QueueId = null);
-    private sealed record Entry(string Name, string Address, string Format, bool Track, int? Duration);
+        int? Duration = null, Guid? QueueId = null, bool Podcast = false, string? EpisodeKey = null);
+    private sealed record Entry(string Name, string Address, string Format, bool Track, int? Duration,
+        bool Podcast = false, string? EpisodeKey = null);
+    private sealed record Bookmark(string Key, int Seconds);
+    private sealed record History(Bookmark[] Positions, string[] Played);
+    private const int PositionLimit = 100;
+    private const int PlayedLimit = 50000;
+    private readonly List<Bookmark> positions = [];
+    private readonly HashSet<string> played = new(StringComparer.Ordinal);
+    private readonly string? historyPath;
     private sealed record SavedQueue(Guid Id, Entry[] Items);
     private const int QueueLimit = 4 * 1024 * 1024;
     private readonly string? path;
@@ -25,6 +35,18 @@ internal sealed class DesktopSession
     internal DesktopSession(string? directory)
     {
         if (directory == null) return;
+        historyPath = Path.Combine(directory, "ListeningHistory.json");
+        try
+        {
+            using var history = File.OpenRead(historyPath);
+            if (history.Length <= QueueLimit && JsonSerializer.Deserialize<History>(history) is { Positions: not null, Played: not null } savedHistory)
+            {
+                positions.AddRange(savedHistory.Positions.Where(p => p is { Key.Length: 64, Seconds: > 0 and <= 604800 })
+                    .DistinctBy(p => p.Key).Take(PositionLimit));
+                played.UnionWith(savedHistory.Played.Where(key => key is { Length: 64 }).Take(PlayedLimit));
+            }
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }
         path = Path.Combine(directory, "Playback.json");
         queuePath = Path.Combine(directory, "PlaybackQueue.json");
         try
@@ -32,7 +54,7 @@ internal sealed class DesktopSession
             using var input = File.OpenRead(path);
             if (input.Length > 16384 || JsonSerializer.Deserialize<Snapshot>(input) is not { } saved ||
                 !Uri.TryCreate(saved.Address, UriKind.Absolute, out var address)) return;
-            var item = new Station(saved.Name, address, saved.Format, null, address, false, IsTrack: saved.Track) { EpisodeDurationSeconds = saved.Duration };
+            var item = new Station(saved.Name, address, saved.Format, null, address, false, IsTrack: saved.Track) { EpisodeDurationSeconds = saved.Duration, IsPodcastEpisode = saved.Podcast, PodcastEpisodeKey = saved.EpisodeKey };
             if (!CanRestore(item)) return;
             Start(item, [], saved.Position);
             WasPlaying = saved.Active;
@@ -46,7 +68,7 @@ internal sealed class DesktopSession
             {
                 if (entry == null || !Uri.TryCreate(entry.Address, UriKind.Absolute, out var uri)) continue;
                 var row = new Station(entry.Name, uri, entry.Format, null, uri, false, IsTrack: entry.Track)
-                    { EpisodeDurationSeconds = entry.Duration };
+                    { EpisodeDurationSeconds = entry.Duration, IsPodcastEpisode = entry.Podcast, PodcastEpisodeKey = entry.EpisodeKey };
                 if (CanRestore(row)) rows.Add(row);
             }
             RestoreList(rows.ToArray(), item);
@@ -104,6 +126,32 @@ internal sealed class DesktopSession
         return currentIndex >= 0 && target >= 0 && target < queue.Length ? queue[target] : null;
     }
 
+    private static string? Key(Station row)
+    {
+        if (!row.IsTrack || row.IsVideo || row.IsHls) return null;
+        if (row.IsPodcastEpisode && row.PodcastEpisodeKey is { Length: 64 } key && key.All(Uri.IsHexDigit)) return key;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Url.AbsoluteUri)));
+    }
+
+    internal int ResumeAt(Station row)
+    {
+        if (Key(row) is not { } key) return 0;
+        int seconds = Current != null && Key(Current) == key ? Position : positions.Find(p => p.Key == key)?.Seconds ?? 0;
+        return row.EpisodeDurationSeconds is > 0 && seconds >= row.EpisodeDurationSeconds ? 0 : seconds;
+    }
+
+    internal bool IsPlayed(Station row) => row.IsPodcastEpisode && Key(row) is { } key && played.Contains(key);
+
+    internal Station? AfterCompletion(bool enabled) =>
+        enabled && Current?.IsTrack == true && Move(1) is { IsTrack: true } next ? next : null;
+
+    internal void Finish()
+    {
+        if (Current is { IsPodcastEpisode: true } && Key(Current) is { } key && played.Add(key) && played.Count > PlayedLimit)
+            played.Remove(played.First());
+        Remember(0, false);
+    }
+
     internal void Remember(int seconds, bool active)
     {
         Position = Current?.IsTrack == true ? Math.Clamp(seconds, 0, 604800) : 0;
@@ -111,6 +159,14 @@ internal sealed class DesktopSession
         if (path == null || queuePath == null || Current == null) return;
         try
         {
+            if (historyPath != null && Key(Current) is { } key)
+            {
+                positions.RemoveAll(p => p.Key == key);
+                if (Position > 0) positions.Insert(0, new(key, Position));
+                if (positions.Count > PositionLimit) positions.RemoveAt(PositionLimit);
+                Directory.CreateDirectory(Path.GetDirectoryName(historyPath)!);
+                Write(historyPath, JsonSerializer.SerializeToUtf8Bytes(new History(positions.ToArray(), played.ToArray())));
+            }
             if (!CanRestore(Current))
             {
                 persisted = null;
@@ -123,7 +179,7 @@ internal sealed class DesktopSession
             if (!ReferenceEquals(persisted, queue))
             {
                 var entries = queue.Where(CanRestore).Select(row =>
-                    new Entry(row.Name, row.Url.AbsoluteUri, row.Format, row.IsTrack, row.EpisodeDurationSeconds)).ToArray();
+                    new Entry(row.Name, row.Url.AbsoluteUri, row.Format, row.IsTrack, row.EpisodeDurationSeconds, row.IsPodcastEpisode, row.PodcastEpisodeKey)).ToArray();
                 var id = Guid.NewGuid();
                 var data = JsonSerializer.SerializeToUtf8Bytes(new SavedQueue(id, entries));
                 if (entries.Length > 1 && data.Length <= QueueLimit)
@@ -139,7 +195,7 @@ internal sealed class DesktopSession
                 persisted = queue;
             }
             Write(path, JsonSerializer.SerializeToUtf8Bytes(new Snapshot(Current.Name, Current.Url.AbsoluteUri,
-                Current.Format, Current.IsTrack, active, Position, Duration, queueId)));
+                Current.Format, Current.IsTrack, active, Position, Duration, queueId, Current.IsPodcastEpisode, Current.PodcastEpisodeKey)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

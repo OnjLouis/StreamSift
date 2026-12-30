@@ -15,7 +15,7 @@ static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, r
     row.FoundOn.AbsoluteUri, row.Listeners, row.IsVideo, row.IsHls, row.IsTrack, row.DateModified, row.DateModifiedLabel,
     row.FileSizeBytes, row.FileSizeLabel, row.ScanTitle,
     row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
-    row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment, row.LocalOnly);
+    row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment, row.LocalOnly, row.PodcastEpisodeKey);
 
 static string FmStateReply(FmdxLiveState state, bool supportsMono = true)
 {
@@ -458,7 +458,7 @@ return 0;
 internal sealed record ResultRow(string Name, string Url, string Format, int? Bitrate, string FoundOn, int? Listeners,
     bool IsVideo, bool IsHls, bool IsTrack, DateTime? DateModified, string? DateModifiedLabel, long? FileSizeBytes,
     string? FileSizeLabel, string? ScanTitle, bool IsPodcastEpisode, string? DatePublished, string? DatePublishedLabel,
-    int? EpisodeDurationSeconds, string? EpisodeDurationLabel, string? PodcastComment, bool LocalOnly = false);
+    int? EpisodeDurationSeconds, string? EpisodeDurationLabel, string? PodcastComment, bool LocalOnly = false, string? PodcastEpisodeKey = null);
 internal sealed record FavouriteReply(ResultRow[] Stations, int Skipped, bool IsStreamSiftExport);
 internal sealed record SharedSyncRequest(SharedFavouriteGroup[] Groups, string? Checkpoint, bool Merge);
 internal sealed record SharedSyncGroup(string Key, ResultRow[] Stations);

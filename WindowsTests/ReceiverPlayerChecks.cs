@@ -93,6 +93,19 @@ internal static class ReceiverPlayerChecks
             while (player.IsPlaying) await Task.Delay(10, token);
             check(player.Completed && sink.Writes.CurrentCount is >= 98 and <= 101,
                 "Resuming three seconds of HLS one second in plays the two remaining seconds");
+            using var silent = new SilentFm();
+            byte[] block = new byte[384];
+            await silent.ReadAsync(block, token);
+            server = Respond("episode.mp3", Enumerable.Repeat(block, 125).SelectMany(x => x).ToArray());
+            var episode = track with { Url = new Uri(url, "episode.mp3"), Format = "MP3", IsHls = false, IsPodcastEpisode = true };
+            var episodeInput = await MediaInput.OpenAsync(episode, token);
+            var episodeSink = new Sink();
+            using var resumed = new DirectReceiver(episodeInput, () => { }, (_, _, _) => episodeSink) { StartPosition = 1 };
+            await resumed.StartAsync(token);
+            await server;
+            while (resumed.IsPlaying) await Task.Delay(10, token);
+            check(resumed.Completed && episodeSink.Writes.CurrentCount is >= 95 and <= 102,
+                "A resumed MP3 episode reaches a natural end after the remaining audio");
         }
         finally
         {
@@ -254,6 +267,34 @@ internal static class ReceiverPlayerChecks
         state.Start(item with { Url = new Uri("https://example.org/file?token=temporary") }, [], 2);
         state.Remember(2, true);
         check(new DesktopSession(directory).Current == null, "Never restore a signed query or a stale previous station");
+        var episode = item with { IsPodcastEpisode = true, PodcastEpisodeKey = new string('A', 64) };
+        var another = episode with { Url = new Uri("https://example.org/episode2.mp3"), PodcastEpisodeKey = new string('B', 64) };
+        state.Start(episode, [episode, another, channel], 0);
+        state.Remember(76, true);
+        check(!new Preferences().AutoAdvance && state.AfterCompletion(false) == null && state.AfterCompletion(true) == another,
+            "Advance only when enabled and a file follows");
+        state.Start(another, state.Queue, 0);
+        state.Remember(34, false);
+        loaded = new DesktopSession(directory);
+        check(loaded.ResumeAt(episode with { Url = new Uri("https://example.net/media?token=temporary") }) == 76 &&
+            loaded.ResumeAt(another) == 34 && loaded.ResumeAt(channel) == 0, "Resume episodes independently by feed identity");
+        check(loaded.AfterCompletion(true) == null && !loaded.IsPlayed(another), "Never auto-advance into radio or mark a pause played");
+        loaded.Finish();
+        state = new DesktopSession(directory);
+        check(state.IsPlayed(another) && !state.IsPlayed(episode) && state.ResumeAt(another) == 0 &&
+            state.ResumeAt(episode) == 76, "Finishing a restored episode clears only that position and marks it played");
+        check(new ResultView(Order: ResultOrder.PlayedFirst).Apply([episode, another], isPlayed: state.IsPlayed)[0] == another &&
+            new ResultView(Order: ResultOrder.UnplayedFirst).Apply([another, episode], isPlayed: state.IsPlayed)[0] == episode,
+            "Sort episodes by completion");
+        for (int i = 0; i < 100; i++)
+        {
+            var file = item with { Url = new Uri($"https://example.org/{i}.mp3"), PodcastEpisodeKey = null };
+            state.Start(file, [], 0);
+            state.Remember(i + 1, false);
+        }
+        loaded = new DesktopSession(directory);
+        check(loaded.ResumeAt(episode) == 0 && loaded.IsPlayed(another) && loaded.ResumeAt(state.Current!) == 100,
+            "Keep the latest hundred unfinished files separately from played episodes");
         check(PlayerKeys.Names.Length == 7 && PlayerKeys.Names[6] == "Show or hide StreamSift" &&
             PlayerKeys.Read(Enumerable.Repeat("None", 6).ToArray(), 6) == Keys.None,
             "Show or hide starts unassigned with existing hotkeys");

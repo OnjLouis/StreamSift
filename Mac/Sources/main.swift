@@ -1,7 +1,47 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
+
+struct ListeningHistory: Codable {
+    private struct Bookmark: Codable {
+        let id: String
+        let seconds: Int
+    }
+    private var positions: [Bookmark] = []
+    private var played = Set<String>()
+    private static let positionLimit = 100
+    private static let playedLimit = 50000
+
+    private func key(_ item: Station) -> String? {
+        guard item.isTrack == true, item.isHls != true, item.isVideo != true else { return nil }
+        if item.isPodcastEpisode == true, let id = item.podcastEpisodeKey, id.count == 64, id.allSatisfy(\.isHexDigit) { return id }
+        return SHA256.hash(data: Data(item.url.utf8)).map { String(format: "%02X", $0) }.joined()
+    }
+
+    func isPlayed(_ item: Station) -> Bool {
+        item.isPodcastEpisode == true && key(item).map(played.contains) == true
+    }
+
+    func position(_ item: Station) -> Int {
+        guard let id = key(item), let seconds = positions.first(where: { $0.id == id })?.seconds,
+              seconds > 0, seconds < (item.episodeDurationSeconds ?? 604800) else { return 0 }
+        return seconds
+    }
+
+    mutating func save(_ item: Station, seconds: Int, finished: Bool = false) {
+        guard let id = key(item) else { return }
+        positions.removeAll { $0.id == id }
+        if finished && item.isPodcastEpisode == true {
+            if !played.contains(id) && played.count >= Self.playedLimit { played.removeFirst() }
+            played.insert(id)
+        } else if !finished && seconds > 0 {
+            positions.insert(Bookmark(id: id, seconds: seconds), at: 0)
+            if positions.count > Self.positionLimit { positions.removeLast() }
+        }
+    }
+}
 
 enum DesktopQueue {
     static func neighbour(_ queue: [Station], current: Station?, delta: Int) -> Station? {
@@ -25,7 +65,8 @@ enum DesktopQueue {
         return items.compactMap { item in
             guard reusable(item), seen.insert(item.url).inserted else { return nil }
             return Station(name: item.name, url: item.url, format: item.format, bitrate: nil, foundOn: item.url,
-                           isTrack: item.isTrack, episodeDurationSeconds: item.episodeDurationSeconds)
+                           isTrack: item.isTrack, isPodcastEpisode: item.isPodcastEpisode, podcastEpisodeKey: item.podcastEpisodeKey,
+                           episodeDurationSeconds: item.episodeDurationSeconds)
         }
     }
 
@@ -71,6 +112,10 @@ enum DesktopQueue {
     private let nowPlaying = NSButton(title: "Now Playing…", target: nil, action: nil)
     private let tuneReceiver = NSButton(title: "Tune Receiver…", target: nil, action: nil)
     private let defaults = UserDefaults.standard
+    private lazy var listening = defaults.data(forKey: "ListeningHistory").flatMap {
+        try? JSONDecoder().decode(ListeningHistory.self, from: $0)
+    } ?? ListeningHistory()
+    private var autoAdvance: Bool { defaults.bool(forKey: "AutoAdvanceFiles") }
     private lazy var history = SearchHistory(reading: defaults)
     private var historyOpen = false
     private var settings: PreferencesWindow?
@@ -707,7 +752,7 @@ enum DesktopQueue {
         address.stringValue = saved.input
         allStations = saved.stations
         resultView = saved.view
-        render(resultView.apply(allStations), preserving: Set(saved.selection.map { [$0] } ?? []))
+        render(resultView.apply(allStations, isPlayed: listening.isPlayed), preserving: Set(saved.selection.map { [$0] } ?? []))
         setStatus("Restored \(stations.count) \(stations.count == 1 ? "stream" : "streams") from a saved search. Press Command+R to refresh.")
         return true
     }
@@ -726,7 +771,7 @@ enum DesktopQueue {
         fileIndexResults = fileIndex
         resultView = ResultView.forSearch(fileIndex: fileIndex, preferListedOrder: preferListedOrder)
         resultQuery = ""
-        render(resultView.apply(found), preserving: [])
+        render(resultView.apply(found, isPlayed: listening.isPlayed), preserving: [])
     }
 
     private func render(_ results: [Station], preserving selection: Set<String>, switching: Bool = false) {
@@ -741,6 +786,7 @@ enum DesktopQueue {
             guard counts[group(row), default: []].count > 1, let url = URL(string: row.url) else { return row.name }
             return "\(row.name) (\(url.host ?? "")\(url.path))"
         }
+        for i in found.indices where listening.isPlayed(found[i]) { names[i] += ", Played" }
         table.setFileColumns(visibleFileColumns, podcasts: podcasts)
         table.reloadData()
         if !found.isEmpty {
@@ -776,7 +822,7 @@ enum DesktopQueue {
             let changed = ResultView(format: formats.indices.contains(index) ? formats[index] : nil,
                                     order: orders.indices.contains(sortIndex) ? orders[sortIndex] : .search)
             if showingFavourites { favouriteView = changed } else { resultView = changed }
-            render(changed.apply(activeResults), preserving: Set(selectedStations.map(\.url)))
+            render(changed.apply(activeResults, isPlayed: listening.isPlayed), preserving: Set(selectedStations.map(\.url)))
             setStatus("Showing \(stations.count) of \(activeResults.count) \(showingFavourites ? "favourites" : tracks ? "tracks" : "streams").")
             window.makeFirstResponder(table)
         }
@@ -923,7 +969,7 @@ enum DesktopQueue {
                   !allStations.contains(where: { $0.url == row.url }) else { return }
             let firstResult = allStations.isEmpty
             allStations.append(row)
-            render(resultView.apply(allStations), preserving: Set(selectedStations.map(\.url)))
+            render(resultView.apply(allStations, isPlayed: listening.isPlayed), preserving: Set(selectedStations.map(\.url)))
             if firstResult { setStatus("Results are ready. Still searching...") }
         }
         do {
@@ -1038,12 +1084,12 @@ enum DesktopQueue {
                     fileIndexResults = found.entryWasFileIndex == true
                     resultView = sameResultType ? resultView.retainingAvailable(in: allStations, fileIndex: fileIndexResults)
                         : ResultView.forSearch(fileIndex: fileIndexResults, preferListedOrder: found.preferListedOrder == true)
-                    render(resultView.apply(allStations), preserving: Set(selectedStations.map(\.url)))
+                    render(resultView.apply(allStations, isPlayed: listening.isPlayed), preserving: Set(selectedStations.map(\.url)))
                 } else if !stations.isEmpty && podcast == nil {
                     allStations = found.stations
                     fileIndexResults = found.entryWasFileIndex == true
                     resultView = ResultView.forSearch(fileIndex: fileIndexResults, preferListedOrder: found.preferListedOrder == true)
-                    render(resultView.apply(allStations), preserving: Set(selectedStations.map(\.url)))
+                    render(resultView.apply(allStations, isPlayed: listening.isPlayed), preserving: Set(selectedStations.map(\.url)))
                 } else {
                     load(found.stations, fileIndex: found.entryWasFileIndex == true, preferListedOrder: found.preferListedOrder == true)
                 }
@@ -1293,13 +1339,18 @@ enum DesktopQueue {
         }
     }
 
-    private func saveAudio(active: Bool) {
+    private func saveAudio(active: Bool, finished: Bool = false) {
+        if let item = playingItem, item.isTrack == true {
+            listening.save(item, seconds: elapsed, finished: finished)
+            if let data = try? JSONEncoder().encode(listening) { defaults.set(data, forKey: "ListeningHistory") }
+        }
         guard let item = playingItem, DesktopQueue.reusable(item) else {
             defaults.removeObject(forKey: "LastAudio")
             defaults.removeObject(forKey: "LastAudioQueue")
             return
         }
         defaults.set(["name": item.name, "url": item.url, "format": item.format, "track": item.isTrack == true,
+                      "podcast": item.isPodcastEpisode == true, "episodeKey": item.podcastEpisodeKey ?? "",
                       "duration": item.episodeDurationSeconds ?? 0,
                       "position": item.isTrack == true ? elapsed : 0, "active": active], forKey: "LastAudio")
     }
@@ -1308,6 +1359,8 @@ enum DesktopQueue {
         guard let saved = defaults.dictionary(forKey: "LastAudio"), let url = saved["url"] as? String,
               let name = saved["name"] as? String, let format = saved["format"] as? String else { return }
         var item = Station(name: name, url: url, format: format, bitrate: nil, foundOn: url, isTrack: saved["track"] as? Bool)
+        item.isPodcastEpisode = saved["podcast"] as? Bool
+        item.podcastEpisodeKey = saved["episodeKey"] as? String
         if let duration = saved["duration"] as? Int, duration > 0 { item.episodeDurationSeconds = duration }
         guard DesktopQueue.reusable(item) else { return }
         playingItem = item
@@ -1390,6 +1443,7 @@ enum DesktopQueue {
             cancelSeek()
             guard reply == "ready" else { failFM(candidate); updatePlayerPanel(); return }
             fmTuning?.dismiss()
+            if fmPlaying && fmSession?.builtIn == true { saveAudio(active: false) }
             fmSession?.close()
             fmSession = candidate
             pendingFM = nil
@@ -1416,7 +1470,7 @@ enum DesktopQueue {
     }
     private func movePlayback(_ delta: Int) {
         guard let item = neighbour(delta) else { return }
-        playInternal(item, seconds: 0)
+        playInternal(item, seconds: listening.position(item))
     }
 
     @objc private func playPause() {
@@ -1446,6 +1500,11 @@ enum DesktopQueue {
                 case 2: nextItem()
                 case 3: stopReceiver()
                 case 4: recordReceiver()
+                case 5:
+                    if let panel = playerPanel, let session = fmSession, session.builtIn && session.media == nil {
+                        showFMTuning(session.receiver, parent: panel.window)
+                    }
+                case 6: defaults.set(!autoAdvance, forKey: "AutoAdvanceFiles")
                 default: break
                 }
                 updatePlayerPanel()
@@ -1473,7 +1532,8 @@ enum DesktopQueue {
         playerPanel?.update(title + (streamTitle.isEmpty ? "" : "\n" + streamTitle), active, recording,
                             canGoBack: neighbour(-1) != nil, canGoForward: neighbour(1) != nil,
                             preferences, track: preferences.internalAudio && playingItem?.isTrack == true,
-                            elapsed: seeking ?? elapsed, duration: playingItem?.episodeDurationSeconds)
+                            elapsed: seeking ?? elapsed, duration: playingItem?.episodeDurationSeconds,
+                            tunable: fmSession.map { canTuneFM($0.receiver) } ?? false, autoAdvance: autoAdvance)
         var caption = "StreamSift"
         if active, let item = playingItem {
             caption += " - " + (streamTitle.isEmpty || streamTitle == item.name ? item.name : streamTitle + " - " + item.name)
@@ -1509,7 +1569,7 @@ enum DesktopQueue {
             return
         }
         if preferences.internalAudio && !external {
-            startMedia(first, seconds: paused && playingItem?.url == first.url ? elapsed : 0,
+            startMedia(first, seconds: paused && playingItem?.url == first.url ? elapsed : listening.position(first),
                        queue: selection.count > 1 ? selection : stations)
             return
         }
@@ -1678,7 +1738,6 @@ enum DesktopQueue {
 
     @objc private func stopReceiver() {
         guard fmSession?.builtIn == true else { return }
-        elapsed = 0
         paused = false
         saveAudio(active: false)
         stopFMPlayback()
@@ -1745,6 +1804,7 @@ enum DesktopQueue {
                 let playing = await candidate.request("playing")
                 guard pendingFM === candidate else { return }
                 if playing == "yes" {
+                    if fmPlaying && fmSession?.builtIn == true { saveAudio(active: false) }
                     fmSession?.close()
                     fmSession = candidate
                     pendingFM = nil
@@ -1798,10 +1858,20 @@ enum DesktopQueue {
                 guard !Task.isCancelled, fmSession === session else { return }
                 if !fmPlaying {
                     if session.builtIn {
-                        if reply == "finished" { elapsed = 0 }
-                        saveAudio(active: false)
+                        let finished = reply == "finished"
+                        if finished { elapsed = 0 }
+                        saveAudio(active: false, finished: finished)
                         updatePlayerPanel()
-                        if reply == "finished" { setStatus("Playback finished."); break }
+                        if finished {
+                            if let item = playingItem, item.isPodcastEpisode == true, stations.contains(where: { $0.url == item.url }) {
+                                render(activeView.apply(activeResults, isPlayed: listening.isPlayed),
+                                       preserving: Set(selectedStations.map(\.url)), switching: true)
+                            }
+                            setStatus("Playback finished.")
+                            if autoAdvance && pendingFM == nil && playingItem?.isTrack == true,
+                               let next = neighbour(1), next.isTrack == true { movePlayback(1) }
+                            break
+                        }
                     }
                     fmTuning?.dismiss()
                     if let reply, reply != "no" {
@@ -2162,7 +2232,7 @@ extension StreamSiftApp {
         if showingFavourites { refreshFavouritePlaylists() }
         resultQuery = showingFavourites ? favouriteResultQuery : searchResultQuery
         table.setAccessibilityLabel(showingFavourites ? "Favourites" : "Results")
-        render(activeView.apply(activeResults), preserving: showingFavourites ? favouriteSelection : searchSelection, switching: true)
+        render(activeView.apply(activeResults, isPlayed: listening.isPlayed), preserving: showingFavourites ? favouriteSelection : searchSelection, switching: true)
         let favouriteStatus = playlistEntries.isEmpty ? "No favourites." : "Showing \(stations.count) of \(playlistEntries.count) favourites."
         setStatus(showingFavourites ? favouriteStatus + " Press Escape to return to search results." : searchStatus)
         window.makeFirstResponder(stations.isEmpty ? showingFavourites ? playlistTable : status : table)
@@ -2180,7 +2250,7 @@ extension StreamSiftApp {
 
     private func showFavouritePlaylist() {
         favouriteView = favouriteView.retainingAvailable(in: playlistEntries)
-        render(favouriteView.apply(playlistEntries), preserving: [], switching: true)
+        render(favouriteView.apply(playlistEntries, isPlayed: listening.isPlayed), preserving: [], switching: true)
         setStatus("\(stations.count) \(stations.count == 1 ? "favourite" : "favourites").")
     }
 
@@ -2407,7 +2477,7 @@ extension StreamSiftApp {
         favouriteView = favouriteView.retainingAvailable(in: playlistEntries)
         if showingFavourites {
             let hadFocus = window.focusedView === table || window.focusedView === details
-            render(favouriteView.apply(playlistEntries), preserving: Set(selectedStations.map(\.url)))
+            render(favouriteView.apply(playlistEntries, isPlayed: listening.isPlayed), preserving: Set(selectedStations.map(\.url)))
             if stations.isEmpty && hadFocus { window.makeFirstResponder(playlistTable) }
         } else { refreshNavigation() }
     }

@@ -943,12 +943,12 @@ internal sealed partial class MainForm : AppearanceForm
             (station.ScanTitle is string title ? ", Playing, " + title : "")) { Tag = station };
     }
 
-    private void RenderResults(bool preserveSelection, Uri? restoredSelection = null)
+    private void RenderResults(bool preserveSelection, Uri? restoredSelection = null, bool playedChanged = false)
     {
         bool fileColumns = FileColumns;
-        var next = showingFavourites ? favouriteView.ApplyFavourites(ActiveResults) : resultView.Apply(ActiveResults);
+        var next = showingFavourites ? favouriteView.ApplyFavourites(ActiveResults, playback.IsPlayed) : resultView.Apply(ActiveResults, isPlayed: playback.IsPlayed);
         bool podcasts = fileColumns && ActiveResults.Length != 0 && ActiveResults.All(row => row.IsPodcastEpisode);
-        if (!preserveSelection || results.ShowsFileColumns != fileColumns ||
+        if (playedChanged || !preserveSelection || results.ShowsFileColumns != fileColumns ||
             results.ShowsPodcastColumns != podcasts || !visibleResults.SequenceEqual(next))
         {
             HashSet<Uri> selected = preserveSelection ? SelectedStreams().Select(s => s.Url).ToHashSet() :
@@ -956,6 +956,7 @@ internal sealed partial class MainForm : AppearanceForm
             var focused = (results.FocusedItem?.Tag as Station)?.Url;
             visibleResults = next;
             var names = DisplayNames(next);
+            for (int i = 0; i < names.Length; i++) if (playback.IsPlayed(next[i])) names[i] += ", Played";
             results.BeginUpdate();
             try
             {
@@ -1199,7 +1200,7 @@ internal sealed partial class MainForm : AppearanceForm
         if (!externalOnly && preferences.InternalAudio)
         {
             var selected = selection[0];
-            int position = paused && playback.Current?.Url == selected.Url ? playback.Position : 0;
+            int position = playback.ResumeAt(selected);
             PlayInternal(selected, position, selection.Length > 1 ? selection : visibleResults);
             return;
         }

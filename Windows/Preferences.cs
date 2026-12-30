@@ -7,7 +7,7 @@ internal sealed record Preferences(bool SearchSounds = true, bool CheckUpdatesAt
     string? CustomPlayerPath = null, bool ShowToolbar = true, AppearanceMode Appearance = AppearanceMode.System, bool InstallUpdatesSilently = false,
     bool CloseToTray = false, bool BuiltInReceivers = false, int ReceiverVolume = 100, string ReceiverDevice = "",
     bool InternalAudio = false, bool ResumeAudio = false, string[]? PlayerHotkeys = null, int SkipBack = 15, int SkipForward = 30,
-    string? RecordingFolder = null, string RecordingFormat = "WAV", int SkipSilenceDb = 0)
+    string? RecordingFolder = null, string RecordingFormat = "WAV", int SkipSilenceDb = 0, bool AutoAdvance = false)
 {
     internal static string UserDirectory => Path.Combine(AppContext.BaseDirectory, "User");
     internal static string DefaultPlaylistFolder => Path.Combine(UserDirectory, "Playlists");

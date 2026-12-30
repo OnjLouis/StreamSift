@@ -6,6 +6,9 @@ enum ContextGuide {
     Control+Space: Play or pause.
     Command+full stop: Stop playback.
     Command+Option+R: Start or stop recording.
+    Command+T: Tune the receiver when it allows tuning.
+    Auto-advance files: Play the next file or episode when this one finishes.
+    Unfinished files resume automatically. Completed episodes show Played.
     Command+Page Up: Previous item.
     Command+Page Down: Next item.
     Command+Up: Raise the volume.

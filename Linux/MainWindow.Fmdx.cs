@@ -88,11 +88,10 @@ internal sealed partial class MainWindow
         seeking = null;
         mediaOpening?.Cancel();
         mediaOpening = null;
-        if (!closing && !paused && InternalPlayer != null) playback.Remember(0, false);
         startingFM?.Cancel();
         pendingFM?.Dispose();
         pendingFM = null;
-        fmRelay?.Dispose();
+        DisconnectOutput();
         fmRelay = null;
         playingFM = null;
         NotifyFmPlayback();
@@ -420,7 +419,7 @@ internal sealed partial class MainWindow
                     direct.Dispose();
                     return;
                 }
-                fmRelay?.Dispose();
+                DisconnectOutput();
                 fmRelay = direct;
                 playingFM = receiver;
                 lastPlayed = receiver.Address;
@@ -458,7 +457,7 @@ internal sealed partial class MainWindow
             if (playlist != null) ScheduleHandoffCleanup();
             await firstAudio.Task.WaitAsync(request.Token);
             if (closing || startingFM != request || pendingFM != relay) return;
-            fmRelay?.Dispose();
+            DisconnectOutput();
             fmRelay = relay;
             pendingFM = null;
             playingFM = receiver;

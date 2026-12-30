@@ -128,13 +128,12 @@ internal sealed partial class MainForm
         seeking = null;
         mediaOpening?.Cancel();
         mediaOpening = null;
-        if (!closing && !paused && InternalPlayer != null) playback.Remember(0, false);
         playingReceiver = null;
         fmdxTune?.Cancel();
         fmdxPlay?.Cancel();
         pendingFmRelay?.Dispose();
         pendingFmRelay = null;
-        fmdxRelay?.Dispose();
+        DisconnectOutput();
         fmdxRelay = null;
         RefreshFmTuning();
     }
@@ -250,7 +249,7 @@ internal sealed partial class MainForm
                     direct.Dispose();
                     return;
                 }
-                fmdxRelay?.Dispose();
+                DisconnectOutput();
                 fmdxRelay = direct;
                 playingReceiver = receiver;
                 lastPlayed = receiver.Address;
@@ -274,7 +273,7 @@ internal sealed partial class MainForm
                     pendingFmRelay = null;
                     if (update == RelayUpdate.Playing)
                     {
-                        fmdxRelay?.Dispose();
+                        DisconnectOutput();
                         fmdxRelay = next;
                         playingReceiver = receiver;
                         lastPlayed = receiver.Address;

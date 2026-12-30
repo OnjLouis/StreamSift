@@ -173,7 +173,8 @@ func selfTest() throws {
         try require(tabs.selectedTabViewItem?.identifier as? String == "Updates",
                     "The tab strip retains arrow navigation after returning to it")
         try FMTuningSheet.checkKeyboardNavigation(receiver: receiver)
-        let player = DesktopPlayerPanel(setVolume: { _ in }, seek: { _ in }, run: { _ in })
+        var playerCommand = -1
+        let player = DesktopPlayerPanel(setVolume: { _ in }, seek: { _ in }, run: { playerCommand = $0 })
         player.update("No audio selected.", false, false, canGoBack: false, canGoForward: false, prefs, track: false, elapsed: 0, duration: nil)
         guard let order = player.window.keyOrder?(), let close = order.last,
               player.window.makeFirstResponder(close) else { throw UpdateFailure.invalid("Focus Now Playing Close") }
@@ -187,7 +188,7 @@ func selfTest() throws {
         }
         player.update("Playing: Example", true, false, canGoBack: true, canGoForward: true, prefs, track: true, elapsed: 3, duration: 180)
         let active = player.window.keyOrder?() ?? []
-        try require(active.count == 9 && active.first?.accessibilityLabel() == "Playback status",
+        try require(active.count == 10 && active.first?.accessibilityLabel() == "Playback status",
                     "Now Playing includes the track position and all transport buttons")
         for target in active {
             player.window.sendEvent(key(kVK_Tab, "\t"))
@@ -198,6 +199,9 @@ func selfTest() throws {
         try require(available.contains("Previous") && !available.contains("Next"), "Disable Next at end of queue")
         player.window.sendEvent(key(kVK_ANSI_U, "u", modifiers: .command))
         try require(player.window.focusedView === active.first, "Command U focuses playback status")
+        try require(player.window.playerKey?(kVK_ANSI_T, .command) == false && playerCommand == -1, "Files cannot tune")
+        player.update("Receiver", true, false, canGoBack: false, canGoForward: false, prefs, track: false, elapsed: 0, duration: nil, tunable: true)
+        try require(player.window.playerKey?(kVK_ANSI_T, .command) == true && playerCommand == 5, "Command T tunes in Now Playing")
         player.window.help?()
         guard let help = player.window.attachedSheet as? KeyboardWindow, let body = help.focusedView as? NSTextView else {
             throw UpdateFailure.invalid("F1 focuses the Now Playing help text")
@@ -378,6 +382,20 @@ func selfTest() throws {
     var laterEpisode = episode
     laterEpisode.datePublished = "2026-11-26T15:30:00.0000000Z"
     laterEpisode.episodeDurationSeconds = 60
+    var bookmarks = ListeningHistory()
+    var firstPodcast = episode
+    firstPodcast.podcastEpisodeKey = String(repeating: "a", count: 64)
+    laterEpisode.podcastEpisodeKey = String(repeating: "b", count: 64)
+    bookmarks.save(firstPodcast, seconds: 78)
+    bookmarks.save(laterEpisode, seconds: 12)
+    let historyData = try JSONEncoder().encode(bookmarks)
+    var restoredHistory = try JSONDecoder().decode(ListeningHistory.self, from: historyData)
+    restoredHistory.save(laterEpisode, seconds: 0, finished: true)
+    try require(restoredHistory.position(firstPodcast) == 78 && restoredHistory.position(laterEpisode) == 0 &&
+                !restoredHistory.isPlayed(firstPodcast) && restoredHistory.isPlayed(laterEpisode) &&
+                ResultView(order: .playedFirst).apply([firstPodcast, laterEpisode], isPlayed: restoredHistory.isPlayed).first == laterEpisode,
+                "Independent episode positions, completion and played sorting")
+    laterEpisode.podcastEpisodeKey = nil
     fileTable.setFileColumns(true, podcasts: true)
     let comment = DetailRow.rows(for: episode, selectedCount: 1).first { $0.kind == .comment }
     try require(fileTable.tableColumns.map(\.title) == ["Name", "Format", "Size", "Duration", "Date published"] &&

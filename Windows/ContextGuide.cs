@@ -9,6 +9,9 @@ internal static class ContextGuide
         Ctrl+Space: Play or pause.
         Full stop or Ctrl+full stop: Stop playback.
         Ctrl+R: Start or stop recording.
+        Ctrl+T: Tune the receiver when it allows tuning.
+        Auto-advance files: Play the next file or episode when this one finishes.
+        Unfinished files resume automatically. Completed episodes show Played.
         Ctrl+Page Up: Previous item.
         Ctrl+Page Down: Next item.
         Ctrl+Up: Raise the volume.

@@ -89,6 +89,7 @@ struct Station: Codable, Equatable {
     var fileSizeLabel: String?
     var scanTitle: String?
     var isPodcastEpisode: Bool?
+    var podcastEpisodeKey: String?
     var datePublished: String?
     var datePublishedLabel: String?
     var episodeDurationSeconds: Int?

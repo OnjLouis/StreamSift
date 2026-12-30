@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Mac</h1>
-<p id="current-version">Version 1.6.0</p>
+<p id="current-version">Version 1.6.1</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,12 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.6.1</h3>
+<ul>
+<li>Resume up to 100 unfinished files and podcast episodes. Finished episodes show Played and can be sorted first or last.</li>
+<li>Turn on Auto-advance files in Now Playing to continue through a list.</li>
+<li>Open Tune from Now Playing with Command+T when the receiver allows tuning.</li>
+</ul>
 <h3>1.6.0</h3>
 <ul>
 <li>Use StreamSift’s built-in player for radio receivers or all audio. Choose your output device, adjust the volume and switch back to your external player whenever you like.</li>
@@ -282,6 +288,9 @@ dd { margin-bottom: .5rem; }
 <p>Press Return to play. <kbd>Command+E</kbd> sends a selection to the external player. MP3 and radio receivers work without an extra decoder. Other formats, including AAC, FLAC, Opus and supported unencrypted HLS streams, need FFmpeg installed. If a format cannot play, try the external player.</p>
 <p><kbd>Control+Space</kbd> plays or pauses. <kbd>Command+Up</kbd> and <kbd>Command+Down</kbd> adjust the built-in player volume. Choose a sound card under Output device.</p>
 <h3>Now Playing</h3>
+<p>While a file or podcast episode is selected in the built-in player, check <strong>Auto-advance files</strong> to play the next file when this one finishes. This option is off by default. StreamSift remembers your choice. Playback stops at the end of the queue or before a live station.</p>
+<p>Switch files or close StreamSift and come back later. StreamSift remembers your place in up to 100 unfinished files on this device. This works even when automatic playback at startup is off. When an episode finishes, its position clears and its name shows Played. In Filter and sort, choose Played first or Unplayed first.</p>
+<p>While a receiver is playing, choose Tune or press <kbd>Command+T</kbd> to open its controls. Tune appears only when you can change the frequency.</p>
 <p><kbd>Command+P</kbd> shows or hides Now Playing. You can also Tab to Now Playing after Status and any Tune receiver button while built-in audio is playing or paused. With the built-in player, a visualiser shows bass on the left and treble on the right. It has no keyboard controls. Use the Volume slider to adjust playback with the arrow keys. Escape closes the window without stopping playback. Press <kbd>Command+U</kbd> in Now Playing to read playback status.</p>
 <p>Previous and Next stop at the first and last items in the list you started in. When you reopen StreamSift, the built-in player remembers the order of reusable addresses, including filtered receiver lists. Temporary links, private addresses and HLS playlists are left out.</p>
 <p>Press <kbd>Command+Page Up</kbd> or <kbd>Command+Page Down</kbd> to change items. Outside text entry, <kbd>Command+Left</kbd> and <kbd>Command+Right</kbd> skip within a file. <kbd>Command+.</kbd> stops playback.</p>

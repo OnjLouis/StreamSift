@@ -90,9 +90,10 @@ import Carbon.HIToolbox
         position.action = #selector(positionChanged)
         label("Playback position", for: position, hint: "Up and Down move one second. Left and Right skip by your chosen intervals. Page Up and Down move one minute. Home and End jump to the first or last second.")
         window.playerKey = { [weak self] code, flags in self?.key(code, flags) ?? false }
-        let names = ["Previous", "Play", "Next", "Stop", "Record", "Close"]
+        let names = ["Previous", "Play", "Next", "Stop", "Record", "Tune…", "Auto-advance files", "Close"]
         let hints = ["Previous item in the playback list.", "Control Space. Play or pause.", "Next item in the playback list.",
                      "Command full stop. Stop playback.", "Command Option R. Start or stop recording.",
+                     "Command T. Tune this receiver.", "Play the next file or episode when this one finishes.",
                      "Escape. Keep listening and return."]
         for (index, name) in names.enumerated() {
             let button = NSButton(title: name, target: self, action: #selector(pressed(_:)))
@@ -100,11 +101,12 @@ import Carbon.HIToolbox
             button.setAccessibilityHelp(hints[index])
             buttons.append(button)
         }
+        buttons[6].setButtonType(.switch)
         buttons.last?.keyEquivalent = "\u{1b}"
         spectrum.setAccessibilityElement(false)
         spectrum.heightAnchor.constraint(equalToConstant: 90).isActive = true
         let stack = NSStackView(views: [titleView, spectrum, clock, position, level, NSStackView(views: Array(buttons.prefix(4))),
-                                        NSStackView(views: Array(buttons.suffix(2)))])
+                                        NSStackView(views: Array(buttons.suffix(4)))])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
@@ -118,12 +120,17 @@ import Carbon.HIToolbox
             var controls: [NSView] = [title]
             if !position.isHidden && position.isEnabled { controls.append(position) }
             controls.append(volume)
-            return controls + buttons.filter(\.isEnabled).map { $0 as NSView }
+            return controls + buttons.filter { $0.isEnabled && !$0.isHidden }.map { $0 as NSView }
         }
         window.center()
     }
 
     private func key(_ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
+        if flags == .command && code == kVK_ANSI_T {
+            guard !buttons[5].isHidden && window.attachedSheet == nil else { return false }
+            run(5)
+            return true
+        }
         if flags == .command && code == kVK_ANSI_U {
             window.makeFirstResponder(title)
             title.selectAll(nil)
@@ -158,7 +165,10 @@ import Carbon.HIToolbox
     }
 
     func update(_ text: String, _ playing: Bool, _ recording: Bool, canGoBack: Bool, canGoForward: Bool, _ settings: Preferences,
-                track: Bool, elapsed: Int, duration: Int?) {
+                track: Bool, elapsed: Int, duration: Int?, tunable: Bool = false, autoAdvance: Bool = false) {
+        buttons[5].isHidden = !playing || !tunable
+        buttons[6].isHidden = !track
+        buttons[6].state = autoAdvance ? .on : .off
         let level = settings.receiverVolume
         back = settings.skipBack
         forward = settings.skipForward

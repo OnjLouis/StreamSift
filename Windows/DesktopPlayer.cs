@@ -125,6 +125,17 @@ internal sealed partial class MainWindow
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or HttpRequestException or IOException) { }
     }
 
+    private void DisconnectOutput()
+    {
+        if (!closing && !paused && InternalPlayer is { IsPlaying: true } player)
+            playback.Remember(player.Position, false);
+#if WINDOWS
+        fmdxRelay?.Dispose();
+#else
+        fmRelay?.Dispose();
+#endif
+    }
+
     private void SavePlayback()
     {
         if (InternalPlayer is { IsPlaying: true } player) playback.Remember(player.Position, true);
@@ -201,14 +212,28 @@ internal sealed partial class MainWindow
                 await Task.Delay(250, request.Token);
             }
             var audio = await MediaInput.OpenAsync(item, request.Token);
+            bool ended = false;
             IProgress<bool> changed = new Progress<bool>(_ =>
             {
                 if (closing || candidate == null || InternalPlayer != candidate) return;
                 if (!candidate.IsPlaying)
                 {
-                    playback.Remember(candidate.Completed ? 0 : candidate.Position, false);
-                    if (candidate.Completed && playback.Move(1) is { IsTrack: true } next && queue != null &&
-                        Array.FindIndex(queue, s => s.Url == next.Url) > 0) PlayInternal(next, 0, queue);
+                    if (ended) return;
+                    ended = true;
+                    if (candidate.Completed)
+                    {
+                        bool mark = item.IsPodcastEpisode && !playback.IsPlayed(item);
+                        playback.Finish();
+                        if (mark && visibleResults.Any(playback.IsPlayed))
+#if WINDOWS
+                            RenderResults(true, playedChanged: true);
+#else
+                            RenderResults(true);
+#endif
+                        if (mediaOpening == null && playback.AfterCompletion(preferences.AutoAdvance) is { } next)
+                            PlayInternal(next, playback.ResumeAt(next), playback.Queue);
+                    }
+                    else playback.Remember(candidate.Position, false);
                 }
                 RefreshPlayerCommands();
                 if ((candidate.EndReason ?? candidate.RecordingError ?? candidate.OutputError) is { } error) SetStatus(error);
@@ -271,7 +296,7 @@ internal sealed partial class MainWindow
         }
         else if (action == 0 && playback.Current is { } current) PlayInternal(current, playback.Position, playback.Queue);
         else if (action == 0) Preview();
-        else if (playback.Move(action) is { } next) PlayInternal(next, 0, playback.Queue);
+        else if (playback.Move(action) is { } next) PlayInternal(next, playback.ResumeAt(next), playback.Queue);
         else SetStatus("No other items in the playback list.");
         UpdatePlayerView();
     }

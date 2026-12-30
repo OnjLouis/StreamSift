@@ -6,7 +6,7 @@ internal enum ResultOrder
 {
     Search, NameAscending, NameDescending, BitrateDescending, BitrateAscending, ListenersDescending, ListenersAscending,
     DateModifiedDescending, DateModifiedAscending, FileSizeDescending, FileSizeAscending,
-    DatePublishedDescending, DatePublishedAscending, DurationDescending, DurationAscending
+    DatePublishedDescending, DatePublishedAscending, DurationDescending, DurationAscending, PlayedFirst, UnplayedFirst
 }
 
 internal readonly record struct ResultView(string? Format = null, ResultOrder Order = ResultOrder.Search)
@@ -33,6 +33,7 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         var orders = new List<ResultOrder> { ResultOrder.Search, ResultOrder.NameAscending, ResultOrder.NameDescending };
         if (stations.Any(s => s.IsTrack))
         {
+            if (stations.Any(s => s.IsPodcastEpisode)) orders.AddRange([ResultOrder.UnplayedFirst, ResultOrder.PlayedFirst]);
             if (stations.Any(s => s.DatePublished.HasValue)) orders.AddRange([ResultOrder.DatePublishedDescending, ResultOrder.DatePublishedAscending]);
             if (stations.Any(s => s.EpisodeDurationSeconds.HasValue)) orders.AddRange([ResultOrder.DurationDescending, ResultOrder.DurationAscending]);
             if (stations.Any(s => s.DateModified.HasValue)) orders.AddRange([ResultOrder.DateModifiedDescending, ResultOrder.DateModifiedAscending]);
@@ -68,6 +69,8 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         ResultOrder.DatePublishedAscending => "Date published, oldest first",
         ResultOrder.DurationDescending => "Duration, longest first",
         ResultOrder.DurationAscending => "Duration, shortest first",
+        ResultOrder.PlayedFirst => "Played first",
+        ResultOrder.UnplayedFirst => "Unplayed first",
         ResultOrder.DateModifiedDescending => "Date modified, newest first",
         ResultOrder.DateModifiedAscending => "Date modified, oldest first",
         ResultOrder.FileSizeDescending => "File size, largest first",
@@ -75,16 +78,18 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         _ => throw new ArgumentOutOfRangeException(nameof(order))
     };
 
-    internal Station[] ApplyFavourites(IReadOnlyList<Station> stations) =>
-        Apply(stations).OrderByDescending(FavouritePlaylist.IsPlaylist).ToArray();
+    internal Station[] ApplyFavourites(IReadOnlyList<Station> stations, Func<Station, bool>? isPlayed = null) =>
+        Apply(stations, isPlayed: isPlayed).OrderByDescending(FavouritePlaylist.IsPlaylist).ToArray();
 
-    internal Station[] Apply(IReadOnlyList<Station> stations, IComparer<string>? fileNames = null)
+    internal Station[] Apply(IReadOnlyList<Station> stations, IComparer<string>? fileNames = null, Func<Station, bool>? isPlayed = null)
     {
         var format = Format;
         var visible = stations.Where(s => format == null || Names.Equals(s.Format, format));
         var names = stations.Any(s => s.IsTrack) ? fileNames ?? FileNames : Names;
         return (Order switch
         {
+            ResultOrder.PlayedFirst when isPlayed != null => visible.OrderBy(s => !s.IsPodcastEpisode).ThenByDescending(isPlayed),
+            ResultOrder.UnplayedFirst when isPlayed != null => visible.OrderBy(s => !s.IsPodcastEpisode).ThenBy(isPlayed),
             ResultOrder.NameAscending => visible.OrderBy(s => s.Name, names),
             ResultOrder.NameDescending => visible.OrderByDescending(s => s.Name, names),
             ResultOrder.BitrateDescending => visible.OrderBy(s => !s.Bitrate.HasValue).ThenByDescending(s => s.Bitrate),

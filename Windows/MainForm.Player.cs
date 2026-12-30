@@ -124,7 +124,9 @@ internal sealed partial class MainForm
         private readonly MainForm main;
         internal MainForm PlayerOwner => main;
         private readonly TextBox title = new() { AccessibleName = "Playback status", ReadOnly = true, Multiline = true, Dock = DockStyle.Fill };
-        private readonly Button toggle, previous, next, record, stop;
+        private readonly Button toggle, previous, next, record, stop, tune;
+        private readonly CheckBox advance = new() { Text = "&Auto-advance files", AutoSize = true,
+            AccessibleDescription = "Play the next file or episode when this one finishes." };
         private readonly TrackBar volume = new() { AccessibleName = "Playback volume", Maximum = 100, TickStyle = TickStyle.None,
             SmallChange = 1, LargeChange = 5, Dock = DockStyle.Fill };
         private readonly TrackBar position = new() { AccessibleName = "Playback position in seconds", TickStyle = TickStyle.None, Dock = DockStyle.Fill };
@@ -183,6 +185,15 @@ internal sealed partial class MainForm
             next = Add(transport, "&Next", () => main.Transport(1));
             stop = Add(transport, "&Stop", () => main.ReceiverControl(true));
             record = Add(actions, "&Record", () => main.ReceiverControl(false));
+            tune = Add(actions, "&Tune...", Tune);
+            tune.AccessibleDescription = "Ctrl+T. Tune this receiver.";
+            advance.Checked = main.preferences.AutoAdvance;
+            advance.CheckedChanged += (_, _) =>
+            {
+                main.preferences = main.preferences with { AutoAdvance = advance.Checked };
+                if (main.restoreLastResults) _ = main.receiverVolumeSave.ScheduleAsync();
+            };
+            actions.Controls.Add(advance);
             var close = new ShortcutButton { Text = "Close", ShortcutText = "Esc", AutoSize = true };
             close.Click += (_, _) => Close();
             actions.Controls.Add(close);
@@ -206,6 +217,12 @@ internal sealed partial class MainForm
             RefreshPlayer();
         }
 
+        private void Tune()
+        {
+            if (main.playingReceiver is { } receiver && main.CanTuneReceiver(receiver))
+                _ = main.TuneFmReceiverAsync(this, receiver, message => main.SetStatus(message));
+        }
+
         internal void RefreshPlayer()
         {
             if (IsDisposed) return;
@@ -217,6 +234,9 @@ internal sealed partial class MainForm
             next.Enabled = main.playback.Move(1) != null;
             toggle.Text = playing ? "&Pause" : "&Play";
             stop.Enabled = record.Enabled = playing;
+            tune.Visible = playing && main.playingReceiver is { } receiver && main.CanTuneReceiver(receiver);
+            tune.Enabled = main.fmdxTune == null;
+            advance.Visible = main.CanSeek;
             record.Text = player?.Recording == true ? "Stop &recording" : "&Record";
             updating = true;
             volume.Value = main.preferences.ReceiverVolume;
@@ -236,6 +256,7 @@ internal sealed partial class MainForm
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData is Keys.Escape or (Keys.Control | Keys.P)) { Close(); return true; }
+            if (keyData == (Keys.Control | Keys.T) && tune.Visible && tune.Enabled) { Tune(); return true; }
             if (keyData == (Keys.Alt | Keys.U)) { title.Focus(); title.SelectAll(); return true; }
             if (keyData == Keys.OemPeriod) keyData = Keys.Control | Keys.OemPeriod;
             if (volume.Focused && keyData is Keys.Up or Keys.Down)

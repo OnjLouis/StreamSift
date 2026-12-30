@@ -106,6 +106,22 @@ internal sealed partial class MainWindow
         var next = Add(transport, "_Next", () => Transport(1));
         var stop = Add(transport, "_Stop", StopFM);
         var record = Add(actions, "_Record", () => { if (InternalPlayer is { IsPlaying: true } direct) SetStatus(direct.ToggleRecording(preferences.RecordingFolder, preferences.RecordingFormat, preferences.SkipSilenceDb)); });
+        void Tune()
+        {
+            if (playingFM is { } receiver && CanTuneFM(receiver))
+                _ = Modal(() => TuneFMAsync(panel, receiver));
+        }
+        var tune = Add(actions, "_Tune…", Tune);
+        tune.SetTooltipText("Ctrl+T. Tune this receiver.");
+        var advance = Gtk.CheckButton.NewWithMnemonic("_Auto-advance files");
+        advance.SetTooltipText("Play the next file or episode when this one finishes.");
+        advance.Active = preferences.AutoAdvance;
+        advance.OnToggled += (_, _) =>
+        {
+            preferences = preferences with { AutoAdvance = advance.Active };
+            _ = receiverVolumeSave.ScheduleAsync();
+        };
+        actions.Append(advance);
         Add(actions, "Close", panel.Close).SetTooltipText("Escape. Close Now Playing and keep listening.");
         content.Append(transport);
         content.Append(actions);
@@ -115,6 +131,11 @@ internal sealed partial class MainWindow
             if (modifiers == 0 && key == Gdk.Constants.KEY_F1)
             {
                 _ = Dialogs.TextAsync(panel, "Now Playing help", ContextGuide.NowPlaying, manual: OpenManual, isHelp: true);
+                return true;
+            }
+            if (modifiers == Gdk.ModifierType.ControlMask && key == Gdk.Constants.KEY_t && tune.Visible)
+            {
+                Tune();
                 return true;
             }
             if (modifiers == Gdk.ModifierType.AltMask && key == Gdk.Constants.KEY_u)
@@ -163,6 +184,8 @@ internal sealed partial class MainWindow
             toggle.SetLabel(playing ? "_Pause" : "_Play");
             record.SetLabel(InternalPlayer?.Recording == true ? "Stop _recording" : "_Record");
             record.Sensitive = stop.Sensitive = playing;
+            tune.Visible = playing && playingFM != null && CanTuneFM(playingFM);
+            advance.Visible = CanSeek;
             prev.Sensitive = playback.Move(-1) != null;
             next.Sensitive = playback.Move(1) != null;
         };

@@ -4,10 +4,12 @@ enum ResultOrder: Int, CaseIterable {
     case search, nameAscending, nameDescending, bitrateDescending, bitrateAscending
     case listenersDescending, listenersAscending
     case dateModifiedDescending, dateModifiedAscending, fileSizeDescending, fileSizeAscending
-    case datePublishedDescending, datePublishedAscending, durationDescending, durationAscending
+    case datePublishedDescending, datePublishedAscending, durationDescending, durationAscending, playedFirst, unplayedFirst
 
     func label(tracks: Bool) -> String {
         switch self {
+        case .playedFirst: return "Played first"
+        case .unplayedFirst: return "Unplayed first"
         case .search: return tracks ? "Listed order" : "Search order"
         case .nameAscending: return tracks ? "Track name, A to Z" : "Station name, A to Z"
         case .nameDescending: return tracks ? "Track name, Z to A" : "Station name, Z to A"
@@ -44,6 +46,7 @@ struct ResultView {
     static func availableOrders(_ stations: [Station]) -> [ResultOrder] {
         var orders: [ResultOrder] = [.search, .nameAscending, .nameDescending]
         if stations.contains(where: { $0.isTrack == true }) {
+            if stations.contains(where: { $0.isPodcastEpisode == true }) { orders += [.unplayedFirst, .playedFirst] }
             if stations.contains(where: { $0.datePublished != nil }) { orders += [.datePublishedDescending, .datePublishedAscending] }
             if stations.contains(where: { $0.episodeDurationSeconds != nil }) { orders += [.durationDescending, .durationAscending] }
             if stations.contains(where: { $0.dateModified != nil }) { orders += [.dateModifiedDescending, .dateModifiedAscending] }
@@ -66,9 +69,14 @@ struct ResultView {
         return next
     }
 
-    func apply(_ stations: [Station]) -> [Station] {
+    func apply(_ stations: [Station], isPlayed: (Station) -> Bool = { _ in false }) -> [Station] {
         let visible = stations.filter { station in format.map { $0.caseInsensitiveCompare(station.format) == .orderedSame } ?? true }
         switch order {
+        case .playedFirst, .unplayedFirst:
+            let episodes = visible.filter { $0.isPodcastEpisode == true }
+            let played = episodes.filter(isPlayed)
+            let unplayed = episodes.filter { !isPlayed($0) }
+            return (order == .playedFirst ? played + unplayed : unplayed + played) + visible.filter { $0.isPodcastEpisode != true }
         case .search: return visible
         case .nameAscending, .nameDescending:
             let tracks = stations.contains { $0.isTrack == true }
