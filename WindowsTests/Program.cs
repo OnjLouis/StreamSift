@@ -26,6 +26,7 @@ void Reject(Action test, string label)
     throw new InvalidOperationException(label);
 }
 
+await ReceiverPlayerChecks.Run(Check, directory);
 await FmdxChecks.Run(Check, directory);
 
 foreach (var resource in new[] { SearchSounds.SearchResource, SearchSounds.DoneResource, SearchSounds.FailureResource })
@@ -501,6 +502,25 @@ Check(File.Exists(result.RollbackArchive), "Transactional backup exists.");
 Check(AppUpdate.ManagedFiles.All(file => File.ReadAllText(Path.Combine(target, file)) == "New version " + file), "All installed files match.");
 Check(Preferences.Load(Path.Combine(target, "User")) == settings &&
     File.ReadAllText(unknown) == "keep unknown", "Preferences and unowned files preserved.");
+
+const string sampleHelp = "Ctrl+G. Open Genres. F5 refreshes the list.\r\n\r\nTune to 7.125 MHz. Escape returns.";
+using (var help = new TextDialog("Help", sampleHelp, isHelp: true))
+{
+    var body = help.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<TextBox>().Single();
+    Check(body.Lines.SequenceEqual(["Ctrl+G. Open Genres.", "F5 refreshes the list.", "", "Tune to 7.125 MHz.", "Escape returns."]),
+        "F1 separates actions while preserving key prefixes, paragraphs and decimals.");
+}
+using (var help = new TextDialog("Now Playing help", ContextGuide.NowPlaying, isHelp: true))
+{
+    var body = help.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<TextBox>().Single();
+    Check(body.ReadOnly && body.Multiline && body.Lines[0].StartsWith("Alt+U:") &&
+        body.Lines.Any(line => line.StartsWith("Ctrl+R:")) &&
+        body.Lines[^1].StartsWith("Escape:"), "Now Playing shortcuts have separate, navigable lines.");
+}
+using (var review = new TextDialog("Review text", sampleHelp))
+    Check(review.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<TextBox>().Single().Text == sampleHelp,
+        "Review text is copied without help formatting.");
+
 Console.WriteLine($"{count} Windows and signed-update checks passed.");
 
 sealed class Fixture(Dictionary<string, byte[]> assets, string url, string tag) : HttpMessageHandler

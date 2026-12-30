@@ -175,7 +175,14 @@ internal static class Dialogs
         string cancelAction = "_Cancel", bool cancelByDefault = false, bool isHelp = false)
     {
         var dialog = new ModalDialog<bool?>(owner, title, 560);
-        var text = ReadOnlyText(body, wrap);
+        var text = ReadOnlyText(isHelp ? ContextGuide.HelpLines(body) : body, wrap);
+        if (isHelp)
+        {
+            Accessibility.SetLabel(text, "Help text");
+            var buffer = text.GetBuffer();
+            buffer.GetStartIter(out var start);
+            buffer.PlaceCursor(start);
+        }
         dialog.IsHelp = isHelp;
         if (review) dialog.HelpTitle = ReviewHelpTitle;
         text.SetTooltipText(review ? ContextGuide.ReviewText : "Read or copy the text. Escape closes.");
@@ -329,6 +336,29 @@ internal static class Dialogs
         var dialog = new ModalDialog<Preferences?>(owner, "StreamSift Preferences", 520);
         var sounds = Gtk.CheckButton.NewWithMnemonic("_Search sounds");
         sounds.Active = current.SearchSounds;
+        var builtIn = Gtk.DropDown.NewFromStrings(["External player", "StreamSift for radio receivers only", "StreamSift for all audio"]);
+        builtIn.Selected = current.InternalAudio ? 2u : current.BuiltInReceivers ? 1u : 0u;
+        builtIn.SetTooltipText("Choose which audio to play internally. Ctrl+P opens Now Playing. Ctrl+full stop stops playback. Ctrl+R records.");
+        var resume = Gtk.CheckButton.NewWithMnemonic("_Resume playback when StreamSift starts");
+        resume.Active = current.ResumeAudio;
+        resume.SetTooltipText("Automatically resume the last playing item. Live stations reconnect live.");
+        var devices = ReceiverDevices.List();
+        if (!devices.Any(device => device.Id == current.ReceiverDevice))
+            devices.Add(new(current.ReceiverDevice, "Saved device (unavailable)"));
+        var output = Gtk.DropDown.NewFromStrings(devices.Select(device => device.Name).ToArray());
+        output.Selected = (uint)devices.FindIndex(device => device.Id == current.ReceiverDevice);
+        output.SetTooltipText("Choose a sound card for the built-in player.");
+        var volume = Gtk.Scale.NewWithRange(Gtk.Orientation.Horizontal, 0, 100, 1);
+        volume.SetValue(current.ReceiverVolume);
+        volume.SetDigits(0);
+        volume.SetDrawValue(true);
+        volume.SetTooltipText("Ctrl+Up and Ctrl+Down adjust playback volume during playback. Recordings keep their original level.");
+        output.Sensitive = volume.Sensitive = resume.Sensitive = builtIn.Selected > 0;
+        builtIn.OnNotify += (_, args) =>
+        {
+            if (args.Pspec.GetName() == "selected")
+                output.Sensitive = volume.Sensitive = resume.Sensitive = builtIn.Selected > 0;
+        };
         var closeToTray = Gtk.CheckButton.NewWithMnemonic("Keep running in the system _tray when closed");
         closeToTray.Active = current.CloseToTray;
         closeToTray.SetTooltipText("Keep receiver playback connected when you close the window. StreamSift minimises if there is no system tray. Use File, Quit to exit.");
@@ -362,9 +392,27 @@ internal static class Dialogs
         grid.Attach(ModalDialog<Preferences?>.Caption("C_ustom player:", customPath), 0, 2, 1, 1);
         grid.Attach(customPath, 1, 2, 1, 1);
         grid.Attach(choosePlayer, 2, 2, 1, 1);
-        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 3, 1, 1);
-        grid.Attach(theme, 1, 3, 2, 1);
-        grid.Attach(closeToTray, 0, 4, 3, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("Play_back:", builtIn), 0, 3, 1, 1);
+        grid.Attach(builtIn, 1, 3, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("_Output device:", output), 0, 4, 1, 1);
+        grid.Attach(output, 1, 4, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("Playback _volume:", volume), 0, 5, 1, 1);
+        grid.Attach(volume, 1, 5, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("App_earance:", theme), 0, 6, 1, 1);
+        grid.Attach(theme, 1, 6, 2, 1);
+        grid.Attach(resume, 0, 7, 3, 1);
+        grid.Attach(closeToTray, 0, 8, 3, 1);
+        var intervals = DesktopSession.SkipIntervals.Select(n => $"{n} seconds").ToArray();
+        var back = Gtk.DropDown.NewFromStrings(intervals);
+        var forward = Gtk.DropDown.NewFromStrings(intervals);
+        back.Selected = (uint)Array.IndexOf(DesktopSession.SkipIntervals, current.SkipBack);
+        forward.Selected = (uint)Array.IndexOf(DesktopSession.SkipIntervals, current.SkipForward);
+        back.SetTooltipText("How far Left skips back in Now Playing.");
+        forward.SetTooltipText("How far Right skips forward in Now Playing.");
+        grid.Attach(ModalDialog<Preferences?>.Caption("Skip back:", back), 0, 9, 1, 1);
+        grid.Attach(back, 1, 9, 2, 1);
+        grid.Attach(ModalDialog<Preferences?>.Caption("Skip forward:", forward), 0, 10, 1, 1);
+        grid.Attach(forward, 1, 10, 2, 1);
         var tabs = Gtk.Notebook.New();
         tabs.AppendPage(grid, Gtk.Label.New("General"));
         var playlists = Gtk.Grid.New();
@@ -381,6 +429,42 @@ internal static class Dialogs
         playlists.Attach(sync, 1, 3, 1, 1);
         tabs.AppendPage(playlists, Gtk.Label.New("Playlists and Favourites"));
         sync.OnClicked += async (_, _) => await syncFavourites(dialog.Window);
+        var recording = Gtk.Grid.New();
+        recording.RowSpacing = grid.RowSpacing;
+        recording.ColumnSpacing = grid.ColumnSpacing;
+        var format = Gtk.DropDown.NewFromStrings(AudioRecording.Formats);
+        format.Selected = (uint)Math.Max(0, Array.IndexOf(AudioRecording.Formats, current.RecordingFormat));
+        format.SetTooltipText("WAV and FLAC keep the original quality. MP3 and Opus save space.");
+        var recordings = Gtk.Entry.New();
+        recordings.Editable = false;
+        recordings.Hexpand = true;
+        recordings.SetText(current.RecordingFolder ?? AudioRecording.DefaultFolder);
+        recordings.SetTooltipText("New recordings go here independently of playlists and favourites.");
+        var chooseRecording = Gtk.Button.NewWithMnemonic("_Choose Recording Folder...");
+        chooseRecording.SetTooltipText("Choose a folder for new recordings.");
+        chooseRecording.OnClicked += async (_, _) =>
+        {
+            if (await Files.FolderAsync(dialog.Window, "Choose Recording Folder", recordings.GetText()) is { } selected)
+                recordings.SetText(selected);
+        };
+        var resetRecording = Gtk.Button.NewWithMnemonic("Use _default recording folder");
+        resetRecording.SetTooltipText("Save new recordings in the StreamSift folder inside Music.");
+        resetRecording.OnClicked += (_, _) => recordings.SetText(AudioRecording.DefaultFolder);
+        recording.Attach(ModalDialog<Preferences?>.Caption("Recording _format:", format), 0, 0, 1, 1);
+        recording.Attach(format, 1, 0, 1, 1);
+        recording.Attach(ModalDialog<Preferences?>.Caption("Recording folder:", recordings), 0, 1, 1, 1);
+        recording.Attach(recordings, 1, 1, 1, 1);
+        recording.Attach(chooseRecording, 1, 2, 1, 1);
+        recording.Attach(resetRecording, 1, 3, 1, 1);
+        var note = Gtk.Label.New("Changes apply to your next recording. WAV works on its own. FLAC, MP3 and Opus need FFmpeg.");
+        note.Wrap = true;
+        var silence = Gtk.DropDown.NewFromStrings(AudioRecording.SilenceChoices);
+        silence.Selected = (uint)Math.Max(0, Array.IndexOf(AudioRecording.SilenceLevels, current.SkipSilenceDb));
+        silence.SetTooltipText(AudioRecording.SilenceHelp);
+        recording.Attach(ModalDialog<Preferences?>.Caption("_Skip silence:", silence), 0, 4, 1, 1);
+        recording.Attach(silence, 1, 4, 1, 1);
+        recording.Attach(note, 0, 5, 2, 1);
+        tabs.AppendPage(recording, Gtk.Label.New("Recording"));
         var updates = Gtk.Box.New(Gtk.Orientation.Vertical, 8);
         var check = Gtk.CheckButton.NewWithMnemonic("Check for updates at _startup");
         check.Active = current.CheckForUpdates;
@@ -391,6 +475,19 @@ internal static class Dialogs
         updates.Append(check);
         updates.Append(silent);
         tabs.AppendPage(updates, Gtk.Label.New("Updates"));
+        var hotkeys = Gtk.Box.New(Gtk.Orientation.Vertical, 6);
+        var instructions = Gtk.Label.New("In your desktop’s keyboard settings, assign each command to a custom shortcut. StreamSift must be running. Choose modified keys that leave typing and navigation available.");
+        instructions.Wrap = true;
+        hotkeys.Append(instructions);
+        foreach (var action in MainWindow.GlobalCommands)
+        {
+            var command = Gtk.Entry.New();
+            command.Editable = false;
+            command.SetText($"gapplication action {Program.ApplicationId} {action.Name}");
+            hotkeys.Append(ModalDialog<Preferences?>.Caption(action.Label, command));
+            hotkeys.Append(command);
+        }
+        tabs.AppendPage(hotkeys, Gtk.Label.New("Global hotkeys"));
         tabs.SetTooltipText("Left and Right switch pages. Tab enters the selected page.");
         sounds.SetTooltipText("Play sounds while searching and when the search finishes.");
         player.SetTooltipText("Choose the player that opens a result on Enter.");
@@ -440,7 +537,14 @@ internal static class Dialogs
                     Theme = (Appearance)theme.Selected,
                     CheckForUpdates = check.Active,
                     SilentUpdates = silent.Active,
-                    CloseToTray = closeToTray.Active
+                    CloseToTray = closeToTray.Active, BuiltInReceivers = builtIn.Selected > 0,
+                    SkipSilenceDb = AudioRecording.SilenceLevels[silence.Selected],
+                    RecordingFormat = AudioRecording.Formats[format.Selected],
+                    RecordingFolder = recordings.GetText() == AudioRecording.DefaultFolder ? null : recordings.GetText(),
+                    SkipBack = DesktopSession.SkipIntervals[back.Selected],
+                    SkipForward = DesktopSession.SkipIntervals[forward.Selected],
+                    InternalAudio = builtIn.Selected == 2, ResumeAudio = resume.Active,
+                    ReceiverVolume = (int)volume.GetValue(), ReceiverDevice = devices[(int)output.Selected].Id
                 });
             }
             catch (ArgumentException problem)

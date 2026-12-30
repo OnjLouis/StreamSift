@@ -21,9 +21,11 @@ internal sealed partial class MainForm
         if (trayIcon != null || !IsHandleCreated) return;
         var menu = new ContextMenuStrip();
         menu.Items.Add(MenuCommand.Create("&Open StreamSift", RestoreFromTray));
+        menu.Items.Add(MenuCommand.Create("&Now Playing...", ShowTrayPlayer));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(MenuCommand.Create("E&xit", QuitApplication));
         trayIcon = new(Handle, Icon ?? System.Drawing.SystemIcons.Application, menu, RestoreFromTray);
+        UpdatePlaybackCaption();
     }
 
     private void UpdateTrayWindowState()
@@ -42,6 +44,20 @@ internal sealed partial class MainForm
             boundsBeforeTray ??= RestoreBounds;
             Hide();
         });
+    }
+
+    private void ToggleMainWindow(nint foreground)
+    {
+        if (closing || IsDisposed) return;
+        if (!Enabled)
+        {
+            Application.OpenForms.Cast<Form>().LastOrDefault(form => form.Modal && form.Visible && form.Enabled)?.Activate();
+            return;
+        }
+        if (Visible && WindowState != FormWindowState.Minimized &&
+            (foreground == Handle || (playerView?.Owner == this && foreground == playerView.Handle)))
+            WindowState = FormWindowState.Minimized;
+        else RestoreFromTray();
     }
 
     internal void RestoreFromTray()
@@ -118,6 +134,7 @@ internal sealed partial class MainForm
 
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == 0x0312) { GlobalTransport(message.WParam.ToInt32()); return; }
         if (message.Msg == SystemCommand && ((long)message.WParam & SystemCommandMask) == MinimizeWindow &&
             trayIcon?.IsAvailable == true && WindowState == FormWindowState.Normal)
             boundsBeforeTray = Bounds;

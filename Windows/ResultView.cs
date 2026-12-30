@@ -75,6 +75,9 @@ internal readonly record struct ResultView(string? Format = null, ResultOrder Or
         _ => throw new ArgumentOutOfRangeException(nameof(order))
     };
 
+    internal Station[] ApplyFavourites(IReadOnlyList<Station> stations) =>
+        Apply(stations).OrderByDescending(FavouritePlaylist.IsPlaylist).ToArray();
+
     internal Station[] Apply(IReadOnlyList<Station> stations, IComparer<string>? fileNames = null)
     {
         var format = Format;

@@ -1,13 +1,16 @@
 # StreamSift
 
-StreamSift finds public radio streams, video and audio files. It has
-native Windows and Mac apps with keyboard-operated results, address copying,
-M3U8 export and opening in the system's default playlist player. The Windows
-app can also send streams to an installed copy of foobar2000.
-Enter or Return sends the selected result to the chosen media player.
-Automatic uses the system default playlist app when available; neither
-choice adds a saved playlist. Saving and opening a playlist still uses
-the system default.
+StreamSift finds public radio streams, podcasts, video and audio files.
+On Windows, Mac and Linux, press Enter or Return on a result to play it.
+In General, set Playback to use your external player, use StreamSift for
+radio receivers only, or use StreamSift for all audio. You can still send
+a selection to your external player with Ctrl+E or Command+E on Mac.
+
+The built-in desktop player lets you tune receivers, choose an audio output
+and record where permitted. In Recording, choose a folder, format and
+optional level for skipping silence. The finished filename includes the
+start and stop times even when the recording omits quiet gaps.
+
 Find Streams and Files also accepts a directly entered public HTTPS audio file that
 opens without a redirect, query string or sign-in. A verified file appears
 as a Track. Use Enter or Return to play it. Track addresses are left out of

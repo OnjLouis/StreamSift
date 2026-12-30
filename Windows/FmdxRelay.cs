@@ -5,7 +5,7 @@ using System.Text;
 
 namespace StreamSift;
 
-internal sealed class FmdxRelay : IDisposable
+internal sealed class FmdxRelay : IReceiverPlayback
 {
     private static readonly TimeSpan PlayerWait = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan RequestWait = TimeSpan.FromSeconds(3);
@@ -44,10 +44,10 @@ internal sealed class FmdxRelay : IDisposable
     }
 
     internal Uri Address { get; }
-    internal string? EndReason { get; private set; }
+    public string? EndReason { get; private set; }
     internal Station PlaylistEntry => new(name, Address, kiwi ? "FLAC" : "MP3", null, Address, false) { LocalOnly = true };
-    internal bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
-    internal ISessionReceiverTuning? PlayingSession => IsPlaying ? activeSession : null;
+    public bool IsPlaying => Volatile.Read(ref deliveringAudio) && Volatile.Read(ref disposed) == 0;
+    public ISessionReceiverTuning? PlayingSession => IsPlaying ? activeSession : null;
 
     private async Task RunAsync(Func<CancellationToken, Task<ReceiverAudioStream>> openAudio, Action failed,
         TimeSpan initialPlayerWait, CancellationToken token)

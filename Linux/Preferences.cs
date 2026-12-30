@@ -8,7 +8,9 @@ internal enum Appearance { System, Light, Dark }
 internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFolder = null,
     PlayerChoice MediaPlayer = PlayerChoice.Automatic, string? CustomPlayerPath = null,
     Appearance Theme = Appearance.System, bool ShowToolbar = true, bool CheckForUpdates = true, bool SilentUpdates = false,
-    bool CloseToTray = false)
+    bool CloseToTray = false, bool BuiltInReceivers = false, int ReceiverVolume = 100, string ReceiverDevice = "",
+    bool InternalAudio = false, bool ResumeAudio = false, string[]? PlayerHotkeys = null, int SkipBack = 15, int SkipForward = 30,
+    string? RecordingFolder = null, string RecordingFormat = "WAV", int SkipSilenceDb = 0)
 {
     private const string FileName = "Preferences.json";
     internal string ExportFolder => PlaylistFolder ?? LinuxPaths.DefaultPlaylistFolder;
@@ -24,6 +26,12 @@ internal sealed record Preferences(bool SearchSounds = true, string? PlaylistFol
             var saved = JsonSerializer.Deserialize<Preferences>(file);
             return saved == null ? new() : saved with
             {
+                ReceiverVolume = Math.Clamp(saved.ReceiverVolume, 0, 100),
+                SkipSilenceDb = AudioRecording.SilenceLevels.Contains(saved.SkipSilenceDb) ? saved.SkipSilenceDb : 0,
+                RecordingFormat = AudioRecording.Formats.Contains(saved.RecordingFormat) ? saved.RecordingFormat : "WAV",
+                SkipBack = DesktopSession.SkipIntervals.Contains(saved.SkipBack) ? saved.SkipBack : 15,
+                SkipForward = DesktopSession.SkipIntervals.Contains(saved.SkipForward) ? saved.SkipForward : 30,
+                ReceiverDevice = saved.ReceiverDevice ?? "",
                 PlaylistFolder = NormalizeFolder(saved.PlaylistFolder),
                 MediaPlayer = Enum.IsDefined(saved.MediaPlayer) ? saved.MediaPlayer : PlayerChoice.Automatic,
                 CustomPlayerPath = Players.CustomPath(saved.CustomPlayerPath),

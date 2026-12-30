@@ -25,23 +25,42 @@ struct FMReceiver: Codable, Equatable, Sendable {
     var openWebRx: Bool? = nil
     var network: String? = nil
     var notes: String? = nil
+    var advertisedBands: String? = nil
+    var coverage: String {
+        if let advertisedBands { return advertisedBands }
+        guard let kiwi else { return "" }
+        func overlaps(_ low: Decimal, _ high: Decimal) -> Bool {
+            kiwi.minimum < high && kiwi.maximum > low
+        }
+        var names: [String] = []
+        if overlaps(118, 137) { names.append("Airband") }
+        if overlaps(446, 446.2) { names.append("PMR446") }
+        if overlaps(462.55, 462.725) || overlaps(467.55, 467.725) { names.append("GMRS") }
+        return names.joined(separator: ", ")
+    }
 
     var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
     var hasSessionTuning: Bool { kiwi != nil || openWebRx == true }
     var provider: String { openWebRx == true ? "OpenWebRX" : kiwi == nil ? "FM-DX" : network ?? "KiwiSDR" }
 
     var station: Station {
-        Station(name: name, url: address.absoluteString, format: hasSessionTuning ? provider + " receiver" : Self.mediaFormat,
+        Station(name: name, url: address.absoluteString, format: hasSessionTuning ? (provider == "FlyDog" ? "KiwiSDR" : provider) + " receiver" : (local ? "Local FM receiver" : Self.mediaFormat),
                 bitrate: nil, foundOn: address.absoluteString, localOnly: local ? true : nil, receiverNotes: notes)
     }
 
     static func from(_ station: Station) -> FMReceiver? {
         if station.format == "OpenWebRX receiver", station.isTrack != true, let url = URL(string: station.url),
            url.query == nil, let address = canonicalAddress(url),
-           address.scheme == "https" && Favourites.canSave(station) ||
-             station.localOnly == true && ["http", "https"].contains(address.scheme ?? "") {
+           ["http", "https"].contains(address.scheme ?? ""), Favourites.canSave(station) || station.localOnly == true {
             return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address,
                               local: station.localOnly == true, openWebRx: true)
+        }
+        if station.localOnly == true, ["KiwiSDR receiver", "Web-888 receiver"].contains(station.format),
+           station.url == station.foundOn, let url = URL(string: station.url), let address = canonicalAddress(url),
+           address.path == "/", address.query == nil {
+            return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address,
+                              kiwi: KiwiBand(minimum: Decimal(1) / 1000, maximum: 30), local: true,
+                              network: station.format == "Web-888 receiver" ? "Web-888" : nil)
         }
         if station.localOnly == true, station.format == "Local FM receiver", let url = URL(string: station.url),
            let address = canonicalAddress(url) {
@@ -55,7 +74,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
                               kiwi: KiwiBand(minimum: Decimal(1) / 1000, maximum: 30),
                               network: station.format == "KiwiSDR receiver" ? nil : String(station.format.dropLast(" receiver".count)))
         }
-        guard station.format == mediaFormat, url.scheme == "https" else { return nil }
+        guard station.format == mediaFormat, url.query == nil, ["http", "https"].contains(url.scheme ?? "") else { return nil }
         return FMReceiver(name: station.name, city: "", country: "", countryName: "", address: address)
     }
 
@@ -76,12 +95,12 @@ struct FMReceiver: Codable, Equatable, Sendable {
     }
 
     var description: String {
-        [name, city, country, kiwi.map { provider + ", " + $0.description } ?? provider]
+        [name, city, country, kiwi.map { provider + ", " + $0.description } ?? provider, coverage]
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     func matches(_ query: String) -> Bool {
-        let text = [name, city, country, countryName, provider, notes ?? "", kiwi?.description ?? "", address.host ?? ""].joined(separator: " ")
+        let text = [name, city, country, countryName, provider, coverage, notes ?? "", kiwi?.description ?? "", address.host ?? ""].joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
@@ -108,7 +127,24 @@ final class FMReceiverSession: @unchecked Sendable {
     private let queue = DispatchQueue(label: "StreamSift.FMReceiver")
     let receiver: FMReceiver
 
-    init(_ receiver: FMReceiver) { self.receiver = receiver }
+    let builtIn: Bool
+
+    private struct AudioRequest: Encodable {
+        let name: String, address: String, format: String, hls: Bool, track: Bool, local: Bool, position: Int
+    }
+    let media: Station?
+    private let position: Int
+    private let initialVolume: Int
+    private let initialDevice: String
+
+    init(_ receiver: FMReceiver, builtIn: Bool = false, volume: Int = 100, device: String = "", media: Station? = nil, position: Int = 0) {
+        self.media = media
+        self.position = position
+        self.initialVolume = volume
+        self.initialDevice = device
+        self.receiver = receiver
+        self.builtIn = builtIn
+    }
 
     private static var scanner: URL? { Bundle.main.url(forAuxiliaryExecutable: "Scanner") }
 
@@ -181,12 +217,21 @@ final class FMReceiverSession: @unchecked Sendable {
                     } else {
                         guard let scanner = Self.scanner else { continuation.resume(returning: nil); return }
                         self.process.executableURL = scanner
-                        self.process.arguments = ["--fm-relay"]
+                        self.process.arguments = [self.media != nil ? "--audio-direct" : self.builtIn ? "--fm-direct" : "--fm-relay"]
+                        if self.builtIn {
+                            var environment = ProcessInfo.processInfo.environment
+                            environment["STREAMSIFT_RECEIVER_VOLUME"] = String(self.initialVolume)
+                            environment["STREAMSIFT_RECEIVER_OUTPUT"] = self.initialDevice
+                            self.process.environment = environment
+                        }
                         self.process.standardInput = self.input
                         self.process.standardOutput = self.output
                         self.process.standardError = FileHandle.nullDevice
                         try self.process.run()
-                        bytes = try JSONEncoder().encode(self.receiver)
+                        if let item = self.media {
+                            bytes = try JSONEncoder().encode(AudioRequest(name: item.name, address: item.url, format: item.format,
+                                hls: item.isHls == true, track: item.isTrack == true, local: item.localOnly == true, position: self.position))
+                        } else { bytes = try JSONEncoder().encode(self.receiver) }
                     }
                     try self.input.fileHandleForWriting.write(contentsOf: bytes + Data([10]))
                     var reply = Data()
@@ -222,6 +267,8 @@ struct FMReceiverPickerState {
     var sort = 0
     var selection: URL?
     var provider: String?
+    var band = 0
+    var hideShared = false
 }
 
 @MainActor final class FMReceiverPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
@@ -233,6 +280,8 @@ struct FMReceiverPickerState {
     private let cancel = NSButton()
     private let random = NSButton()
     private let country = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let band = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let hideShared = NSButton(checkboxWithTitle: "Hide shared tuners", target: nil, action: nil)
     private let provider = NSPopUpButton(frame: .zero, pullsDown: false)
     private let access = NSPopUpButton(frame: .zero, pullsDown: false)
     private let sort = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -243,6 +292,7 @@ struct FMReceiverPickerState {
     private let status = NSTextField(labelWithString: "Loading public radio receivers…")
     private var catalogue: [FMReceiver] = []
     private var rows: [FMReceiver] = []
+    var playbackQueue: [Station] { rows.map(\.station) }
     private let playReceiver: (FMReceiver) -> Void
     private let tuneReceiver: (FMReceiver, NSWindow) -> Void
     private let canTune: (FMReceiver) -> Bool
@@ -250,6 +300,7 @@ struct FMReceiverPickerState {
     private let guestAccess: (FMReceiver) -> FMGuestAccess
     private let checkAccess: @MainActor @Sendable (FMReceiver) async -> Bool
     private let saveFavourite: (FMReceiver) -> Void
+    private let isFavourite: (FMReceiver) -> Bool
     private var countries: [(code: String, name: String)] = []
     private var shownPlaying: URL?
 
@@ -257,7 +308,7 @@ struct FMReceiverPickerState {
          canTune: @escaping (FMReceiver) -> Bool, playing: @escaping () -> URL?,
          guestAccess: @escaping (FMReceiver) -> FMGuestAccess,
          checkAccess: @escaping @MainActor @Sendable (FMReceiver) async -> Bool,
-         saveFavourite: @escaping (FMReceiver) -> Void) {
+         isFavourite: @escaping (FMReceiver) -> Bool, saveFavourite: @escaping (FMReceiver) -> Void) {
         self.playReceiver = playReceiver
         self.tuneReceiver = tuneReceiver
         self.canTune = canTune
@@ -265,6 +316,7 @@ struct FMReceiverPickerState {
         self.guestAccess = guestAccess
         self.checkAccess = checkAccess
         self.saveFavourite = saveFavourite
+        self.isFavourite = isFavourite
         super.init()
         panel.enableControlHelp()
         panel.title = "Radio Receivers"
@@ -306,6 +358,7 @@ struct FMReceiverPickerState {
         website.setAccessibilityHelp("Option+Return. Open the selected receiver in your browser.")
         for (menu, items, name) in [
             (provider, ["All types"], "Receiver type"),
+            (band, ["All bands", "Airband", "PMR446", "GMRS"], "Advertised band"),
             (country, ["All countries"], "Country"), (access, ["Any guest access", "Tuning allowed", "Tuning unavailable", "Tuning not verified"], "Guest tuning"),
             (sort, ["Name, A to Z", "Name, Z to A", "Country", "City", "Guest tuning"], "Sort order")
         ] {
@@ -316,8 +369,13 @@ struct FMReceiverPickerState {
         }
         let scroller = scroll(list)
         let options = NSStackView(views: [provider, country])
+        hideShared.target = self
+        hideShared.action = #selector(reload)
+        hideShared.setAccessibilityHelp("Hide FM-DX and OpenWebRX. Tuning or profile changes can affect other listeners.")
+        band.setAccessibilityHelp("Filter by advertised coverage. A different profile may be active.")
+        let bandOptions = NSStackView(views: [band, hideShared])
         let tuningOptions = NSStackView(views: [access, sort])
-        let buttons = NSStackView(views: [play, random, check, favourite, cancel])
+        let buttons = NSStackView(views: [play, random, check, favourite])
         receiverNotes.isSelectable = true
         label("Receiver notes", for: receiverNotes, hint: "Read the owner’s description and antenna information.")
         provider.setAccessibilityHelp("Limit the list to one receiver network.")
@@ -326,11 +384,11 @@ struct FMReceiverPickerState {
         sort.setAccessibilityHelp("Order receivers by name, country, city or tuning access.")
         random.setAccessibilityHelp("Play a random receiver from the filtered list.")
         check.setAccessibilityHelp("Check which matching receivers allow guest tuning.")
-        favourite.setAccessibilityHelp("Save the selected receiver in Favourites.")
+        favourite.setAccessibilityHelp("Command+D. Add or remove the selected receiver.")
         cancel.setAccessibilityHelp("Escape. Leave the receiver list without stopping playback.")
         status.setAccessibilityHelp("Read loading, playback and access messages.")
         receiverNotes.preferredMaxLayoutWidth = 420
-        let stack = NSStackView(views: [filter, options, tuningOptions, scroller, status, buttons, website, receiverNotes])
+        let stack = NSStackView(views: [filter, options, bandOptions, tuningOptions, scroller, status, buttons, website, receiverNotes, cancel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -345,8 +403,8 @@ struct FMReceiverPickerState {
             var order: [NSView] = [self.filter, self.list]
             if self.play.isEnabled { order.append(self.play) }
             if self.random.isEnabled { order.append(self.random) }
-            return order + [self.cancel, self.provider, self.country, self.access, self.sort] +
-                [self.check, self.favourite, self.website].filter { $0.isEnabled }
+            return order + [self.provider, self.country, self.band, self.hideShared, self.access, self.sort] +
+                [self.check, self.favourite, self.website].filter { $0.isEnabled } + [self.cancel]
         }
         panel.enter = { [weak self] shifted in
             guard let self else { return false }
@@ -377,7 +435,8 @@ struct FMReceiverPickerState {
                                      country: countries.indices.contains(countryIndex) ? countries[countryIndex].code : nil,
                                      access: access.indexOfSelectedItem, sort: sort.indexOfSelectedItem,
                                      selection: selected?.address,
-                                     provider: provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil)
+                                     provider: provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil,
+                                     band: band.indexOfSelectedItem, hideShared: hideShared.state == .on)
     }
 
     func present(on parent: NSWindow, restoring: FMReceiverPickerState, pending: @escaping () -> URL?,
@@ -386,6 +445,8 @@ struct FMReceiverPickerState {
         filter.stringValue = restoring.query
         access.selectItem(at: restoring.access)
         sort.selectItem(at: restoring.sort)
+        band.selectItem(at: restoring.band)
+        hideShared.state = restoring.hideShared ? .on : .off
         panel.initialFirstResponder = filter
         parent.beginSheet(panel) { [self] _ in
             accessProbe?.cancel()
@@ -428,9 +489,14 @@ struct FMReceiverPickerState {
             if !changed.isEmpty {
                 list.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integer: 0))
             }
+            if let current, let row = rows.firstIndex(where: { $0.addressIdentity == current }), list.selectedRow != row {
+                selectReceiver(row)
+            }
         }
         play.isEnabled = selected != nil
         favourite.isEnabled = selected != nil
+        let title = selected.map(isFavourite) == true ? "Remove from Favourites" : "Add to Favourites"
+        if favourite.title != title { favourite.title = title }
         website.isEnabled = selected != nil
         receiverNotes.isHidden = selected?.notes == nil
         receiverNotes.stringValue = selected?.notes ?? ""
@@ -448,7 +514,10 @@ struct FMReceiverPickerState {
     private var locationMatches: [FMReceiver] {
         let code = country.indexOfSelectedItem > 0 ? countries[country.indexOfSelectedItem - 1].code : nil
         let type = provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil
+        let requested = band.indexOfSelectedItem > 0 ? band.titleOfSelectedItem : nil
         return catalogue.filter { (code == nil || $0.country == code) &&
+            (hideShared.state != .on || $0.kiwi != nil) &&
+            (requested == nil || $0.coverage.contains(requested ?? "")) &&
             (type == nil || $0.provider == type) && $0.matches(filter.stringValue) }
     }
 
@@ -487,12 +556,16 @@ struct FMReceiverPickerState {
         update()
     }
 
+    private func selectReceiver(_ row: Int) {
+        list.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        list.scrollRowToVisible(row)
+        if panel.isKeyWindow { panel.makeFirstResponder(list) }
+    }
+
     @objc private func playRandom() {
         let current = playing()
         guard let row = rows.indices.filter({ rows[$0].addressIdentity != current }).randomElement() else { return }
-        list.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        list.scrollRowToVisible(row)
-        panel.makeFirstResponder(list)
+        selectReceiver(row)
         playReceiver(rows[row])
     }
 
@@ -546,7 +619,11 @@ struct FMReceiverPickerState {
         if canTune(selected) { tuneReceiver(selected, panel) }
         else { playReceiver(selected) }
     }
-    @objc private func saveSelectedFavourite() { if let selected { saveFavourite(selected) } }
+    @objc private func saveSelectedFavourite() {
+        guard let selected else { return }
+        saveFavourite(selected)
+        update()
+    }
     @objc private func openSelectedWebsite() {
         guard let selected else { return }
         status.stringValue = NSWorkspace.shared.open(selected.address)
@@ -682,8 +759,12 @@ struct FMReceiverPickerState {
         directory.isHidden = !session.receiver.hasSessionTuning
         directory.target = self
         directory.action = #selector(openDirectory)
-        let buttons = NSStackView(views: [tune, listening, close])
-        let stack = NSStackView(views: [step, row, mode, mono, directory, notice, buttons, audioStatusView, feedbackView])
+        let options = NSStackView(views: [directory])
+        let buttons = NSStackView(views: [tune])
+        if session.receiver.hasSessionTuning { options.addArrangedSubview(listening) }
+        else { buttons.addArrangedSubview(listening); options.isHidden = true }
+        buttons.addArrangedSubview(close)
+        let stack = NSStackView(views: [step, row, mode, mono, options, notice, buttons, audioStatusView, feedbackView])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
@@ -695,8 +776,10 @@ struct FMReceiverPickerState {
             var order: [NSView] = self.ready ? [self.step, self.field] : []
             if self.ready && !self.mode.isHidden { order.append(self.mode) }
             if !self.mono.isHidden && self.mono.isEnabled { order.append(self.mono) }
-            if self.ready && !self.directory.isHidden { order.append(self.directory) }
-            if self.ready { order += [self.tune, self.listening] }
+            if self.ready {
+                if self.directory.isHidden { order += [self.tune, self.listening] }
+                else { order += [self.directory, self.listening, self.tune] }
+            }
             order.append(self.close)
             if !self.audioStatusView.isHidden { order.append(self.audioStatus) }
             order.append(self.feedback)
@@ -739,6 +822,10 @@ struct FMReceiverPickerState {
             panel.orderOut(nil)
             closed()
         }
+        readCurrent()
+    }
+
+    private func readCurrent(refreshing directory: FrequencySheet? = nil) {
         Task {
             let reply = await session.request("current")
             guard panel.sheetParent != nil else { return }
@@ -779,6 +866,10 @@ struct FMReceiverPickerState {
             step.isEnabled = true
             showFrequency()
             showFeedback("Frequency: \(renderedFrequency) MHz.", announce: false)
+            if let directory, let kiwiBand {
+                directory.updateBand(kiwiBand, mode.itemTitles, frequency, mode.titleOfSelectedItem ?? "")
+                return
+            }
             panel.makeFirstResponder(field)
             field.selectText(nil)
             if kiwiBand == nil { followFrequency() }
@@ -801,7 +892,9 @@ struct FMReceiverPickerState {
     @objc private func openListeningOptions() {
         guard ready, panel.sheetParent != nil, panel.attachedSheet == nil else { return }
         if session.receiver.hasSessionTuning {
-            FMListeningSheet(session: session).present(on: panel)
+            let options = FMListeningSheet(session: session)
+            options.onProfileChange = { [weak self] in self?.readCurrent() }
+            options.present(on: panel)
             return
         }
         Task {
@@ -818,7 +911,7 @@ struct FMReceiverPickerState {
     private func applyEntry(modeChanged: Bool) {
         guard ready else { return }
         let entered = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        let pattern = kiwiBand == nil ? "^[0-9]{2,3}(\\.[0-9]{1,3})?$" : "^[0-9]{1,2}(\\.[0-9]{1,6})?$"
+        let pattern = kiwiBand == nil ? "^[0-9]{2,3}(\\.[0-9]{1,3})?$" : "^[0-9]{1,4}(\\.[0-9]{1,6})?$"
         guard entered.range(of: pattern, options: .regularExpression) != nil,
               let value = Decimal(string: entered, locale: Locale(identifier: "en_US_POSIX")),
               value >= (kiwiBand?.minimum ?? 64), value <= (kiwiBand?.maximum ?? 108) else {
@@ -915,7 +1008,9 @@ struct FMReceiverPickerState {
 
     @objc private func openDirectory() {
         guard ready, let kiwiBand else { return }
-        FrequencySheet().present(panel, band: kiwiBand, supported: mode.itemTitles, receiver: session.receiver,
+        let sheet = FrequencySheet()
+        sheet.profileChanged = { [weak self, weak sheet] in self?.readCurrent(refreshing: sheet) }
+        sheet.present(panel, band: kiwiBand, supported: mode.itemTitles, receiver: session.receiver, session: session,
                                  dial: frequency, mode: mode.titleOfSelectedItem ?? "") { [weak self] row in
             guard let self else { return }
             frequency = Decimal(row.dial) / 1000000
@@ -974,6 +1069,16 @@ struct FMReceiverPickerState {
 
 extension FMTuningSheet {
     static func checkKeyboardNavigation(receiver: FMReceiver) throws {
+        let sample = Data(#"{"name":"Test","city":"","country":"","countryName":"","address":"https://example.org/","local":false,"openWebRx":true,"advertisedBands":"Airband, PMR446"}"#.utf8)
+        let listed = try JSONDecoder().decode(FMReceiver.self, from: sample)
+        guard listed.matches("PMR446"), listed.description.contains("Airband") else {
+            throw UpdateFailure.invalid("Advertised receiver bands missing")
+        }
+        let web = FMTuningSheet(session: FMReceiverSession(listed), stepIndex: 0, saveStep: { _ in })
+        web.ready = true
+        guard let order = web.panel.keyOrder?(), let index = order.firstIndex(of: web.directory),
+              order.dropFirst(index + 1).first === web.listening, web.directory.superview === web.listening.superview
+            else { throw UpdateFailure.invalid("Keep Frequency Directory and Listening Options together") }
         try FMListeningSheet.checkControls(receiver: receiver)
         let sheet = FMTuningSheet(session: FMReceiverSession(receiver), stepIndex: 0, saveStep: { _ in })
         sheet.ready = true
@@ -1013,6 +1118,9 @@ extension FMTuningSheet {
 
 @MainActor private final class FMListeningSheet: NSObject, NSTextFieldDelegate {
     private struct State: Decodable {
+        struct Profile: Decodable { let id: String; let name: String }
+        let profiles: [Profile]?
+        let activeProfile: String?
         struct Decoder: Decodable { let key: String; let name: String }
         let signalDbm: Int?
         struct Passband: Decodable {
@@ -1060,6 +1168,10 @@ extension FMTuningSheet {
     private var presetPassbands: [State.Passband] = []
     private var cutoffLimitHz = 0
     private let decoderControls = NSStackView()
+    private var profiles: [State.Profile] = []
+    private let profile = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let changeBand = NSButton(title: "Change Band…", target: nil, action: nil)
+    var onProfileChange: (() -> Void)?
     private var decoders: [State.Decoder] = []
     private var appliedBandwidth = false
     private var sendingBandwidth = false
@@ -1110,7 +1222,14 @@ extension FMTuningSheet {
         for control in [squelch, tone] { control.widthAnchor.constraint(equalToConstant: 300).isActive = true }
         let textButtons = NSStackView(views: [latest, copy])
         for view in [decoder, toneCaption, tone, transcriptView, pause, textButtons] { decoderControls.addArrangedSubview(view) }
-        for view in [squelchCaption, squelch, decoderControls, apply] { webControls.addArrangedSubview(view) }
+        label("Receiver profile", for: profile, hint: "Choose a profile, then use Change Band to switch.")
+        profile.widthAnchor.constraint(lessThanOrEqualToConstant: 440).isActive = true
+        changeBand.target = self
+        changeBand.action = #selector(switchProfile)
+        changeBand.setAccessibilityHelp("Changing this profile can switch bands for everyone using the same tuner.")
+        changeBand.isHidden = true
+        profile.isHidden = true
+        for view in [profile, changeBand, squelchCaption, squelch, decoderControls, apply] { webControls.addArrangedSubview(view) }
         for stack in [webControls, decoderControls] { stack.orientation = .vertical; stack.alignment = .leading }
         webControls.isHidden = true
         bandwidthPreset.target = self
@@ -1148,6 +1267,7 @@ extension FMTuningSheet {
                 if self.applyBandwidth.isEnabled { order.append(self.applyBandwidth) }
             }
             if !self.webControls.isHidden {
+                if !self.profile.isHidden { order += [self.profile, self.changeBand] }
                 order.append(self.squelch)
                 if !self.decoderControls.isHidden {
                     order.append(self.decoder)
@@ -1185,6 +1305,13 @@ extension FMTuningSheet {
             }
             if let threshold = state.squelchDbm {
                 webControls.isHidden = false
+                profiles = state.profiles ?? []
+                if profiles.count > 1 {
+                    for item in profiles { profile.menu?.addItem(withTitle: item.name, action: nil, keyEquivalent: "") }
+                    profile.selectItem(at: profiles.firstIndex { $0.id == state.activeProfile } ?? -1)
+                    profile.isHidden = false
+                    changeBand.isHidden = false
+                }
                 squelch.integerValue = threshold
                 tone.integerValue = state.toneHz ?? 1000
                 decoders = state.decoders
@@ -1266,6 +1393,30 @@ extension FMTuningSheet {
     }
 
     @objc private func updateTone() { tone.isHidden = decoder.indexOfSelectedItem < 1; toneCaption.isHidden = tone.isHidden }
+
+    @objc private func switchProfile() {
+        let index = profile.indexOfSelectedItem
+        guard profiles.indices.contains(index) else { return }
+        let item = profiles[index]
+        let alert = NSAlert()
+        alert.messageText = "Switch to \(item.name)?"
+        alert.informativeText = "Changing this profile can switch bands for everyone using the same tuner."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Change Band")
+        alert.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn, self.panel.sheetParent != nil else { return }
+            self.changeBand.isEnabled = false
+            Task { @MainActor [self] in
+                let reply = await self.session.request("profile " + Data(item.id.utf8).base64EncodedString())
+                guard self.panel.sheetParent != nil else { return }
+                self.changeBand.isEnabled = true
+                if reply == "Profile changed." {
+                    self.dismiss()
+                    self.onProfileChange?()
+                } else { self.report("The receiver did not confirm the profile change.") }
+            }
+        }
+    }
 
     @objc private func applyOptions() {
         let index = decoder.indexOfSelectedItem - 1

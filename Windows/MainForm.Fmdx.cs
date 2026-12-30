@@ -7,7 +7,7 @@ internal sealed partial class MainForm
     private CancellationTokenSource? fmdxLoad;
     private CancellationTokenSource? fmdxTune;
     private CancellationTokenSource? fmdxPlay;
-    private FmdxRelay? fmdxRelay;
+    private IReceiverPlayback? fmdxRelay;
     private FmdxRelay? pendingFmRelay;
     private FmdxReceiver? playingReceiver;
     private FmPickerState fmPickerState = FmPickerState.Empty;
@@ -16,9 +16,90 @@ internal sealed partial class MainForm
     private readonly ToolStripMenuItem tuneFmCommand;
     private event Action? fmPlaybackChanged;
 
+    private readonly ToolStripMenuItem recordReceiver, stopReceiver;
+
+    internal static bool ReceiverShortcut(Form caller, Keys key)
+    {
+        Form start = caller is PlayerWindow panel ? panel.PlayerOwner : caller;
+        if (key is (Keys.Control | Keys.Left) or (Keys.Control | Keys.Right))
+        {
+            if (caller.ActiveControl is TextBoxBase { ReadOnly: false } or ComboBox { DropDownStyle: not ComboBoxStyle.DropDownList } or UpDownBase)
+                return false;
+            for (Form? owner = start; owner != null; owner = owner.Owner)
+            {
+                if (owner is not MainForm main) continue;
+                if (!main.CanSeek) return false;
+                main.Seek(main.Playhead + ((key & Keys.KeyCode) == Keys.Left ? -main.preferences.SkipBack : main.preferences.SkipForward));
+                return true;
+            }
+            return false;
+        }
+        if (key is (Keys.Control | Keys.P) or (Keys.Control | Keys.Space) or
+            (Keys.Control | Keys.PageUp) or (Keys.Control | Keys.PageDown))
+        {
+            for (Form? owner = start; owner != null; owner = owner.Owner)
+            {
+                if (owner is not MainForm window) continue;
+                if (key == (Keys.Control | Keys.P)) window.TogglePlayer(caller);
+                else window.Transport((key & Keys.KeyCode) switch { Keys.PageUp => -1, Keys.PageDown => 1, _ => 0 });
+                return true;
+            }
+        }
+        if (key is not ((Keys.Control | Keys.Up) or (Keys.Control | Keys.Down) or
+            (Keys.Control | Keys.R) or (Keys.Control | Keys.OemPeriod))) return false;
+        for (Form? owner = start; owner != null; owner = owner.Owner)
+        {
+            if (owner is not MainForm main || main.InternalPlayer?.IsPlaying != true &&
+                !(main.paused && (main.preferences.BuiltInReceivers || main.preferences.InternalAudio))) continue;
+            if ((key & Keys.KeyCode) is Keys.R or Keys.OemPeriod) main.ReceiverControl(key == (Keys.Control | Keys.OemPeriod));
+            else
+            {
+                int volume = Math.Clamp(main.preferences.ReceiverVolume + (key == (Keys.Control | Keys.Up) ? 5 : -5), 0, 100);
+                if (volume == main.preferences.ReceiverVolume) return true;
+                main.SetPlaybackVolume(volume);
+                var message = $"Volume {volume}%";
+                main.SetStatus(message);
+                if (caller != main && caller.ActiveControl is not TrackBar && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
+                    caller.AccessibilityObject.RaiseAutomationNotification(
+                        System.Windows.Forms.Automation.AutomationNotificationKind.Other,
+                        System.Windows.Forms.Automation.AutomationNotificationProcessing.MostRecent, message);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void SetPlaybackVolume(int volume)
+    {
+        if (preferences.ReceiverVolume == volume) return;
+        preferences = preferences with { ReceiverVolume = volume };
+        InternalPlayer?.ConfigureOutput(volume, preferences.ReceiverDevice);
+        if (restoreLastResults) _ = receiverVolumeSave.ScheduleAsync();
+        UpdatePlayerView();
+    }
+
+    internal void ReceiverControl(bool stop)
+    {
+        if (fmdxRelay is not DirectReceiver { IsPlaying: true } direct) return;
+        if (stop)
+        {
+            StopFmReceiver();
+            SetStatus(direct.RecordingError ?? "Playback stopped.");
+            return;
+        }
+        SetStatus(direct.ToggleRecording(preferences.RecordingFolder, preferences.RecordingFormat, preferences.SkipSilenceDb));
+        RefreshRecording();
+    }
+
+    private void RefreshRecording()
+    {
+        recordReceiver.Enabled = stopReceiver.Enabled = fmdxRelay is DirectReceiver { IsPlaying: true };
+        recordReceiver.Text = fmdxRelay is DirectReceiver { Recording: true } ? "Stop recording no&w" : "Record audio no&w";
+    }
+
     private enum RelayUpdate { Playing, Stopped, Failed }
 
-    private FmdxRelay? PlayingRelay(FmdxReceiver receiver) =>
+    private IReceiverPlayback? PlayingRelay(FmdxReceiver receiver) =>
         playingReceiver?.Address == receiver.Address && fmdxRelay is { IsPlaying: true } relay ? relay : null;
 
     private bool CanTuneReceiver(FmdxReceiver receiver) => PlayingRelay(receiver) is { } relay &&
@@ -29,6 +110,9 @@ internal sealed partial class MainForm
         if (!closing && playingReceiver is { } receiver && PlayingRelay(receiver) != null)
             _ = fmAccess.CheckAsync(client, receiver, CancellationToken.None, RefreshFmTuning);
         SetTuneAvailability(!closing && playingReceiver is { } current && CanTuneReceiver(current));
+        RefreshRecording();
+        UpdatePlaybackCaption();
+        if (!closing) UpdatePlayerView();
         fmPlaybackChanged?.Invoke();
     }
 
@@ -41,6 +125,10 @@ internal sealed partial class MainForm
 
     private void StopFmReceiver()
     {
+        seeking = null;
+        mediaOpening?.Cancel();
+        mediaOpening = null;
+        if (!closing && !paused && InternalPlayer != null) playback.Remember(0, false);
         playingReceiver = null;
         fmdxTune?.Cancel();
         fmdxPlay?.Cancel();
@@ -76,14 +164,15 @@ internal sealed partial class MainForm
             .Select(FmdxReceiver.FromStation).OfType<FmdxReceiver>().Where(receiver => receiver.OpenWebRx)
             .Concat(playingReceiver is { OpenWebRx: true } current ? [current] : [])
             .DistinctBy(receiver => receiver.Address).ToArray();
-        receivers = [.. receivers, .. webReceivers];
+        receivers = receivers.Concat(webReceivers).DistinctBy(row => row.Address).ToArray();
         if (webReceivers.Length > 0) directoryStatus += $" OpenWebRX receivers from results and Favourites: {webReceivers.Length}.";
         SetStatus(directoryStatus);
         using var dialog = ResultDialog.FmReceiverPicker(receivers, OpenManual, PlayFmReceiver, TuneFmReceiverAsync,
             CanTuneReceiver, out Action refreshTuning, fmAccess.Access,
             (selection, token) => fmAccess.CheckAsync(client, selection, token, RefreshFmTuning),
             () => fmdxRelay is { IsPlaying: true } ? playingReceiver?.Address : null,
-            fmPickerState, state => fmPickerState = state, SaveFmFavourite, directoryStatus, OpenReceiverWebsite);
+            fmPickerState, state => fmPickerState = state, ToggleFmFavourite, directoryStatus, OpenReceiverWebsite,
+            receiver => favourites.Contains(receiver.ToStation()));
         fmPlaybackChanged += refreshTuning;
         try { dialog.ShowDialog(this); }
         finally { fmPlaybackChanged -= refreshTuning; }
@@ -100,15 +189,14 @@ internal sealed partial class MainForm
         }, owner);
     }
 
-    private void SaveFmFavourite(FmdxReceiver receiver, Action<string> report)
+    private void ToggleFmFavourite(FmdxReceiver receiver, Action<string> report)
     {
         var station = receiver.ToStation();
         try
         {
-            if (favourites.Contains(station)) { report("Already in Favourites."); return; }
-            if (favourites.Merge([station], skipExisting: true) == 0) { report("Could not add this receiver to Favourites."); return; }
+            bool added = favourites.Toggle(station);
             RefreshFavourites();
-            report("Added to Favourites.");
+            report(added ? "Added to Favourites." : "Removed from Favourites.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -116,10 +204,15 @@ internal sealed partial class MainForm
         }
     }
 
-    private async void PlayFmReceiver(Form owner, FmdxReceiver receiver, Action<string> report)
+    private void PlayFmReceiver(Form owner, FmdxReceiver receiver, Action<string> report) =>
+        OpenReceiver(owner, receiver, report, false);
+
+    private async void OpenReceiver(Form owner, FmdxReceiver receiver, Action<string> report, bool externalOnly, Station[]? queue = null)
     {
-        var player = StreamPreview.FindPlayer(preferences.MediaPlayer, preferences.CustomPlayerPath);
-        if (player == null || player.ShellPlaylist)
+        mediaOpening?.Cancel();
+        bool builtIn = !externalOnly && (preferences.BuiltInReceivers || preferences.InternalAudio);
+        var external = builtIn ? null : StreamPreview.FindPlayer(preferences.MediaPlayer, preferences.CustomPlayerPath);
+        if (!builtIn && (external == null || external.ShellPlaylist))
         {
             ShowText("Play FM receiver", "Choose a media player such as Foobar2000 or VLC in Preferences, then try again.", owner);
             return;
@@ -139,6 +232,34 @@ internal sealed partial class MainForm
         {
             Status($"Buffering {receiver.Name}…");
             primed = await FmdxAudio.OpenAsync(receiver, request.Token);
+            if (builtIn)
+            {
+                DirectReceiver? direct = null;
+                IProgress<bool> changes = new Progress<bool>(_ =>
+                {
+                    if (closing || IsDisposed || direct == null || fmdxRelay != direct) return;
+                    RefreshFmTuning();
+                    if ((direct.EndReason ?? direct.RecordingError ?? direct.OutputError) is { } error) SetStatus(error);
+                });
+                direct = new DirectReceiver(primed, () => changes.Report(true));
+                primed = null;
+                direct.ConfigureOutput(preferences.ReceiverVolume, preferences.ReceiverDevice);
+                await direct.StartAsync(request.Token);
+                if (closing || IsDisposed || fmdxPlay != request || request.IsCancellationRequested || !direct.IsPlaying)
+                {
+                    direct.Dispose();
+                    return;
+                }
+                fmdxRelay?.Dispose();
+                fmdxRelay = direct;
+                playingReceiver = receiver;
+                lastPlayed = receiver.Address;
+                Connected(direct, receiver.ToStation(), queue ?? (owner is ResultDialog picker ? picker.ReceiverQueue : null), receiver);
+                RefreshFmTuning();
+                Status($"Playing {receiver.Name}.");
+                return;
+            }
+            var player = external!;
             await primed.PrimeAsync(request.Token);
             request.Token.ThrowIfCancellationRequested();
             if (closing || IsDisposed || fmdxPlay != request) return;
@@ -259,21 +380,29 @@ internal sealed partial class MainForm
                         ObjectDisposedException or System.Net.WebSockets.WebSocketException)
                     { return ("The tuning request could not be sent.", false); }
                 }
-                using var sessionPicker = ResultDialog.TuneFmReceiver(receiver, session.Frequency,
-                    OpenManual, kiwiStepKhz, value => kiwiStepKhz = value, target => Send(target, session.Mode),
-                    kiwiMode: session.Mode, applyKiwiMode: Send, sessionBand: session.Band,
-                    supportedModes: session.SupportedModes, automaticStep: session.AutomaticStepKHz,
-                    readSignal: () => session.SignalDbm is int dbm
-                        ? $"{(dbm < 0 ? "minus " : "")}{Math.Abs(dbm)} dBm" : null,
-                    openListeningOptions: optionsOwner =>
-                    {
-                        using var options = session is OpenWebRxAudio web
-                            ? ResultDialog.ReceiverListening(web, OpenManual, request.Token)
-                            : ResultDialog.KiwiBandwidth((KiwiAudio)session, OpenManual, request.Token);
-                        options.ShowDialog(optionsOwner);
-                    });
-                tuneDialog = sessionPicker;
-                sessionPicker.ShowDialog(owner);
+                var controls = (session as OpenWebRxAudio)?.Controls;
+                while (StillPlaying() && !request.IsCancellationRequested)
+                {
+                    bool reopen = false;
+                    using var sessionPicker = ResultDialog.TuneFmReceiver(receiver, session.Frequency,
+                        OpenManual, kiwiStepKhz, value => kiwiStepKhz = value, target => Send(target, session.Mode),
+                        kiwiMode: session.Mode, applyKiwiMode: Send, sessionBand: session.Band,
+                        supportedModes: session.SupportedModes, automaticStep: session.AutomaticStepKHz,
+                        readSignal: () => session.SignalDbm is int dbm
+                            ? $"{(dbm < 0 ? "minus " : "")}{Math.Abs(dbm)} dBm" : null,
+                        webSession: session as OpenWebRxAudio, session: request.Token, openListeningOptions: optionsOwner =>
+                        {
+                            var profile = controls?.ActiveProfile;
+                            using var options = session is OpenWebRxAudio web
+                                ? ResultDialog.ReceiverListening(web, OpenManual, request.Token)
+                                : ResultDialog.KiwiBandwidth((KiwiAudio)session, OpenManual, request.Token);
+                            options.ShowDialog(optionsOwner);
+                            if (controls?.ActiveProfile != profile) { reopen = true; optionsOwner.Close(); }
+                        });
+                    tuneDialog = sessionPicker;
+                    sessionPicker.ShowDialog(owner);
+                    if (!reopen) break;
+                }
                 request.Cancel();
                 return;
             }

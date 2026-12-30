@@ -171,8 +171,8 @@ internal sealed partial class MainWindow
         showingFavourites = !showingFavourites;
         RefreshFavouritePlaylists();
         resultQuery = showingFavourites ? favouriteResultQuery : searchResultQuery;
-        resultsLabel.SetTextWithMnemonic(showingFavourites ? "Favourite_s:" : "Re_sults:");
-        results.SetTooltipText(showingFavourites ? "Press Escape or Ctrl+Shift+B to return to search results." : null);
+        resultsLabel.SetTextWithMnemonic(showingFavourites ? "Favou_rites:" : "_Results:");
+        results.SetTooltipText(showingFavourites ? "Press Escape or Ctrl+B to return to search results." : null);
         RenderResults(preserveSelection: false, restoredSelection: showingFavourites ? favouriteSelection : searchSelection);
         SetStatus(showingFavourites ? (favourites.Items.Length == 0 ? "No favourites." :
             $"Showing {visibleResults.Length} of {favourites.Items.Length} favourites.") +

@@ -5,7 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>StreamSift</Product>
     <ApplicationIcon>Assets/StreamSift.ico</ApplicationIcon>
@@ -42,6 +42,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The Windows updater has a fixed file allowlist, including on Windows 7. -->
+    <PackageReference Include="NLayer" Version="3.1.1" GeneratePathProperty="true" ExcludeAssets="runtime" />
+    <EmbeddedResource Include="$(PkgNLayer)/lib/netstandard2.0/NLayer.dll" LogicalName="StreamSift.NLayer.dll" />
     <PackageReference Include="Concentus" Version="2.2.2" GeneratePathProperty="true" ExcludeAssets="runtime" />
     <EmbeddedResource Include="$(PkgConcentus)/lib/netstandard2.0/Concentus.dll" LogicalName="StreamSift.Concentus.dll" />
   </ItemGroup>

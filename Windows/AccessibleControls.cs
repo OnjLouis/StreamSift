@@ -90,7 +90,7 @@ internal sealed class TextDialog : AppearanceForm
         this.reviewHelpManual = reviewHelpManual;
         this.isHelp = isHelp;
         Text = title;
-        ClientSize = new(510, 205);
+        ClientSize = isHelp ? new(620, 320) : new(510, 205);
         MinimumSize = new(410, 205);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -98,7 +98,8 @@ internal sealed class TextDialog : AppearanceForm
         MaximizeBox = false;
         body = new TextBox
         {
-            AccessibleName = "Text", Text = message, ReadOnly = true,
+            AccessibleName = isHelp ? "Help text" : "Text",
+            Text = isHelp ? ContextGuide.HelpLines(message).ReplaceLineEndings("\r\n") : message, ReadOnly = true,
             Multiline = true, WordWrap = wordWrap, ScrollBars = wordWrap ? ScrollBars.Vertical : ScrollBars.Both,
             Dock = DockStyle.Fill, TabIndex = 0
         };

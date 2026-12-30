@@ -20,7 +20,7 @@ internal sealed partial class ResultDialog
             ("&Lower cutoff (Hz):", low, KiwiPassband.RangeHelp(limit)),
             ("&Upper cutoff (Hz):", high, KiwiPassband.RangeHelp(limit)),
             ("", apply, "Enter. Send both filter cutoffs without restarting playback."),
-            ("Stat&us:", feedback, "Reports whether StreamSift sent the change."));
+            ("&Status:", feedback, "Alt+S. Reports whether StreamSift sent the change."));
         dialog.primary.Visible = false;
         ((Button)dialog.CancelButton!).Text = "Close";
         dialog.AcceptButton = apply;
@@ -90,6 +90,48 @@ internal sealed partial class ResultDialog
         };
     }
 
+    internal static bool ChangeBand(Form owner, OpenWebRxAudio receiver, Action manual, CancellationToken session)
+    {
+        var profiles = receiver.Controls.Profiles.ToArray();
+        var profile = new ComboBox { AccessibleName = "Receiver profile", DropDownStyle = ComboBoxStyle.DropDownList };
+        profile.Items.AddRange(profiles.Select(item => item.Name).ToArray());
+        profile.SelectedIndex = Array.FindIndex(profiles, item => item.Id == receiver.Controls.ActiveProfile);
+        var warning = new Label { AutoSize = true, MaximumSize = new(350, 0), Text = OpenWebRxSessionControls.ProfileWarning };
+        using var dialog = new ResultDialog("Change band", "Change band", manual, 360,
+            ("Receiver pro&file:", profile, "Choose a band, then press Enter. " + warning.Text),
+            ("", warning, warning.Text));
+        dialog.primary.Enabled = false;
+        dialog.primary.DialogResult = DialogResult.None;
+        profile.SelectedIndexChanged += (_, _) => dialog.primary.Enabled =
+            profile.SelectedIndex >= 0 && profiles[profile.SelectedIndex].Id != receiver.Controls.ActiveProfile;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(session);
+        dialog.FormClosing += (_, args) =>
+        {
+            if (!profile.Enabled && dialog.DialogResult != DialogResult.OK && args.CloseReason == CloseReason.UserClosing &&
+                !session.IsCancellationRequested) args.Cancel = true;
+        };
+        dialog.FormClosed += (_, _) => lifetime.Cancel();
+        dialog.primary.Click += async (_, _) =>
+        {
+            if (!profile.Enabled || profile.SelectedIndex < 0) return;
+            dialog.primary.Enabled = profile.Enabled = false;
+            try
+            {
+                await receiver.SelectProfileAsync(profiles[profile.SelectedIndex].Id, lifetime.Token);
+                if (!lifetime.IsCancellationRequested) dialog.DialogResult = DialogResult.OK;
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or OperationCanceledException
+                or ObjectDisposedException or System.Net.WebSockets.WebSocketException)
+            {
+                if (lifetime.IsCancellationRequested) return;
+                dialog.primary.Enabled = profile.Enabled = true;
+                MessageBox.Show(dialog, "The receiver did not confirm the profile change.", "Change band");
+                profile.Focus();
+            }
+        };
+        return dialog.ShowDialog(owner) == DialogResult.OK;
+    }
+
     internal static ResultDialog ReceiverListening(OpenWebRxAudio receiver, Action openManual, CancellationToken lifetime)
     {
         var controls = receiver.Controls;
@@ -107,11 +149,42 @@ internal sealed partial class ResultDialog
             ("S&quelch threshold:", squelch, "Set a threshold in dBm. Minus 150 keeps squelch open.")
         };
         var feedback = new TextBox { AccessibleName = "Listening options status", ReadOnly = true };
+        var profiles = controls.Profiles.ToArray();
+        if (profiles.Length > 1)
+        {
+            var profile = new ComboBox { AccessibleName = "Receiver profile", DropDownStyle = ComboBoxStyle.DropDownList };
+            profile.Items.AddRange(profiles.Select(item => item.Name).ToArray());
+            profile.SelectedIndex = Array.FindIndex(profiles, item => item.Id == controls.ActiveProfile);
+            var change = new Button { Text = "Change &band...", AutoSize = true };
+            rows.Add(("Receiver pro&file:", profile, "Choose a profile, then use Change band to switch."));
+            rows.Add(("", change, OpenWebRxSessionControls.ProfileWarning));
+            change.Click += async (_, _) =>
+            {
+                if (profile.SelectedIndex < 0 || change.FindForm() is not { } owner) return;
+                var selected = profiles[profile.SelectedIndex];
+                if (selected.Id == controls.ActiveProfile) { feedback.Text = "Already on this profile."; return; }
+                if (MessageBox.Show(owner, $"Switch to {selected.Name}? {OpenWebRxSessionControls.ProfileWarning}",
+                    "Change band", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2)
+                    != DialogResult.Yes || lifetime.IsCancellationRequested) return;
+                change.Enabled = false;
+                try
+                {
+                    await receiver.SelectProfileAsync(selected.Id, lifetime);
+                    if (!owner.IsDisposed) owner.Close();
+                }
+                catch (Exception error) when (error is InvalidDataException or IOException or OperationCanceledException
+                    or ObjectDisposedException or System.Net.WebSockets.WebSocketException)
+                {
+                    if (!owner.IsDisposed) feedback.Text = "The receiver did not confirm the profile change.";
+                }
+                finally { if (!change.IsDisposed) change.Enabled = true; }
+            };
+        }
         if (decoders.Length == 0)
         {
             if (controls.Decoders.Count > 0)
                 feedback.Text = "Choose USB or LSB in Tune to see available decoders.";
-            rows.Add(("Stat&us:", feedback, "Reports whether the receiver accepted the listening options."));
+            rows.Add(("&Status:", feedback, "Alt+S. Reports whether the receiver accepted the listening options."));
             var basic = new ResultDialog("Receiver listening options", "Apply", openManual, 360, rows.ToArray());
             WireApply(basic, () => ((int)squelch.Value, current.Decoder, current.ToneHz));
             return basic;
@@ -138,7 +211,7 @@ internal sealed partial class ResultDialog
         rows.Add(("", latest, "Fetch the latest text and move to the newest line."));
         rows.Add(("", pause, "Freeze the displayed text while listening continues."));
         rows.Add(("", copy, "Copy the currently displayed text."));
-        rows.Add(("Stat&us:", feedback, "Reports the latest listening option or decoder result."));
+        rows.Add(("&Status:", feedback, "Alt+S. Reports the latest listening option or decoder result."));
 
         var dialog = new ResultDialog("Receiver listening options", "Apply", openManual, 360, rows.ToArray());
         WireApply(dialog, () => ((int)squelch.Value,

@@ -5,7 +5,9 @@ namespace StreamSift;
 internal sealed record Preferences(bool SearchSounds = true, bool CheckUpdatesAtStartup = true,
     string? PlaylistFolder = null, PlayerChoice MediaPlayer = PlayerChoice.Automatic,
     string? CustomPlayerPath = null, bool ShowToolbar = true, AppearanceMode Appearance = AppearanceMode.System, bool InstallUpdatesSilently = false,
-    bool CloseToTray = false)
+    bool CloseToTray = false, bool BuiltInReceivers = false, int ReceiverVolume = 100, string ReceiverDevice = "",
+    bool InternalAudio = false, bool ResumeAudio = false, string[]? PlayerHotkeys = null, int SkipBack = 15, int SkipForward = 30,
+    string? RecordingFolder = null, string RecordingFormat = "WAV", int SkipSilenceDb = 0)
 {
     internal static string UserDirectory => Path.Combine(AppContext.BaseDirectory, "User");
     internal static string DefaultPlaylistFolder => Path.Combine(UserDirectory, "Playlists");
@@ -23,6 +25,12 @@ internal sealed record Preferences(bool SearchSounds = true, bool CheckUpdatesAt
             var saved = JsonSerializer.Deserialize<Preferences>(file);
             return saved == null ? fallback : saved with
             {
+                ReceiverVolume = Math.Clamp(saved.ReceiverVolume, 0, 100),
+                SkipSilenceDb = AudioRecording.SilenceLevels.Contains(saved.SkipSilenceDb) ? saved.SkipSilenceDb : 0,
+                RecordingFormat = AudioRecording.Formats.Contains(saved.RecordingFormat) ? saved.RecordingFormat : "WAV",
+                SkipBack = DesktopSession.SkipIntervals.Contains(saved.SkipBack) ? saved.SkipBack : 15,
+                SkipForward = DesktopSession.SkipIntervals.Contains(saved.SkipForward) ? saved.SkipForward : 30,
+                ReceiverDevice = saved.ReceiverDevice ?? "",
                 PlaylistFolder = NormalizeFolder(saved.PlaylistFolder),
                 MediaPlayer = Enum.IsDefined(typeof(PlayerChoice), saved.MediaPlayer) ? saved.MediaPlayer : PlayerChoice.Automatic,
                 CustomPlayerPath = StreamPreview.CustomPath(saved.CustomPlayerPath),

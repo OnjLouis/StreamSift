@@ -24,10 +24,11 @@ internal sealed partial class MainWindow
     private readonly Gtk.ListBox results = Gtk.ListBox.New();
     private readonly Gtk.ListBox details = Gtk.ListBox.New();
     private readonly Gtk.Entry status = Gtk.Entry.New();
+    private readonly Gtk.Button nowPlaying = Gtk.Button.NewWithMnemonic("_Now Playing…");
     private readonly Gtk.Button tuneReceiver = Gtk.Button.NewWithMnemonic("_Tune receiver...");
-    private readonly Gtk.Label resultsLabel = Gtk.Label.NewWithMnemonic("Re_sults:");
+    private readonly Gtk.Label resultsLabel = Gtk.Label.NewWithMnemonic("_Results:");
     private readonly Gtk.Label detailsLabel = Gtk.Label.NewWithMnemonic("_Details:");
-    private readonly Gtk.Label statusLabel = Gtk.Label.NewWithMnemonic("Stat_us:");
+    private readonly Gtk.Label statusLabel = Gtk.Label.NewWithMnemonic("_Status:");
     private readonly Gtk.PopoverMenuBar menubar;
     private readonly Gtk.Box toolbar = Gtk.Box.New(Gtk.Orientation.Horizontal, 6);
     private readonly Gtk.Button favouriteTool = Gtk.Button.NewWithLabel("Add to Favourites");
@@ -48,6 +49,7 @@ internal sealed partial class MainWindow
     private (string Input, SearchMethod Method)? lastSearch;
     private (string Query, IReadOnlyList<PodcastShow> Shows, PodcastShow Selected)? podcastBrowse;
     private CancellationTokenSource? scan;
+    private readonly ReceiverVolumeSave receiverVolumeSave;
     private bool closing, waitForScanOnClose, closeAfterScan, dialogOpen;
     private uint handoffTimer;
     private bool rebuilding;
@@ -57,6 +59,9 @@ internal sealed partial class MainWindow
         app = application;
         persist = persistent;
         preferences = currentPreferences ?? Preferences.Load(LinuxPaths.UserDirectory);
+        playback = new DesktopSession(persist ? LinuxPaths.UserDirectory : null);
+        receiverVolumeSave = new(() => preferences.Save(LinuxPaths.UserDirectory),
+            () => SetStatus("Volume changed, but the setting could not be saved."));
         history = persist ? SearchHistory.Load(LinuxPaths.UserDirectory) : [];
         favourites = new FavouriteStore(persist ? LinuxPaths.UserDirectory : null);
         sounds.Enabled = preferences.SearchSounds;
@@ -83,6 +88,11 @@ internal sealed partial class MainWindow
         browseReceivers.OnClicked += (_, _) => BrowseFM();
         browseGenres.OnClicked += (_, _) => ShowGenres();
         cancel.OnClicked += (_, _) => scan?.Cancel();
+        nowPlaying.Visible = false;
+        nowPlaying.OnClicked += (_, _) =>
+        {
+            if (playerWindow != null) playerWindow.Present(); else TogglePlayer();
+        };
         tuneReceiver.Visible = false;
         tuneReceiver.Sensitive = false;
         tuneReceiver.OnClicked += (_, _) => TunePlayingReceiver();
@@ -96,8 +106,8 @@ internal sealed partial class MainWindow
         buttons.Append(browseGenres);
         browseFolders.SelectionMode = Gtk.SelectionMode.Browse;
         browseFolders.ActivateOnSingleClick = false;
-        Accessibility.SetLabel(browseFolders, "Folders (Ctrl+B)");
-        help[browseFolders] = "Ctrl+B. Enter opens a folder. Backspace goes up one level.";
+        Accessibility.SetLabel(browseFolders, "Folders (Ctrl+Shift+B)");
+        help[browseFolders] = "Ctrl+Shift+B. Enter opens a folder. Backspace goes up one level.";
         browseFolders.OnRowActivated += (_, args) => OpenFolder(args.Row.GetIndex());
         folderPane.SetChild(browseFolders);
         folderPane.Visible = false;
@@ -142,8 +152,10 @@ internal sealed partial class MainWindow
         layout.Append(Scrolled(details, 3));
         layout.Append(statusLabel);
         layout.Append(status);
-        tuneReceiver.Halign = Gtk.Align.Start;
-        layout.Append(tuneReceiver);
+        var playbackButtons = Gtk.Box.New(Gtk.Orientation.Horizontal, 8);
+        playbackButtons.Append(tuneReceiver);
+        playbackButtons.Append(nowPlaying);
+        layout.Append(playbackButtons);
         var root = Gtk.Box.New(Gtk.Orientation.Vertical, 0);
         root.Append(menubar);
         root.Append(toolbar);
@@ -154,6 +166,7 @@ internal sealed partial class MainWindow
         windowKeys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
         windowKeys.OnKeyPressed += (_, args) =>
         {
+            if (ReceiverKey(args.Keyval, args.State & Modifiers)) return true;
             if ((args.State & Modifiers) != 0) return false;
             if (args.Keyval == Gdk.Constants.KEY_BackSpace && folderPane.Visible && folders[0].Up &&
                 (HasFocus(browseFolders) || HasFocus(results) || HasFocus(details)))
@@ -170,7 +183,8 @@ internal sealed partial class MainWindow
         help[browseReceivers] = "Ctrl+M. Browse and play public radio receivers.";
         help[browseGenres] = "Ctrl+G. Find radio stations by genre.";
         help[cancel] = "Escape. Stop the search.";
-        help[status] = "Alt+U. Read the latest search or playback result, including unavailable addresses and search limits.";
+        help[status] = "Alt+S. Read the latest search or playback result, including unavailable addresses and search limits.";
+        help[nowPlaying] = "Ctrl+P. Open playback controls and read the current title.";
         help[tuneReceiver] = "Ctrl+T. Tune the playing receiver.";
         foreach (var (widget, hint) in help) widget.SetTooltipText(hint);
 
@@ -195,6 +209,7 @@ internal sealed partial class MainWindow
         {
             _ = DirectoryDiscovery.PrepareRadioBrowserAsync();
             _ = Task.Run(FrequencyDirectory.CheckForUpdates);
+            RestorePlayer();
         }
     }
 
@@ -243,6 +258,10 @@ internal sealed partial class MainWindow
             return true;
         }
         closing = true;
+        playerWindow?.Close();
+        SavePlayback();
+        mediaOpening?.Cancel();
+        receiverVolumeSave.Flush();
         StopFM();
         DisposeTrayIcon();
         updateOperation?.Cancel();
@@ -344,6 +363,7 @@ internal sealed partial class MainWindow
     /// <summary>The full text of a result row, as read by a screen reader.</summary>
     internal static string ResultLine(Station station, string name, bool fileColumns = false, bool podcasts = false)
     {
+        if (FavouritePlaylist.IsPlaylist(station)) return $"Playlist: {name}";
         if (!fileColumns)
             return name + (station.IsTrack ? ", Track, " : ", ") + station.Format +
                 (station.Bitrate is int bitrate ? $", {bitrate} kbps" : "") +
@@ -365,7 +385,7 @@ internal sealed partial class MainWindow
     private void RenderResults(bool preserveSelection, Uri? restoredSelection = null)
     {
         bool fileColumns = FileColumns;
-        var next = ActiveView.Apply(ActiveResults);
+        var next = showingFavourites ? favouriteView.ApplyFavourites(ActiveResults) : resultView.Apply(ActiveResults);
         bool podcasts = fileColumns && ActiveResults.Length != 0 && ActiveResults.All(row => row.IsPodcastEpisode);
         var names = DisplayNames(next);
         var lines = next.Select((station, i) => ResultLine(station, names[i], fileColumns, podcasts)).ToArray();
@@ -407,7 +427,7 @@ internal sealed partial class MainWindow
             focusIndex = 0;
         }
         if (focusIndex < 0) return;
-        // Keep the list cursor on the selected row so Tab and Alt+S land there.
+        // Keep the list cursor on the selected row so Tab and Alt+R land there.
         results.SetFocusChild(resultRows[focusIndex]);
         if (hadFocus) resultRows[focusIndex].GrabFocus();
     }
@@ -1104,15 +1124,17 @@ internal sealed partial class MainWindow
         });
     });
 
-    private void OpenPlaylistFolder() => SafeAction(() =>
+    private void OpenPlaylistFolder() => OpenStorageFolder(PlaylistsAndFavouritesFolder);
+
+    private void OpenStorageFolder(string folder) => SafeAction(() =>
     {
-        Directory.CreateDirectory(PlaylistsAndFavouritesFolder);
-        Launch(Players.Open(PlaylistsAndFavouritesFolder));
+        Directory.CreateDirectory(folder);
+        Launch(Players.Open(folder));
     });
 
     private void Preview() => Play(SelectedStreams());
 
-    private void Play(Station[] selection, bool random = false)
+    private void Play(Station[] selection, bool random = false, bool externalOnly = false)
     {
         if (selection.Length == 0) return;
         if (selection is [var playlist] && FavouritePlaylist.IsPlaylist(playlist))
@@ -1127,12 +1149,19 @@ internal sealed partial class MainWindow
         }
         if (selection is [var station] && FmdxReceiver.FromStation(station) is { } receiver)
         {
-            _ = PlayFMAsync(receiver, SetStatus);
+            _ = PlayFMAsync(receiver, SetStatus, externalOnly);
             return;
         }
         if (selection.Length > 1 && !selection.All(row => row.IsTrack))
         {
             SetStatus("Select one result to play it, or press Shift+Enter to save and open the selection.");
+            return;
+        }
+        if (!externalOnly && preferences.InternalAudio)
+        {
+            var selected = selection[0];
+            int position = paused && playback.Current?.Url == selected.Url ? playback.Position : 0;
+            PlayInternal(selected, position, selection.Length > 1 ? selection : visibleResults);
             return;
         }
         var player = Players.Find(preferences.MediaPlayer, preferences.CustomPlayerPath);
@@ -1233,7 +1262,7 @@ internal sealed partial class MainWindow
             ? (row.Label + " help", ContextGuide.Detail(row, CanSearch))
             : Equals(focused, results) ? ("Results help", ContextGuide.Streams(SelectedStreams().Length, TracksSelected, FileColumns,
                     FileColumns && ActiveResults.Length != 0 && ActiveResults.All(r => r.IsPodcastEpisode)) +
-                "\nCtrl+D adds or removes a favourite. Ctrl+Shift+B switches views. Ctrl+Shift+R plays a random visible result." +
+                "\nCtrl+D adds or removes a favourite. Ctrl+B switches views. Ctrl+Shift+R plays a random visible result." +
                 (showingFavourites ? "\nEscape returns to search results." : podcastBrowse != null
                     ? "\nEscape returns to the podcast picker." : ""))
             : Equals(focused, details) ? ("Details help", "Select a row in Details to read its available commands.")
@@ -1262,7 +1291,11 @@ internal sealed partial class MainWindow
         {
             if (persist) chosen.Save(LinuxPaths.UserDirectory);
             preferences = chosen;
+            if (fmRelay is DirectReceiver direct)
+                direct.ConfigureOutput(chosen.ReceiverVolume, chosen.ReceiverDevice);
             UpdateTrayIcon();
+            UpdatePlaybackCaption();
+            UpdatePlayerView();
             sounds.Enabled = preferences.SearchSounds;
             SetStatus("Preferences saved.");
         });

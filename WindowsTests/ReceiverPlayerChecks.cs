@@ -1,0 +1,362 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using StreamSift;
+
+internal static class ReceiverPlayerChecks
+{
+    private sealed class Source : ReceiverAudioStream, IReceiverPcm
+    {
+        internal readonly SemaphoreSlim Blocks = new(0);
+        public int Rate => 12000;
+        public int Channels => 2;
+        public async ValueTask<int> ReadPcmAsync(Memory<byte> buffer, CancellationToken token)
+        {
+            await Blocks.WaitAsync(token);
+            for (int i = 0; i < buffer.Length; i += 4)
+                new byte[] { 0x12, 0x34, 0xab, 0xcd }.CopyTo(buffer.Slice(i, 4));
+            return buffer.Length;
+        }
+        protected override ValueTask<int> ReadAudioAsync(Memory<byte> buffer, CancellationToken token) =>
+            throw new InvalidOperationException("Direct playback must bypass FLAC.");
+        public override void Dispose() { }
+    }
+
+    private sealed class SilentFm : ReceiverAudioStream
+    {
+        // MPEG-1 layer III, 128 kbps at 48 kHz, with empty granules.
+        private readonly byte[] frame = new byte[384];
+        private int position;
+        internal SilentFm() { frame[0] = 0xff; frame[1] = 0xfb; frame[2] = 0x94; }
+        protected override ValueTask<int> ReadAudioAsync(Memory<byte> buffer, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = Math.Min(buffer.Length, frame.Length - position);
+            frame.AsMemory(position, count).CopyTo(buffer);
+            position = (position + count) % frame.Length;
+            return ValueTask.FromResult(count);
+        }
+        public override void Dispose() { }
+    }
+
+    private sealed class Sink : IReceiverSink
+    {
+        internal readonly SemaphoreSlim Writes = new(0);
+        internal byte[] Last = [];
+        public void Write(byte[] data, int count, CancellationToken token)
+        {
+            Last = data[..count];
+            Writes.Release();
+        }
+        public void Dispose() { }
+    }
+
+    private static async Task CheckLocalPlaylist(Action<bool, string> check)
+    {
+        if (!(Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Any(path => Path.IsPathFullyQualified(path) && File.Exists(Path.Combine(path, "ffmpeg.exe")))) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        async Task Respond(string path, byte[] data)
+        {
+            using var client = await listener.AcceptTcpClientAsync(token);
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII);
+            check((await reader.ReadLineAsync().WaitAsync(token))?.StartsWith($"GET /{path} ") == true,
+                "HLS opens the playlist once and resolves its relative segment");
+            while (await reader.ReadLineAsync().WaitAsync(token) is { Length: > 0 }) { }
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"), token);
+            await stream.WriteAsync(data, token);
+        }
+        async Task Serve()
+        {
+            await Respond("test.m3u8", Encoding.ASCII.GetBytes(
+                "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\nsilence.mp3\n#EXT-X-ENDLIST\n"));
+            using var silence = new SilentFm();
+            var frame = new byte[384];
+            await silence.ReadAsync(frame, token);
+            await Respond("silence.mp3", Enumerable.Repeat(frame, 125).SelectMany(x => x).ToArray());
+        }
+        var server = Serve();
+        try
+        {
+            var url = new Uri($"http://{listener.LocalEndpoint}/test.m3u8");
+            var track = new Station("Silence", url, "HLS", null, url, true, IsTrack: true) { LocalOnly = true };
+            var input = await MediaInput.OpenAsync(track, token);
+            var sink = new Sink();
+            using var player = new DirectReceiver(input, () => { }, (_, _, _) => sink) { StartPosition = 1 };
+            await player.StartAsync(token);
+            await server;
+            while (player.IsPlaying) await Task.Delay(10, token);
+            check(player.Completed && sink.Writes.CurrentCount is >= 98 and <= 101,
+                "Resuming three seconds of HLS one second in plays the two remaining seconds");
+        }
+        finally
+        {
+            listener.Stop();
+            timeout.Cancel();
+            if (!server.IsCompleted) try { await server; } catch (OperationCanceledException) { }
+        }
+    }
+
+    internal static async Task Run(Action<bool, string> check, string directory)
+    {
+        var spectrum = new AudioSpectrum();
+        check(spectrum.Read(24000).All(level => level == 0), "A silent player has no synthetic spectrum.");
+        var tone = new byte[2048];
+        for (int i = 0; i < tone.Length / 2; i++)
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(tone.AsSpan(2 * i),
+                (short)(16000 * Math.Sin(2 * Math.PI * 64 * i / 1024)));
+        spectrum.Capture(tone, 1);
+        var levels = spectrum.Read(24000);
+        check(levels.Length == 32 && levels.Max() > 85 && levels[0] == 0 && levels[^1] == 0,
+            "The visualiser separates a midrange tone from bass and treble.");
+        await CheckLocalPlaylist(check);
+        var captures = Path.Combine(directory, "Test recordings");
+        var preferences = new Preferences(PlaylistFolder: Path.Combine(directory, "Playlists"),
+            RecordingFolder: captures, RecordingFormat: "FLAC", SkipSilenceDb: -60);
+        preferences.Save(directory);
+        var reloaded = Preferences.Load(directory);
+        check(reloaded.RecordingFolder == captures && reloaded.RecordingFolder != reloaded.PlaylistFolder &&
+            new Preferences().SkipSilenceDb == 0 && reloaded.SkipSilenceDb == -60 && reloaded.RecordingFormat == "FLAC", "Recordings have their own persistent directory and format.");
+        Directory.CreateDirectory(captures);
+        var start = new DateTime(2026, 12, 30, 10, 36, 44, 696);
+        var recordingTime = start;
+        foreach (var suffix in new[] { "", "_1", "_2" })
+        {
+            recordingTime = start;
+            var recording = new AudioRecording(captures, 12000, 2, "WAV", () => recordingTime, -60);
+            using (recording)
+            {
+                check(Path.GetFileName(recording.Path) == "StreamSift 2026-12-30 10-36-44.wav",
+                    "An active recording has only a start time.");
+                recording.Write(new byte[960]);
+                recordingTime = start.AddHours(2).AddSeconds(1);
+            }
+            check(Path.GetFileName(recording.Path) == $"StreamSift 2026-12-30 10-36-44 to 12-36-45{suffix}.wav" &&
+                new FileInfo(recording.Path).Length == 44, "Include silent time and number only duplicate finished ranges.");
+        }
+        check(Directory.GetFiles(captures, "StreamSift 2026-12-30 10-36-44 to *.wav").Length == 3,
+            "Finished recordings include their wall-clock stop time.");
+        recordingTime = start;
+        var overnight = new AudioRecording(captures, 12000, 2, "WAV", () => recordingTime);
+        recordingTime = start.AddHours(15);
+        overnight.Dispose();
+        overnight.Dispose();
+        check(Path.GetFileName(overnight.Path) == "StreamSift 2026-12-30 10-36-44 to 2026-12-31 01-36-44.wav" &&
+            File.Exists(overnight.Path), "Include both dates across midnight and finish only once.");
+        var signal = new byte[960];
+        signal[3] = 128; // Full negative sample, right channel only.
+        var quiet = new byte[960];
+        quiet[1] = 1;
+        string Capture(int threshold)
+        {
+            var file = new AudioRecording(captures, 12000, 2, "WAV", skipSilenceDb: threshold);
+            for (int i = 0; i < 50; i++) file.Write(quiet);
+            file.Write(signal);
+            for (int i = 0; i < 50; i++) file.Write(quiet);
+            file.Write(signal);
+            for (int i = 0; i < 50; i++) file.Write(quiet);
+            file.Dispose();
+            return file.Path;
+        }
+        var gated = File.ReadAllBytes(Capture(-40));
+        check(gated.Length == 44 + 62 * 960 && gated[44 + 10 * 960 + 3] == 128 && gated[44 + 41 * 960 + 3] == 128,
+            "Trim long gaps, preserving the onset and trailing audio on both stereo bursts.");
+        check(File.ReadAllBytes(Capture(0)).Length == 44 + 152 * 960 &&
+            File.ReadAllBytes(Capture(-60)).Length == 44 + 152 * 960, "Off records continuously and lower thresholds retain quiet audio.");
+        if (AudioRecording.EncoderPath is { } encoderPath)
+        {
+            foreach (string format in AudioRecording.Formats)
+            {
+                var recording = new AudioRecording(captures, 12000, 2, format);
+                using (recording)
+                {
+                    for (int i = 0; i < 50; i++) recording.Write(new byte[960]);
+                }
+                string file = recording.Path;
+                check(Path.GetFileName(file).Contains(" to "), $"The {format} file has both times after finalisation.");
+                var magic = format switch { "WAV" => "RIFF", "FLAC" => "fLaC", "MP3" => "ID3", _ => "OggS" };
+                check(Path.GetDirectoryName(file) == captures && File.ReadAllBytes(file).AsSpan().StartsWith(Encoding.ASCII.GetBytes(magic)),
+                    $"Recording produces a valid {format} header in the selected directory.");
+                var full = file;
+                recording = new AudioRecording(captures, 12000, 2, format, skipSilenceDb: -40);
+                using (recording)
+                {
+                    for (int i = 0; i < 50; i++) recording.Write(quiet);
+                    recording.Write(signal);
+                    for (int i = 0; i < 50; i++) recording.Write(quiet);
+                }
+                file = recording.Path;
+                async Task<long> DecodedLength(string path)
+                {
+                    var decode = new System.Diagnostics.ProcessStartInfo(encoderPath)
+                    {
+                        CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true
+                    };
+                    foreach (var arg in new[] { "-nostdin", "-v", "error", "-i", path, "-ar", "12000", "-ac", "2", "-f", "s16le", "pipe:1" })
+                        decode.ArgumentList.Add(arg);
+                    using var decoder = System.Diagnostics.Process.Start(decode)!;
+                    using var decoded = new MemoryStream();
+                    await decoder.StandardOutput.BaseStream.CopyToAsync(decoded);
+                    await decoder.WaitForExitAsync();
+                    check(decoder.ExitCode == 0, $"Decode the {format} recording.");
+                    return decoded.Length;
+                }
+                // Compare durations to cancel the encoder delay on short MP3 files.
+                check(await DecodedLength(full) - await DecodedLength(file) == (50 - 31) * 960,
+                    $"Skipping silence in {format} keeps just the burst, lead and tail.");
+            }
+        }
+        var url = new Uri("https://example.org/episode.mp3");
+        var item = new Station("Episode", url, "MP3", null, url, false, IsTrack: true) { EpisodeDurationSeconds = 3600 };
+        var playlist = FavouritePlaylist.SourcePlaylist(new Uri("https://example.org/Stations.m3u"))!;
+        var hls = new Station("Live", new Uri("https://example.org/live.m3u8"), "HLS", null, url, true);
+        var view = new ResultView(Order: ResultOrder.NameAscending);
+        check(view.ApplyFavourites([item, hls, playlist]).SequenceEqual([playlist, item, hls]) &&
+            view.Apply([item, hls, playlist]).SequenceEqual([item, hls, playlist]),
+            "Keep saved playlists first without moving HLS streams or changing search results.");
+        check(new FileResultItem(playlist, playlist.Name, false).Text == $"Playlist: {playlist.Name}",
+            "Describe a saved playlist once, even in a mixed list with tracks.");
+        var channel = item with { Name = "Radio", IsTrack = false, Url = new Uri("https://example.org/radio") };
+        var state = new DesktopSession(directory);
+        state.Start(item, [channel, item], 52);
+        state.Remember(52, true);
+        var loaded = new DesktopSession(directory);
+        check(loaded.Current?.EpisodeDurationSeconds == 3600, "Restoring a podcast preserves its position slider range");
+        check(loaded.SeekTarget(-8) == 0 && loaded.SeekTarget(4000) == 3599, "Seeking stays inside the playable episode");
+        check(loaded.Current?.Url == url && loaded.Position == 52 && loaded.WasPlaying, "Restore a finite item");
+        check(state.Move(-1) == channel && state.Move(1) == null, "Next stops at the last item");
+        check(loaded.Move(-1)?.Url == channel.Url && loaded.Move(1) == null,
+            "Restoring playback keeps the end of the list");
+        state.Start(channel, state.Queue, 0);
+        check(state.Move(-1) == null && state.Move(1) == item, "Previous stops at the first item");
+        var receiver = new FmdxReceiver("One", "", "", "", new Uri("https://example.org:8073/")).ToStation();
+        var middleReceiver = receiver with { Name = "Two", Url = new Uri("https://example.net:8073/") };
+        var third = receiver with { Name = "Three", Url = new Uri("https://example.com:8074/") };
+        state.Start(middleReceiver, [third, middleReceiver, hls, item with { Url = new Uri("https://example.org/ignore?token=secret") }, receiver], 0);
+        state.Remember(0, false);
+        loaded = new DesktopSession(directory);
+        loaded.RestoreList([channel, middleReceiver], loaded.Current!);
+        check(!loaded.WasPlaying && loaded.Move(-1)?.Url == third.Url && loaded.Move(1)?.Url == receiver.Url &&
+            loaded.Queue.Length == 3, "Restore a paused receiver's filtered list without signed or HLS links");
+        check(!Directory.EnumerateFiles(directory, "Playback*.json").Any(file => File.ReadAllText(file).Contains("token=secret")),
+            "Queue storage excludes expiring tokens");
+        state.Start(channel, [channel], 0);
+        check(state.SeekTarget(25) == null, "Live radio has no seek target");
+        state.Remember(90, false);
+        loaded = new DesktopSession(directory);
+        check(!loaded.HasNeighbours, "A new single selection cannot inherit old neighbours");
+        check(loaded.Position == 0 && !loaded.WasPlaying, "Live pause discards old audio");
+        state.Start(item with { Url = new Uri("https://example.org/file?token=temporary") }, [], 2);
+        state.Remember(2, true);
+        check(new DesktopSession(directory).Current == null, "Never restore a signed query or a stale previous station");
+        check(PlayerKeys.Names.Length == 7 && PlayerKeys.Names[6] == "Show or hide StreamSift" &&
+            PlayerKeys.Read(Enumerable.Repeat("None", 6).ToArray(), 6) == Keys.None,
+            "Show or hide starts unassigned with existing hotkeys");
+        check(!PlayerKeys.Valid(Keys.Control | Keys.Shift | Keys.N), "Reserve Open recordings folder");
+        check(!PlayerKeys.Valid(Keys.Up) && !PlayerKeys.Valid(Keys.Control | Keys.Down) &&
+            !PlayerKeys.Valid(Keys.Alt | Keys.F4) && !PlayerKeys.Valid(Keys.A) &&
+            PlayerKeys.Valid(Keys.Control | Keys.Shift | Keys.F9), "Global hotkeys preserve normal navigation");
+        foreach (var (key, name) in new[] { (Keys.OemMinus, "Minus"), (Keys.Oemplus, "Equals"),
+            (Keys.Subtract, "NumPad Minus"), (Keys.Add, "NumPad Plus") })
+        {
+            var binding = Keys.Control | Keys.Alt | key;
+            check(PlayerKeys.Valid(binding) && PlayerKeys.Read([binding.ToString()], 0) == binding &&
+                PlayerKeys.Display(binding) == "Ctrl+Alt+" + name, $"Capture and restore Ctrl+Alt+{name}");
+        }
+        check(!PlayerKeys.Valid(Keys.OemMinus) && !PlayerKeys.Valid(Keys.Control | Keys.Oemplus) &&
+            !PlayerKeys.Valid(Keys.Control | Keys.Alt | Keys.Delete), "Leave ordinary typing and system keys alone");
+        foreach (var (key, name) in new[] { (Keys.PageUp, "Page Up"), (Keys.PageDown, "Page Down"),
+            (Keys.Home, "Home"), (Keys.End, "End") })
+        {
+            var binding = Keys.Alt | Keys.Shift | key;
+            check(PlayerKeys.Valid(binding) && PlayerKeys.Read([binding.ToString()], 0) == binding &&
+                PlayerKeys.Display(binding) == "Alt+Shift+" + name, $"Capture and restore Alt+Shift+{name}");
+            check(!PlayerKeys.Valid(key) && !PlayerKeys.Valid(Keys.Shift | key) &&
+                !PlayerKeys.Valid(Keys.Control | Keys.Shift | key), $"Preserve {name} navigation and text selection");
+        }
+        var latency = new ReceiverOutput.Latency();
+        long now = Environment.TickCount64;
+        for (int i = 1; i <= 10; i++) latency.Observe(true, now + 2000 * i);
+        check(latency.Target == 7, "Limit extra buffering after repeated starvation");
+        for (int i = 1; i <= 10; i++) latency.Observe(false, now + 20000 + 16000 * i);
+        check(latency.Target == 3, "Return to the short queue once stable");
+        int writes = 0, level = 0, failures = 0;
+        var destination = Path.Combine(directory, "volume");
+        var pending = new ReceiverVolumeSave(() =>
+        {
+            if (++writes == 1) throw new UnauthorizedAccessException();
+            new Preferences(ReceiverVolume: level).Save(destination);
+        }, () => failures++);
+        Task latest = Task.CompletedTask;
+        for (int i = 0; i < 150; i++)
+        {
+            level = i % 101;
+            latest = pending.ScheduleAsync();
+        }
+        check(writes == 0, "Holding volume does not write preferences on each key repeat");
+        await latest;
+        check(writes == 2 && failures == 0 && Preferences.Load(destination).ReceiverVolume == level,
+            "The last volume is saved after transient access denial");
+        level = 25;
+        latest = pending.ScheduleAsync();
+        pending.Flush();
+        await latest;
+        check(writes == 3 && Preferences.Load(destination).ReceiverVolume == level,
+            "Quitting during volume adjustment flushes once");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using (var fm = new DirectReceiver(new SilentFm(), () => { }, (rate, channels, _) =>
+            rate == 48000 && channels == 2 ? new Sink() : throw new InvalidDataException()))
+        {
+            await fm.StartAsync(timeout.Token);
+            check(fm.IsPlaying, "FM-DX plays non-seekable MP3 audio");
+        }
+        var source = new Source();
+        var sink = new Sink();
+        var other = new Sink();
+        using var player = new DirectReceiver(source, () => { }, (_, _, device) => device switch
+        {
+            "" => sink, "second" => other, _ => throw new IOException("Unavailable output")
+        });
+        var ready = player.StartAsync(timeout.Token);
+        check(!ready.IsCompleted && !player.IsPlaying, "Wait for PCM before changing receivers");
+        source.Blocks.Release(2);
+        await ready;
+        await sink.Writes.WaitAsync(timeout.Token);
+        await sink.Writes.WaitAsync(timeout.Token);
+        check(player.IsPlaying && sink.Last.AsSpan(0, 4).SequenceEqual(new byte[] { 0x34, 0x12, 0xcd, 0xab }),
+            "Direct playback preserves the two SDR channels");
+        var original = sink.Last;
+        player.ConfigureOutput(50, "");
+        source.Blocks.Release();
+        await sink.Writes.WaitAsync(timeout.Token);
+        check(BitConverter.ToInt16(sink.Last, 0) == 0x1234 / 2 &&
+            BitConverter.ToInt16(sink.Last, 2) == unchecked((short)0xabcd) / 2, "Volume applies to both channels");
+        player.ConfigureOutput(0, "second");
+        var recordings = Directory.CreateDirectory(Path.Combine(directory, "source-level")).FullName;
+        player.StartRecording(recordings);
+        source.Blocks.Release();
+        await other.Writes.WaitAsync(timeout.Token);
+        check(other.Last.All(b => b == 0), "Switch output and mute without disconnecting");
+        player.ConfigureOutput(100, "unavailable");
+        source.Blocks.Release();
+        await other.Writes.WaitAsync(timeout.Token);
+        check(player.IsPlaying && player.OutputError != null && other.Last.SequenceEqual(original),
+            "Unavailable output keeps playback on the previous device");
+        player.StopRecording();
+        var path = Directory.GetFiles(recordings, "* to *.wav").Single();
+        var bytes = File.ReadAllBytes(path);
+        check(BitConverter.ToInt32(bytes, 24) == 12000 && BitConverter.ToInt16(bytes, 22) == 2 &&
+            BitConverter.ToInt32(bytes, 40) == bytes.Length - 44 && bytes.AsSpan(44).SequenceEqual(original.Concat(original).ToArray()),
+            "Volume and output changes leave the recording at source level");
+        player.StartRecording(recordings);
+        player.Dispose();
+        var second = Directory.GetFiles(recordings, "* to *.wav").Single(file => file != path);
+        check(!player.IsPlaying && second != path && File.ReadAllBytes(path).SequenceEqual(bytes) &&
+            File.ReadAllBytes(second).Length == 44, "Stopping finalises recording without overwriting earlier files");
+    }
+}

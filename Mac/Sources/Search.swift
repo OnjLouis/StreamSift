@@ -97,7 +97,8 @@ struct Station: Codable, Equatable {
     var receiverNotes: String?
 
     func listLabel(named displayName: String) -> String {
-        [displayName, isTrack == true ? "Track" : nil, format, bitrate.map { "\($0) kbps" }, listeners.map(ResultView.listenerLabel),
+        if format == "Playlist" { return "Playlist: \(displayName)" }
+        return [displayName, isTrack == true ? "Track" : nil, format, bitrate.map { "\($0) kbps" }, listeners.map(ResultView.listenerLabel),
          scanTitle.map { "Playing, \($0)" }]
             .compactMap { $0 }.joined(separator: ", ")
     }
@@ -364,6 +365,20 @@ struct Preferences: Equatable {
     var sounds = true
     var startupUpdates = true
     var installUpdatesSilently = false
+    var builtInReceivers = false
+    var internalAudio = false
+    static let skipIntervals = [5, 10, 15, 30, 60]
+    var skipBack = 15
+    var skipForward = 30
+    static let recordingFormats = ["WAV", "FLAC", "MP3", "Opus"]
+    var recordingFormat = "WAV"
+    static let silenceLevels = [0, -70, -60, -50, -40, -30]
+    var skipSilenceDb = 0
+    var recordingFolder: String?
+    var resumeAudio = false
+    var playerHotkeys: [String] = []
+    var receiverVolume = 100
+    var receiverDevice = ""
     var closeToMenuBar = false
     var mediaPlayer = MediaPlayerChoice.automatic
     var customPlayerPath: String?
@@ -386,6 +401,20 @@ struct Preferences: Equatable {
         sounds = (defaults.object(forKey: "SearchSounds") as? Bool) ?? true
         startupUpdates = (defaults.object(forKey: "CheckUpdatesAtStartup") as? Bool) ?? true
         installUpdatesSilently = defaults.bool(forKey: "InstallUpdatesSilently")
+        receiverVolume = max(0, min(100, defaults.object(forKey: "ReceiverVolume") as? Int ?? 100))
+        receiverDevice = defaults.string(forKey: "ReceiverDevice") ?? ""
+        internalAudio = defaults.bool(forKey: "InternalAudio")
+        if let format = defaults.string(forKey: "RecordingFormat"), Self.recordingFormats.contains(format) { recordingFormat = format }
+        let silence = defaults.integer(forKey: "SkipSilenceDb")
+        skipSilenceDb = Self.silenceLevels.contains(silence) ? silence : 0
+        recordingFolder = defaults.string(forKey: "RecordingFolder")
+        let back = defaults.integer(forKey: "SkipBack")
+        let forward = defaults.integer(forKey: "SkipForward")
+        if Self.skipIntervals.contains(back) { skipBack = back }
+        if Self.skipIntervals.contains(forward) { skipForward = forward }
+        resumeAudio = defaults.bool(forKey: "ResumeAudio")
+        playerHotkeys = defaults.stringArray(forKey: "PlayerHotkeys") ?? []
+        builtInReceivers = defaults.bool(forKey: "BuiltInReceivers")
         closeToMenuBar = defaults.bool(forKey: "CloseToMenuBar")
         mediaPlayer = MediaPlayerChoice(rawValue: defaults.string(forKey: "MediaPlayer") ?? "") ?? .automatic
         customPlayerPath = StreamPreview.customPlayerPath(defaults.string(forKey: "CustomPlayerPath"))
@@ -397,6 +426,17 @@ struct Preferences: Equatable {
         defaults.set(sounds, forKey: "SearchSounds")
         defaults.set(startupUpdates, forKey: "CheckUpdatesAtStartup")
         defaults.set(installUpdatesSilently, forKey: "InstallUpdatesSilently")
+        defaults.set(receiverVolume, forKey: "ReceiverVolume")
+        defaults.set(receiverDevice, forKey: "ReceiverDevice")
+        defaults.set(internalAudio, forKey: "InternalAudio")
+        defaults.set(recordingFormat, forKey: "RecordingFormat")
+        defaults.set(skipSilenceDb, forKey: "SkipSilenceDb")
+        defaults.set(recordingFolder, forKey: "RecordingFolder")
+        defaults.set(skipBack, forKey: "SkipBack")
+        defaults.set(skipForward, forKey: "SkipForward")
+        defaults.set(resumeAudio, forKey: "ResumeAudio")
+        defaults.set(playerHotkeys, forKey: "PlayerHotkeys")
+        defaults.set(builtInReceivers, forKey: "BuiltInReceivers")
         defaults.set(closeToMenuBar, forKey: "CloseToMenuBar")
         defaults.set(mediaPlayer.rawValue, forKey: "MediaPlayer")
         defaults.set(customPlayerPath, forKey: "CustomPlayerPath")

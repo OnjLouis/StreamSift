@@ -4,13 +4,17 @@ internal sealed partial class MainWindow
 {
     internal static readonly (string Action, string Accel)[] Accelerators =
     [
-        ("new-search", "<Control>n"), ("save-playlist", "<Control>s"), ("open-folder", "<Control><Shift>o"), ("quit", "<Control>q"),
+        ("new-search", "<Control>n"), ("save-playlist", "<Control>s"), ("open-folder", "<Control><Shift>o"),
+        ("open-recordings", "<Control><Shift>n"), ("quit", "<Control>q"),
         ("find", "<Control>Return"), ("find-browser", "<Control><Shift>Return"), ("find-directory", "<Control><Shift>d"),
-        ("browse-folders", "<Control>b"), ("browse-genres", "<Control>g"), ("browse-fm", "<Control>m"), ("tune-fm", "<Control>t"),
+        ("browse-folders", "<Control><Shift>b"), ("browse-genres", "<Control>g"), ("browse-fm", "<Control>m"), ("tune-fm", "<Control>t"),
+        ("now-playing", "<Control>p"), ("external-player", "<Control>e"), ("play-pause", "<Control>space"),
+        ("previous-audio", "<Control>Page_Up"), ("next-audio", "<Control>Page_Down"),
+        ("record-receiver", "<Control>r"), ("stop-receiver", "<Control>period"),
         ("refresh", "F5"), ("random", "<Control><Shift>r"),
-        ("go-results", "<Alt>s"), ("go-details", "<Alt>d"), ("go-status", "<Alt>u"),
+        ("go-results", "<Alt>r"), ("go-details", "<Alt>d"), ("go-status", "<Alt>s"),
         ("filter", "<Control>l"), ("find-in-results", "<Control>f"), ("find-next", "F3"), ("find-previous", "<Shift>F3"),
-        ("show-favourites", "<Control><Shift>b"), ("toggle-favourite", "<Control>d"),
+        ("show-favourites", "<Control>b"), ("toggle-favourite", "<Control>d"),
         ("import-favourites", "<Control><Shift>i"), ("export-favourites", "<Control><Shift>e"),
         ("go-playlists", "<Alt>p"),
         ("preferences", "<Control>comma"), ("help", "F1"), ("check-updates", "<Shift>F1"), ("github", "<Control>F1")
@@ -28,6 +32,7 @@ internal sealed partial class MainWindow
         Add("new-search", ResetSearch);
         Add("save-playlist", Export);
         Add("open-folder", OpenPlaylistFolder);
+        Add("open-recordings", () => OpenStorageFolder(preferences.RecordingFolder ?? AudioRecording.DefaultFolder));
         Add("clear-history", ClearHistory);
         Add("quit", QuitApplication);
         Add("find", () => _ = FindAsync());
@@ -38,6 +43,24 @@ internal sealed partial class MainWindow
         Add("browse-fm", BrowseFM);
         Add("tune-fm", TunePlayingReceiver);
         Enable("tune-fm", false);
+        Add("now-playing", TogglePlayer);
+        Add("external-player", () => Play(SelectedStreams(), externalOnly: true));
+        Add("play-pause", () => Transport(0));
+        Add("previous-audio", () => Transport(-1));
+        Add("next-audio", () => Transport(1));
+        foreach (var item in GlobalCommands)
+        {
+            var command = Gio.SimpleAction.New(item.Name, null);
+            command.OnActivate += (_, _) => RunTransport(item.Name);
+            app.AddAction(command);
+        }
+        Add("record-receiver", () =>
+        {
+            if (fmRelay is DirectReceiver { IsPlaying: true } direct) SetStatus(direct.ToggleRecording(preferences.RecordingFolder, preferences.RecordingFormat, preferences.SkipSilenceDb));
+        });
+        Add("stop-receiver", () => { StopFM(); SetStatus("Playback stopped."); });
+        Enable("record-receiver", false);
+        Enable("stop-receiver", false);
         Add("refresh", RefreshResults);
         Add("choose-podcast", ChooseAnotherPodcast);
         Add("play", Preview);
@@ -91,9 +114,9 @@ internal sealed partial class MainWindow
         SelectedStreams() is [var one] && favourites.Contains(one, showingFavourites ? favouritePlaylist : null)
             ? "_Remove from Favourites" : "_Add to Favourites",
         showingFavourites ? "Return to _Search Results" : "_Show Favourites",
-        showingFavourites ? "Go to _Favourites" : "Go to _Results",
+        showingFavourites ? "Go to Favou_rites" : "Go to _Results",
         preferences.ShowToolbar ? "_Hide Toolbar" : "_Show Toolbar",
-        showingFavourites ? "_Refresh Favourites" : "R_efresh results");
+        showingFavourites ? "R_efresh Favourites" : "R_efresh results");
 
     private void RefreshMenu(int count, bool tracks)
     {
@@ -152,19 +175,20 @@ internal sealed partial class MainWindow
         }
         var file = Submenu(
             Section(MenuItem("_New search", "new-search", null), MenuItem("_Save playlist...", "save-playlist", null),
-                MenuItem("_Open playlist folder", "open-folder", null), MenuItem("Clear search _history", "clear-history", null)),
+                MenuItem("_Open playlist folder", "open-folder", null), MenuItem("Open _recordings folder", "open-recordings", null),
+                MenuItem("Clear search _history", "clear-history", null)),
             Section(MenuItem("E_xit", "quit", null)));
         var search = Submenu(
             Section(MenuItem("_Find streams and files", "find", null), MenuItem("_Look up in radio directory", "find-directory", null),
                 MenuItem("Browse _genres...", "browse-genres", null),
-                MenuItem("Browse _remote receivers...", "browse-fm", "<Control>m"), MenuItem("_Tune receiver...", "tune-fm", null),
+                MenuItem("Browse re_mote receivers...", "browse-fm", "<Control>m"), MenuItem("_Tune receiver...", "tune-fm", null),
                 MenuItem("Find with _browser", "find-browser", null), MenuItem(labels.Refresh, "refresh", null),
                 MenuItem("C_hoose another podcast...", "choose-podcast", null)),
             Section(MenuItem(labels.Play, "play", "Return"), MenuItem("Play Ra_ndom", "random", null),
                 MenuItem("Open address in bro_wser", "open-browser", "<Alt>Return"), MenuItem(labels.Copy, "copy", "<Control>c"),
-                MenuItem("Save and open in _default player", "open-default", "<Shift>Return")),
-            Section(MenuItem(labels.Go, "go-results", null), MenuItem("Go to De_tails", "go-details", null),
-                MenuItem("Go to Stat_us", "go-status", null), MenuItem("Filter and s_ort...", "filter", null),
+                MenuItem("Save and open in defa_ult player", "open-default", "<Shift>Return")),
+            Section(MenuItem(labels.Go, "go-results", null), MenuItem("Go to _Details", "go-details", null),
+                MenuItem("Go to _Status", "go-status", null), MenuItem("Filter and s_ort...", "filter", null),
                 MenuItem("Find _in results...", "find-in-results", null), MenuItem("Find ne_xt", "find-next", null),
                 MenuItem("Find pre_vious", "find-previous", null)));
         var favouritesMenu = Submenu(
@@ -181,6 +205,12 @@ internal sealed partial class MainWindow
         var bar = Gio.Menu.New();
         bar.AppendSubmenu("_File", file);
         bar.AppendSubmenu("_Actions", search);
+        bar.AppendSubmenu("_Playback", Submenu(Section(
+            MenuItem("_Now Playing...", "now-playing", null), MenuItem("_Play or pause", "play-pause", null),
+            MenuItem("Pre_vious", "previous-audio", null), MenuItem("Ne_xt", "next-audio", null),
+            MenuItem("Send to _external player", "external-player", null),
+            MenuItem("Start or stop _recording", "record-receiver", null),
+            MenuItem("_Stop playback", "stop-receiver", null))));
         bar.AppendSubmenu("Favour_ites", favouritesMenu);
         bar.AppendSubmenu("_Options", options);
         bar.AppendSubmenu("_Help", support);

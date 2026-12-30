@@ -28,6 +28,10 @@ Use **Filter and Sort** to choose a format or change the order. A new sort bring
 
 Open **Radio Receivers** on the main toolbar or search for **fmdx.org**. Use **Filter and Sort Receivers** to filter by receiver type, country or guest tuning access and to change the order. **Play Random** uses the filtered list. Search by name or location, or paste a supported receiver address directly, including one on your own network.
 
+Filter receivers by Airband, PMR446 or GMRS to find advertised coverage. A matching receiver may cover only part of the band or have a different profile active. Reception depends on the antenna and location. Hide shared tuners excludes FM-DX and OpenWebRX, where a change can affect other listeners.
+
+On OpenWebRX, a profile sets the band you can tune. You can change it in **More Tuning Options** under **Receiver profile**, or directly in the Frequency Directory.
+
 While a receiver is playing, open **Tune** from its picker or **Now Playing** when guest tuning is available. For a saved receiver, Tune is also beside Now Playing in **Favourites**. Use the **Frequency step** and **Frequency** wheels or enter a frequency with the decimal keypad. The tuner shows the live frequency and any available station name. **Force mono** can help with weak FM-DX reception on receivers that support it. FM-DX changes apply to everyone listening to that receiver.
 
 To use a receiver's own web player, touch and hold its row in **Radio Receivers**, then choose **Open Receiver Website** on iPhone and iPad or **Open in Browser** on Android. VoiceOver and TalkBack offer the same commands as row actions.
@@ -35,6 +39,8 @@ To use a receiver's own web player, touch and hold its row in **Radio Receivers*
 Choose **KiwiSDR** under **Receiver Type** for shortwave receivers. Tune includes a **Mode** wheel for AM, SSB, CW and narrowband FM. SAS and QAM play both stereo channels. Enter exact frequencies in MHz. Choose **Automatic** under **Frequency step** to use the receiver's band spacing where available, or select a manual step such as 9 kHz or 12.5 kHz. KiwiSDR tuning applies to your own listening session. StreamSift checks whether the operator allows external playback before connecting.
 
 See the [KiwiSDR mode glossary](https://onj.me/streamsift/kiwisdr.html) for what each mode means and when to use it.
+
+OpenWebRX squelch mutes signals below your chosen radio signal level. StreamSift remembers the threshold when you resume or reopen the same receiver on the same band. Switching receivers or changing bands clears it. Set squelch to its lowest value to hear weak signals again.
 
 On iOS, **Read Signal Level** is at the top right of Tune for FM-DX receivers that report signal strength. For OpenWebRX and KiwiSDR, it is at the top right of **More Tuning Options**. Press it to hear the latest reading in VoiceOver. **Narrow bandwidth** changes the filter immediately, or as soon as the receiver reconnects. OpenWebRX keeps the full filter while a decoder is active. Use the Apply button for squelch, decoder and tone changes.
 
@@ -49,6 +55,12 @@ Choose **UberSDR** or **PhantomSDR** in the receiver type filter, or search the 
 On public file indexes, shared Dropbox pages and public Google Drive folders, open a folder above the tracks. Choose **Up one level** beside Random to return, or use a two-finger scrub with VoiceOver on iPhone and iPad or Back on Android. The button stays visible while you scroll. A partial listing means more files may be available on the website. Playback and Random skip folders. For Google Drive, use a public folder or file link that allows downloads without signing in. Browsing inside a folder leaves your recent searches unchanged. StreamSift can remember the last file and position on this device for supported Dropbox and Google Drive links. Turn on **Resume playback on launch** to continue automatically if the file was playing. The share must still work and support seeking.
 
 ## Frequency Directory
+
+The directory only shows frequencies within the receiver’s **active band**. For example, a receiver listed under Airband might open on shortwave. Searching for 121.5 MHz there will find nothing until you switch to a profile that covers 121.5 MHz.
+
+If OpenWebRX offers several profiles, choose **Change band** in the directory. Select a profile and confirm the change. This can affect everyone using the tuner. The directory updates in place and keeps your search and filters.
+
+Still missing a listing? Check the active range, clear the search and try All types. Turn off Scheduled now, Favourites only and Receiver country only. Reception depends on location, time and the antenna.
 
 On a KiwiSDR, Web-888, UberSDR, compatible PhantomSDR or OpenWebRX receiver, choose **Tune**, then **Frequency Directory**. Search by name, mode, country, language, MHz or kHz. Try **7-8** to browse a range in MHz, or **7880 Germany** to hear weather fax tones. Selecting that listing sets 7.8781 MHz USB. Some signals are data, so you may hear tones rather than voices.
 
@@ -86,7 +98,7 @@ When you play a favourite, Previous and Next use its playlist group. Use **Favou
 
 Choose **Edit** to expand the groups and select items. Activate a group heading to select its items or clear the selection. For the whole library, choose **Edit Actions → Select All**. Use **Delete Selected** at the bottom to remove the selection after confirming. With one item selected, **Edit Actions** also offers **Rename**. Use **Move to Position** in an item's accessibility actions or long-press menu for a longer move. **Delete Favourite** removes an individual item after confirmation.
 
-To save a public M3U, M3U8, PLS or XSPF playlist as one favourite, open a result’s Info and choose **Add Playlist to Favourites** below **Found on**. Tap that favourite to fetch the latest list. Random and Next skip saved playlists.
+To save a public M3U, M3U8, PLS or XSPF playlist as one favourite, open a result’s Info and choose **Add Playlist to Favourites** below **Found on**. Saved playlist links appear first in each group while browsing. Tap one to load its latest stations in search results. Edit shows the original order. Random and Next skip saved playlists.
 
 Public live radio links can use HTTP or HTTPS, including stable HLS addresses ending in **.m3u8**. Save the station link itself. Individual audio segments cannot be saved as stations. StreamSift skips temporary links, credentials and unknown parameters. Shared folders and manual exports include stable public HTTP and HTTPS radio stations and receivers. Update each device to sync HTTP stations. Apple Watch and Apple TV still require HTTPS for ordinary radio playback. A station that moves or goes offline can stay in Favourites. Search again for its new address if it stops playing.
 
@@ -126,7 +138,7 @@ If Siri picks another app or mishears a station, try **Play radio in StreamSift*
 Touch and hold the StreamSift Home Screen icon for **Search**, **Resume Last Played** or **Sleep Timer**.
 
 - **Command+1** focuses Search. **Command+Return** searches. **Command+R** refreshes. **Command+L** opens Filter and Sort.
-- **Command+Option+G** opens Genres. **Command+Shift+B** opens Favourites. **Command+Shift+R** plays a random result. **Command+Comma** opens Settings.
+- **Command+Option+G** opens Genres. **Command+B** opens Favourites. **Command+Shift+R** plays a random result. **Command+Comma** opens Settings.
 - **Space** plays or pauses from the main screen when you aren't editing Search. **Command+3** opens Now Playing. **Command+D** saves the current item. **Command+W** closes Now Playing.
 - **Command+Period** cancels editing or a running search. The on-screen **Cancel** is below the search field. Cancelling an edit restores the previous text and dismisses the keyboard.
 

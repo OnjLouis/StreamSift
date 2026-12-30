@@ -2,13 +2,13 @@ using Tmds.DBus;
 
 namespace StreamSift;
 
-internal sealed class TrayIcon(Action open, Action quit) : IDisposable, IStreamSiftStatusNotifierItem
+internal sealed class TrayIcon(Action open, Action player, Action quit) : IDisposable, IStreamSiftStatusNotifierItem
 {
     private const string WatcherService = "org.kde.StatusNotifierWatcher";
     private const string WatcherPath = "/StatusNotifierWatcher";
     private const string IconName = "multimedia-player";
     private static readonly TimeSpan BusTimeout = TimeSpan.FromSeconds(3);
-    private readonly TrayMenu menu = new(open, quit);
+    private readonly TrayMenu menu = new(open, player, quit);
     private Connection? connection;
     private string? watcherOwner;
     private bool refreshing;
@@ -100,21 +100,48 @@ internal sealed class TrayIcon(Action open, Action quit) : IDisposable, IStreamS
     public Task<object> GetAsync(string property) => Task.FromResult(Properties[property]);
     public Task<IDictionary<string, object>> GetAllAsync() => Task.FromResult(Properties);
 
-    private static IDictionary<string, object> Properties { get; } = new Dictionary<string, object>
+    private volatile string title = Program.Name;
+    private event Action? newTitle, newToolTip;
+    internal void SetTitle(string caption)
+    {
+        if (title == caption || disposed) return;
+        title = caption;
+        newTitle?.Invoke();
+        newToolTip?.Invoke();
+    }
+
+    public Task<IDisposable> WatchNewTitleAsync(Action handler)
+    {
+        newTitle += handler;
+        return Task.FromResult<IDisposable>(new Subscription(() => newTitle -= handler));
+    }
+
+    public Task<IDisposable> WatchNewToolTipAsync(Action handler)
+    {
+        newToolTip += handler;
+        return Task.FromResult<IDisposable>(new Subscription(() => newToolTip -= handler));
+    }
+
+    private sealed class Subscription(Action remove) : IDisposable
+    {
+        public void Dispose() => remove();
+    }
+
+    private IDictionary<string, object> Properties => new Dictionary<string, object>
     {
         ["Category"] = "ApplicationStatus",
         ["Id"] = "streamsift",
-        ["Title"] = Program.Name,
+        ["Title"] = title,
         ["Status"] = "Active",
         ["IconName"] = IconName,
-        ["ToolTip"] = (IconName, Array.Empty<(int, int, byte[])>(), Program.Name, "Open StreamSift or exit."),
+        ["ToolTip"] = (IconName, Array.Empty<(int, int, byte[])>(), title, "Open StreamSift, show Now Playing or exit."),
         ["ItemIsMenu"] = false,
         ["Menu"] = new ObjectPath("/Menu")
     };
 
-    private sealed class TrayMenu(Action open, Action quit) : IStreamSiftTrayMenu, IDisposable
+    private sealed class TrayMenu(Action open, Action player, Action quit) : IStreamSiftTrayMenu, IDisposable
     {
-        private const int OpenItem = 1, ExitItem = 2;
+        private const int OpenItem = 1, ExitItem = 2, PlayerItem = 3;
         private static readonly IDictionary<string, object> MenuProperties = new Dictionary<string, object>
         {
             ["Version"] = 4u, ["TextDirection"] = "ltr", ["Status"] = "normal", ["IconThemePath"] = Array.Empty<string>()
@@ -123,6 +150,7 @@ internal sealed class TrayIcon(Action open, Action quit) : IDisposable, IStreamS
         {
             [0] = new Dictionary<string, object> { ["children-display"] = "submenu" },
             [OpenItem] = new Dictionary<string, object> { ["label"] = "Open StreamSift" },
+            [PlayerItem] = new Dictionary<string, object> { ["label"] = "Now Playing" },
             [ExitItem] = new Dictionary<string, object> { ["label"] = "Exit StreamSift" }
         };
         private bool disposed;
@@ -134,6 +162,7 @@ internal sealed class TrayIcon(Action open, Action quit) : IDisposable, IStreamS
         {
             object[] children = parentId == 0 && recursionDepth != 0
                 ? [(OpenItem, ItemProperties(OpenItem, properties), Array.Empty<object>()),
+                   (PlayerItem, ItemProperties(PlayerItem, properties), Array.Empty<object>()),
                    (ExitItem, ItemProperties(ExitItem, properties), Array.Empty<object>())]
                 : [];
             return Task.FromResult((1u, (parentId, ItemProperties(parentId, properties), children)));
@@ -149,6 +178,7 @@ internal sealed class TrayIcon(Action open, Action quit) : IDisposable, IStreamS
             eventId == "clicked" ? id switch
             {
                 OpenItem => RunAsync(open),
+                PlayerItem => RunAsync(player),
                 ExitItem => RunAsync(quit),
                 _ => Task.CompletedTask
             } : Task.CompletedTask;
@@ -177,6 +207,8 @@ internal sealed class TrayIcon(Action open, Action quit) : IDisposable, IStreamS
 [DBusInterface("org.kde.StatusNotifierItem")]
 public interface IStreamSiftStatusNotifierItem : IDBusObject
 {
+    Task<IDisposable> WatchNewTitleAsync(Action handler);
+    Task<IDisposable> WatchNewToolTipAsync(Action handler);
     Task<object> GetAsync(string property);
     Task<IDictionary<string, object>> GetAllAsync();
     Task ActivateAsync(int x, int y);

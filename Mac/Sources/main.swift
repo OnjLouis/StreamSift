@@ -1,6 +1,46 @@
 import AppKit
 import Darwin
+import Carbon.HIToolbox
 import UniformTypeIdentifiers
+
+enum DesktopQueue {
+    static func neighbour(_ queue: [Station], current: Station?, delta: Int) -> Station? {
+        guard let current, let index = queue.firstIndex(where: { $0.url == current.url }),
+              queue.indices.contains(index + delta) else { return nil }
+        return queue[index + delta]
+    }
+
+    private static let limit = 4 * 1024 * 1024
+
+    static func reusable(_ item: Station) -> Bool {
+        guard item.localOnly != true, item.isHls != true, !["Playlist", "Podcast feed"].contains(item.format),
+              item.format.uppercased() != "HLS", let url = URL(string: item.url), url.query == nil,
+              url.fragment == nil, url.user == nil, url.password == nil,
+              url.pathExtension.lowercased() != "m3u8" else { return false }
+        return Favourites.canSave(item)
+    }
+
+    private static func compact(_ items: [Station]) -> [Station] {
+        var seen = Set<String>()
+        return items.compactMap { item in
+            guard reusable(item), seen.insert(item.url).inserted else { return nil }
+            return Station(name: item.name, url: item.url, format: item.format, bitrate: nil, foundOn: item.url,
+                           isTrack: item.isTrack, episodeDurationSeconds: item.episodeDurationSeconds)
+        }
+    }
+
+    static func encode(_ items: [Station]) -> Data {
+        guard items.count > 1, let data = try? JSONEncoder().encode(compact(items)), data.count <= limit else { return Data() }
+        return data
+    }
+
+    static func restore(_ data: Data?, current: Station) -> [Station] {
+        guard let data, !data.isEmpty, data.count <= limit,
+              let entries = try? JSONDecoder().decode([Station].self, from: data) else { return [] }
+        let safe = compact(entries)
+        return safe.contains { $0.url == current.url } ? safe : []
+    }
+}
 
 @MainActor final class StreamSiftApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSComboBoxDelegate,
                                      NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation, NSToolbarDelegate,
@@ -28,6 +68,7 @@ import UniformTypeIdentifiers
     private let toolbarVisibilityKey = "ShowToolbar"
     private let details = DetailTable()
     private let status = readOnlyText("Status", hint: "Command+4. Read the latest search or action result.")
+    private let nowPlaying = NSButton(title: "Now Playing…", target: nil, action: nil)
     private let tuneReceiver = NSButton(title: "Tune Receiver…", target: nil, action: nil)
     private let defaults = UserDefaults.standard
     private lazy var history = SearchHistory(reading: defaults)
@@ -61,6 +102,16 @@ import UniformTypeIdentifiers
     private var fmPickerState = FMReceiverPickerState()
     private var fmGuestAccess: [URL: (value: FMGuestAccess, until: Date)] = [:]
     private var fmGuestChecks: Set<URL> = []
+    private var playerPanel: DesktopPlayerPanel?
+    private let playbackKeys = PlaybackKeys()
+    private var playingItem: Station?
+    private var playingQueue: [Station] = []
+    private var elapsed = 0
+    private var seekTask: Task<Void, Never>?
+    private var seeking: Int?
+    private var paused = false
+    private var recording = false
+    private var streamTitle = ""
     private var fmSession: FMReceiverSession?
     private var pendingFM: FMReceiverSession?
     private var fmMonitor: Task<Void, Never>?
@@ -100,6 +151,8 @@ import UniformTypeIdentifiers
         updateMenuBarItem()
         showMainWindow()
         window.makeFirstResponder(restored ? table : address)
+        if !registerPlayerKeys(preferences.playerHotkeys) { setStatus("A global hotkey is unavailable. Review Settings.") }
+        restoreAudio()
         favouriteSyncTimer = Timer.scheduledTimer(timeInterval: favouriteSyncInterval, target: self,
             selector: #selector(checkSharedFavourites), userInfo: nil, repeats: true)
         checkSharedFavourites()
@@ -145,17 +198,28 @@ import UniformTypeIdentifiers
                 button.title = "StreamSift"
             }
             button.setAccessibilityLabel("StreamSift")
-            button.setAccessibilityHelp("Show StreamSift or quit the app.")
+            button.setAccessibilityHelp("Open StreamSift, show Now Playing or quit.")
             button.toolTip = "StreamSift"
         }
         let menu = NSMenu()
         menu.addItem(item("Open StreamSift", #selector(showMainWindow)))
+        menu.addItem(item("Now Playing...", #selector(showMenuPlayer)))
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit StreamSift", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         quit.target = NSApp
         menu.addItem(quit)
         status.menu = menu
         statusItem = status
+        updatePlayerPanel()
+    }
+
+    @objc private func showMenuPlayer() {
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if let panel = playerPanel?.window, panel.isVisible || panel.isMiniaturized {
+            if panel.isMiniaturized { panel.deminiaturize(nil) }
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        } else { togglePlayer() }
     }
 
     @objc private func showMainWindow() {
@@ -171,6 +235,8 @@ import UniformTypeIdentifiers
         if let radioRefresh, radioRefresh.isRunning { radioRefresh.terminate() }
         stopSearchPulse()
         favouriteSyncTimer?.invalidate()
+        if fmPlaying, fmSession?.builtIn == true { saveAudio(active: true) }
+        playbackKeys.clear()
         rememberLastResults()
         job?.cancel()
         stopFMPlayback()
@@ -194,6 +260,12 @@ import UniformTypeIdentifiers
 
     private func buildWindow() {
         window.title = "StreamSift"
+        window.playerKey = { [weak self] code, flags in
+            guard let self, flags == .command, !(window.firstResponder is NSTextView),
+                  playingItem?.isTrack == true, [kVK_LeftArrow, kVK_RightArrow].contains(code) else { return false }
+            seek((seeking ?? elapsed) + (code == kVK_LeftArrow ? -preferences.skipBack : preferences.skipForward))
+            return true
+        }
         window.delegate = self
         window.minSize = NSSize(width: 530, height: 385)
         window.isReleasedWhenClosed = false
@@ -307,13 +379,18 @@ import UniformTypeIdentifiers
         lists.alignment = .top
         let detailView = scroll(details)
         let statusView = scroll(status)
+        nowPlaying.target = self
+        nowPlaying.action = #selector(openNowPlaying)
+        nowPlaying.isHidden = true
+        label("Now Playing", for: nowPlaying, hint: "Command+P. Open playback controls and read the current title.")
         tuneReceiver.target = self
         tuneReceiver.action = #selector(tuneFMReceiver)
         tuneReceiver.isEnabled = false
         tuneReceiver.isHidden = true
         label("Tune Receiver", for: tuneReceiver,
               hint: "Command+T. Tune the playing receiver.")
-        let content = NSStackView(views: [entry, searchButtons, folderPane, lists, detailView, statusView, tuneReceiver])
+        let playbackButtons = NSStackView(views: [tuneReceiver, nowPlaying])
+        let content = NSStackView(views: [entry, searchButtons, folderPane, lists, detailView, statusView, playbackButtons])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
@@ -376,6 +453,7 @@ import UniformTypeIdentifiers
             item("New Search", #selector(reset), "n"),
             item("Save Playlist...", #selector(savePlaylist), "s"),
             item("Open Playlist Folder", #selector(openPlaylistFolder), "o", modifiers: [.command, .shift]),
+            item("Open Recordings Folder", #selector(openRecordingsFolder), "n", modifiers: [.command, .shift]),
             item("Clear Search History", #selector(clearHistory)),
             .separator(),
             NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -388,13 +466,23 @@ import UniformTypeIdentifiers
             NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
             NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         ])
+        _ = section("Playback", [
+            item("Now Playing...", #selector(togglePlayer), "p"),
+            item("Play or Pause", #selector(playPause), " ", modifiers: .control),
+            item("Previous", #selector(previousItem), "\u{f72c}"), item("Next", #selector(nextItem), "\u{f72d}"),
+            item("Stop", #selector(stopReceiver), "."),
+            item("Send to External Player", #selector(sendExternal), "e")
+        ])
         _ = section("Actions", [
             item("Find Streams and Files", #selector(findStreams), "\r"),
             item("Look Up in Radio Directory", #selector(findInDirectory), "d", modifiers: [.command, .shift]),
-            item("Browse Folders...", #selector(chooseFolder), "b"),
+            item("Browse Folders...", #selector(chooseFolder), "b", modifiers: [.command, .shift]),
             item("Browse Genres...", #selector(showGenres), "g", modifiers: [.command, .option]),
             item("Browse Radio Receivers...", #selector(browseFMReceivers), "m", modifiers: [.command, .shift]),
             item("Tune Receiver...", #selector(tuneFMReceiver), "t"),
+            item("Start or Stop Recording", #selector(recordReceiver), "r", modifiers: [.command, .option]),
+            item("Volume Up", #selector(receiverVolumeUp), "\u{f700}"),
+            item("Volume Down", #selector(receiverVolumeDown), "\u{f701}"),
             item("Find with Browser", #selector(findWithBrowser), "\r", modifiers: [.command, .shift]),
             item("Refresh Results", #selector(refreshResults), "r"),
             item("Choose Another Podcast...", #selector(chooseAnotherPodcast)), .separator(),
@@ -413,7 +501,7 @@ import UniformTypeIdentifiers
             item("Find Previous", #selector(findPreviousResult), "g", modifiers: [.command, .shift])
         ])
         _ = section("Favourites", [
-            item("Show Favourites", #selector(toggleFavourites), "b", modifiers: [.command, .shift]),
+            item("Show Favourites", #selector(toggleFavourites), "b"),
             item("Add to Favourites", #selector(toggleFavourite), "d"),
             item("Remove Selected Favourites...", #selector(removeSelectedFavourites)),
             .separator(),
@@ -498,6 +586,13 @@ import UniformTypeIdentifiers
             return browseGenres.isEnabled && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
         case #selector(browseFMReceivers):
             return job == nil && window.isKeyWindow && window.attachedSheet == nil && !historyOpen
+        case #selector(togglePlayer): return true
+        case #selector(playPause): return playingItem != nil || !selectedStations.isEmpty
+        case #selector(previousItem): return neighbour(-1) != nil
+        case #selector(nextItem): return neighbour(1) != nil
+        case #selector(sendExternal): return !selectedStations.isEmpty && window.attachedSheet == nil
+        case #selector(recordReceiver), #selector(stopReceiver), #selector(receiverVolumeUp), #selector(receiverVolumeDown):
+            return fmPlaying && fmSession?.builtIn == true
         case #selector(tuneFMReceiver):
             return tuneReceiver.isEnabled && window.isKeyWindow && window.attachedSheet == nil
         case #selector(refreshResults):
@@ -603,7 +698,7 @@ import UniformTypeIdentifiers
         let searchControls: [NSView] = installingUpdate ? [] : job == nil ? [address, find, browseReceivers, browseGenres] + (folderPane.isHidden ? [] : [browseFolders]) : [cancel]
         return searchControls + (showingFavourites ? [playlistTable] : []) +
             (stations.isEmpty ? [] : [table]) + (selected == nil ? [] : [details]) + [status] +
-            (tuneReceiver.isHidden ? [] : [tuneReceiver])
+            (tuneReceiver.isHidden ? [] : [tuneReceiver]) + (nowPlaying.isHidden ? [] : [nowPlaying])
     }
 
     private func restoreLastResults() -> Bool {
@@ -634,7 +729,8 @@ import UniformTypeIdentifiers
         render(resultView.apply(found), preserving: [])
     }
 
-    private func render(_ found: [Station], preserving selection: Set<String>, switching: Bool = false) {
+    private func render(_ results: [Station], preserving selection: Set<String>, switching: Bool = false) {
+        let found = showingFavourites ? results.filter { $0.format == "Playlist" } + results.filter { $0.format != "Playlist" } : results
         let podcasts = visibleFileColumns && !activeResults.isEmpty && activeResults.allSatisfy { $0.isPodcastEpisode == true }
         guard switching || stations != found || table.showsFileColumns != visibleFileColumns ||
             table.showsPodcastColumns != podcasts else { refreshNavigation(); return }
@@ -1154,18 +1250,240 @@ import UniformTypeIdentifiers
     }
 
     @objc private func openPlaylistFolder() {
-        let folder = playlistsAndFavouritesFolder
+        openStorageFolder(playlistsAndFavouritesFolder, name: "Playlist")
+    }
+
+    @objc private func openRecordingsFolder() {
+        let path = preferences.recordingFolder ?? Preferences.defaultFolder.path
+        openStorageFolder(URL(fileURLWithPath: path, isDirectory: true), name: "Recordings")
+    }
+
+    private func openStorageFolder(_ folder: URL, name: String) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if !NSWorkspace.shared.open(folder) {
-                showMessage("Could Not Open Playlist Folder", "Finder could not open the playlist folder.")
+                showMessage("Could Not Open \(name) Folder", "Finder could not open the \(name.lowercased()) folder.")
             }
-        } catch { showMessage("Could Not Open Playlist Folder", error.localizedDescription) }
+        } catch { showMessage("Could Not Open \(name) Folder", error.localizedDescription) }
+    }
+
+    private func registerPlayerKeys(_ keys: [String]) -> Bool {
+        playbackKeys.configure(keys) { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case 0: playPause()
+            case 1: previousItem()
+            case 2: nextItem()
+            case 3: receiverVolumeDown()
+            case 4: receiverVolumeUp()
+            case 5: togglePlayer()
+            case 6:
+                if NSApp.isActive && window.isKeyWindow && window.isVisible && !window.isMiniaturized {
+                    if statusItem != nil { window.performClose(nil) }
+                    else { NSApp.hide(nil) }
+                } else { showMainWindow() }
+            default: break
+            }
+        }
+    }
+
+    private func saveAudio(active: Bool) {
+        guard let item = playingItem, DesktopQueue.reusable(item) else {
+            defaults.removeObject(forKey: "LastAudio")
+            defaults.removeObject(forKey: "LastAudioQueue")
+            return
+        }
+        defaults.set(["name": item.name, "url": item.url, "format": item.format, "track": item.isTrack == true,
+                      "duration": item.episodeDurationSeconds ?? 0,
+                      "position": item.isTrack == true ? elapsed : 0, "active": active], forKey: "LastAudio")
+    }
+
+    private func restoreAudio() {
+        guard let saved = defaults.dictionary(forKey: "LastAudio"), let url = saved["url"] as? String,
+              let name = saved["name"] as? String, let format = saved["format"] as? String else { return }
+        var item = Station(name: name, url: url, format: format, bitrate: nil, foundOn: url, isTrack: saved["track"] as? Bool)
+        if let duration = saved["duration"] as? Int, duration > 0 { item.episodeDurationSeconds = duration }
+        guard DesktopQueue.reusable(item) else { return }
+        playingItem = item
+        let data = defaults.data(forKey: "LastAudioQueue")
+        playingQueue = DesktopQueue.restore(data, current: item)
+        if playingQueue.isEmpty {
+            playingQueue = data == nil && stations.contains { $0.url == url } ? stations : [item]
+        }
+        elapsed = max(0, min(604800, saved["position"] as? Int ?? 0))
+        paused = true
+        updatePlayerPanel()
+        if preferences.resumeAudio && saved["active"] as? Bool == true {
+            playPause()
+            if data == nil, playingQueue.count == 1, FMReceiver.from(item) != nil {
+                Task {
+                    guard let directory = await FMReceiverSession.receivers(), playingItem?.url == url,
+                          playingQueue.count == 1, directory.rows.contains(where: { $0.station.url == url }) else { return }
+                    playingQueue = directory.rows.map(\.station)
+                    defaults.set(DesktopQueue.encode(playingQueue), forKey: "LastAudioQueue")
+                    updatePlayerPanel()
+                }
+            }
+        }
+    }
+
+    private func started(_ item: Station, queue: [Station], seconds: Int) {
+        let valid = queue.filter { !["Playlist", "Podcast feed"].contains($0.format) && $0.isVideo != true }
+        if valid.contains(where: { $0.url == item.url }) { playingQueue = valid }
+        else if !playingQueue.contains(where: { $0.url == item.url }) { playingQueue = [item] }
+        playingItem = item
+        lastPlayed = item.url
+        streamTitle = ""
+        paused = false
+        recording = false
+        elapsed = seconds
+        defaults.set(DesktopQueue.encode(playingQueue), forKey: "LastAudioQueue")
+        saveAudio(active: true)
+        updatePlayerPanel()
+    }
+
+    private func cancelSeek() {
+        seekTask?.cancel()
+        seekTask = nil
+        seeking = nil
+    }
+
+    private func seek(_ seconds: Int) {
+        guard preferences.internalAudio, let item = playingItem, item.isTrack == true, !recording else { return }
+        let target = min(max(0, seconds), max(0, (item.episodeDurationSeconds ?? 604800) - 1))
+        cancelSeek()
+        if fmPlaying && fmSession?.builtIn == true {
+            pendingFM?.close()
+            pendingFM = nil
+            seeking = target
+            seekTask = Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, fmPlaying, !recording, playingItem?.url == item.url else { return }
+                startMedia(item, seconds: target, queue: playingQueue, seek: true)
+            }
+        } else {
+            elapsed = target
+            paused = true
+            saveAudio(active: false)
+        }
+        updatePlayerPanel()
+    }
+
+    private func startMedia(_ item: Station, seconds: Int, queue: [Station], seek: Bool = false) {
+        if !seek { cancelSeek() }
+        guard preferences.internalAudio, let address = StreamPreview.address(item) else { return }
+        let source = FMReceiver(name: item.name, city: "", country: "", countryName: "", address: address)
+        pendingFM?.close()
+        let candidate = FMReceiverSession(source, builtIn: true, volume: preferences.receiverVolume,
+                                          device: preferences.receiverDevice, media: item, position: seconds)
+        pendingFM = candidate
+        setStatus("Buffering \(item.name)…")
+        Task {
+            let reply = await candidate.request(nil)
+            guard pendingFM === candidate else { return }
+            cancelSeek()
+            guard reply == "ready" else { failFM(candidate); updatePlayerPanel(); return }
+            fmTuning?.dismiss()
+            fmSession?.close()
+            fmSession = candidate
+            pendingFM = nil
+            fmPlaying = true
+            started(item, queue: queue, seconds: seconds)
+            setStatus("Playing \(item.name).")
+            refreshTuneReceiver()
+            fmPicker?.update()
+            monitorFMPlayback(candidate)
+        }
+    }
+
+    private func playInternal(_ item: Station, seconds: Int) {
+        if let receiver = FMReceiver.from(item), preferences.builtInReceivers { startFMPlayback(receiver, keepQueue: true) }
+        else if preferences.internalAudio { startMedia(item, seconds: seconds, queue: playingQueue) }
+        else { setStatus("Choose the built-in player in Settings to resume.") }
+    }
+
+    @objc private func sendExternal() { play(selectedStations, external: true) }
+    @objc private func previousItem() { movePlayback(-1) }
+    @objc private func nextItem() { movePlayback(1) }
+    private func neighbour(_ delta: Int) -> Station? {
+        DesktopQueue.neighbour(playingQueue, current: playingItem, delta: delta)
+    }
+    private func movePlayback(_ delta: Int) {
+        guard let item = neighbour(delta) else { return }
+        playInternal(item, seconds: 0)
+    }
+
+    @objc private func playPause() {
+        if fmPlaying && fmSession?.builtIn == true {
+            paused = true
+            saveAudio(active: false)
+            stopFMPlayback()
+            setStatus("Paused.")
+            updatePlayerPanel()
+        } else if let playingItem { playInternal(playingItem, seconds: elapsed) }
+        else { previewStream() }
+    }
+
+    @objc private func openNowPlaying() {
+        if let playerPanel, playerPanel.window.isVisible { playerPanel.window.makeKeyAndOrderFront(nil) }
+        else { togglePlayer() }
+    }
+
+    @objc private func togglePlayer() {
+        if let playerPanel, playerPanel.window.isVisible { playerPanel.window.close(); return }
+        if playerPanel == nil {
+            playerPanel = DesktopPlayerPanel(setVolume: { [weak self] in self?.setPlaybackVolume($0) }, seek: { [weak self] in self?.seek($0) }) { [weak self] index in
+                guard let self else { return }
+                switch index {
+                case 0: previousItem()
+                case 1: playPause()
+                case 2: nextItem()
+                case 3: stopReceiver()
+                case 4: recordReceiver()
+                default: break
+                }
+                updatePlayerPanel()
+            }
+        }
+        updatePlayerPanel()
+        NSApp.activate(ignoringOtherApps: true)
+        playerPanel?.window.makeKeyAndOrderFront(nil)
+        playerPanel?.animate { [weak self] in self?.fmSession }
+    }
+
+    private func updatePlayerPanel() {
+        let active = fmPlaying && fmSession?.builtIn == true
+        let canResume = paused && fmSession == nil && playingItem.map {
+            FMReceiver.from($0) == nil ? preferences.internalAudio : preferences.builtInReceivers
+        } == true
+        let available = active || canResume
+        if nowPlaying.isHidden == available {
+            if !available && window.focusedView === nowPlaying { window.makeFirstResponder(status) }
+            nowPlaying.isHidden = !available
+            refreshNavigation()
+        }
+        let state = active ? "Playing" : paused ? "Paused" : "Stopped"
+        let title = playingItem.map { "\(state): \($0.name)" } ?? "No audio selected."
+        playerPanel?.update(title + (streamTitle.isEmpty ? "" : "\n" + streamTitle), active, recording,
+                            canGoBack: neighbour(-1) != nil, canGoForward: neighbour(1) != nil,
+                            preferences, track: preferences.internalAudio && playingItem?.isTrack == true,
+                            elapsed: seeking ?? elapsed, duration: playingItem?.episodeDurationSeconds)
+        var caption = "StreamSift"
+        if active, let item = playingItem {
+            caption += " - " + (streamTitle.isEmpty || streamTitle == item.name ? item.name : streamTitle + " - " + item.name)
+        } else if preferences.builtInReceivers || preferences.internalAudio {
+            caption += paused ? " - Paused: " + (playingItem?.name ?? "") : " - Stopped"
+        }
+        if window.title != caption { window.title = caption }
+        if let button = statusItem?.button, button.toolTip != caption {
+            button.toolTip = caption
+            button.setAccessibilityLabel(caption)
+        }
     }
 
     @objc private func previewStream() { play(selectedStations) }
 
-    private func play(_ selection: [Station], random: Bool = false) {
+    private func play(_ selection: [Station], random: Bool = false, external: Bool = false) {
         guard let first = selection.first, window.attachedSheet == nil else { return }
         if selection.count == 1, first.format == "Playlist" {
             startSearch(mode: .passive, newInput: first.url)
@@ -1177,11 +1495,16 @@ import UniformTypeIdentifiers
             return
         }
         if selection.count == 1, let receiver = FMReceiver.from(first) {
-            startFMPlayback(receiver)
+            startFMPlayback(receiver, external: external)
             return
         }
         if selection.count > 1 && !selection.allSatisfy({ $0.isTrack == true }) {
             setStatus("Select one result to play it, or press Shift+Return to save and open the selection.")
+            return
+        }
+        if preferences.internalAudio && !external {
+            startMedia(first, seconds: paused && playingItem?.url == first.url ? elapsed : 0,
+                       queue: selection.count > 1 ? selection : stations)
             return
         }
         guard let address = StreamPreview.address(first) else {
@@ -1236,7 +1559,8 @@ import UniformTypeIdentifiers
             playing: { [weak self] in self?.playingFMAddress },
             guestAccess: { [weak self] in self?.currentFMGuestAccess($0) ?? .unknown },
             checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true },
-            saveFavourite: { [weak self] in self?.saveFMFavourite($0) })
+            isFavourite: { [weak self] in self?.isFMFavourite($0) == true },
+            saveFavourite: { [weak self] in self?.toggleFMFavourite($0) })
         fmPicker = picker
         let discovered = (allStations + favourites).compactMap(FMReceiver.from).filter { $0.openWebRx == true } +
             [fmSession?.receiver, pendingFM?.receiver].compactMap { $0 }.filter { $0.openWebRx == true }
@@ -1248,17 +1572,25 @@ import UniformTypeIdentifiers
         }
     }
 
-    private func saveFMFavourite(_ receiver: FMReceiver) {
+    private func isFMFavourite(_ receiver: FMReceiver) -> Bool {
+        let url = receiver.station.url
+        return favouriteGroups.contains { $0.stations.contains { $0.url == url } }
+    }
+
+    private func toggleFMFavourite(_ receiver: FMReceiver) {
         let station = receiver.station
-        if favouriteGroups.contains(where: { $0.stations.contains(where: { $0.url == station.url }) }) {
-            fmPicker?.setStatus("Already in Favourites.")
-            return
+        let remove = isFMFavourite(receiver)
+        let next: [FavouriteGroup]
+        if remove {
+            next = Favourites.removing([station.url], from: favouriteGroups, key: nil)
+        } else {
+            let addition = Favourites.adding([station], to: favouriteGroups, key: "")
+            guard addition.added > 0 else { fmPicker?.setStatus("Could not add this receiver to Favourites."); return }
+            next = addition.groups
         }
-        let addition = Favourites.adding([station], to: favouriteGroups, key: "")
-        guard addition.added > 0 else { fmPicker?.setStatus("Could not add this receiver to Favourites."); return }
         do {
-            try saveFavourites(addition.groups)
-            fmPicker?.setStatus("Added to Favourites.")
+            try saveFavourites(next)
+            fmPicker?.setStatus(remove ? "Removed from Favourites." : "Added to Favourites.")
         } catch { fmPicker?.setStatus("Could not save Favourites.") }
     }
 
@@ -1283,7 +1615,7 @@ import UniformTypeIdentifiers
         return true
     }
 
-    private var playingFMAddress: URL? { fmPlaying ? fmSession?.receiver.addressIdentity : nil }
+    private var playingFMAddress: URL? { fmPlaying && fmSession?.media == nil ? fmSession?.receiver.addressIdentity : nil }
 
     private func canTuneFM(_ receiver: FMReceiver) -> Bool {
         playingFMAddress == receiver.addressIdentity &&
@@ -1297,6 +1629,56 @@ import UniformTypeIdentifiers
         if !available, window.focusedView === tuneReceiver { window.makeFirstResponder(status) }
         tuneReceiver.isHidden = !available
         refreshNavigation()
+    }
+
+    @objc private func receiverVolumeUp() { adjustReceiverVolume(5) }
+    @objc private func receiverVolumeDown() { adjustReceiverVolume(-5) }
+
+    private func adjustReceiverVolume(_ delta: Int) {
+        guard fmSession?.builtIn == true, fmPlaying else { return }
+        let level = min(100, max(0, preferences.receiverVolume + delta))
+        guard level != preferences.receiverVolume else { return }
+        setPlaybackVolume(level)
+        let message = "Volume \(level)%"
+        setStatus(message)
+        fmPicker?.setStatus(message)
+    }
+
+    private func setPlaybackVolume(_ level: Int) {
+        guard level != preferences.receiverVolume else { return }
+        preferences.receiverVolume = level
+        defaults.set(preferences.receiverVolume, forKey: "ReceiverVolume")
+        applyReceiverOutput()
+        updatePlayerPanel()
+    }
+
+    private func applyReceiverOutput() {
+        let command = "output \(preferences.receiverVolume) \(Data(preferences.receiverDevice.utf8).base64EncodedString())"
+        for session in [fmSession, pendingFM].compactMap({ $0 }) where session.builtIn {
+            Task { _ = await session.request(command) }
+        }
+    }
+
+    @objc private func recordReceiver() {
+        guard let session = fmSession, session.builtIn, fmPlaying else { return }
+        Task {
+            let folder = preferences.recordingFolder ?? Preferences.defaultFolder.path
+            let command = "record \(preferences.recordingFormat):\(preferences.skipSilenceDb) \(Data(folder.utf8).base64EncodedString())"
+            guard let message = await session.request(command), fmSession === session else { return }
+            setStatus(message)
+            fmPicker?.setStatus(message)
+        }
+    }
+
+    @objc private func stopReceiver() {
+        guard fmSession?.builtIn == true else { return }
+        elapsed = 0
+        paused = false
+        saveAudio(active: false)
+        stopFMPlayback()
+        updatePlayerPanel()
+        setStatus("Playback stopped.")
+        fmPicker?.setStatus("Receiver stopped.")
     }
 
     @objc private func tuneFMReceiver() {
@@ -1314,34 +1696,45 @@ import UniformTypeIdentifiers
         tuning.present(on: parent) { [weak self] in self?.fmTuning = nil }
     }
 
-    private func startFMPlayback(_ receiver: FMReceiver) {
+    private func startFMPlayback(_ receiver: FMReceiver, external: Bool = false, keepQueue: Bool = false) {
+        cancelSeek()
+        let internalPlayer = !external && preferences.builtInReceivers
         let workspace = NSWorkspace.shared
         let associated = UTType(filenameExtension: "m3u8").flatMap { workspace.urlForApplication(toOpen: $0) }
-        guard let target = StreamPreview.target(choice: preferences.mediaPlayer, customPath: preferences.customPlayerPath,
+        let target = StreamPreview.target(choice: preferences.mediaPlayer, customPath: preferences.customPlayerPath,
             associated: associated, associatedIdentifier: associated.flatMap { Bundle(url: $0)?.bundleIdentifier },
-            installed: { workspace.urlForApplication(withBundleIdentifier: $0) }) else {
+            installed: { workspace.urlForApplication(withBundleIdentifier: $0) })
+        guard internalPlayer || target != nil else {
             fmPicker?.setStatus("Choose a media player in Settings.")
             return
         }
         pendingFM?.close()
-        let candidate = FMReceiverSession(receiver)
+        let candidate = FMReceiverSession(receiver, builtIn: internalPlayer,
+                                          volume: preferences.receiverVolume, device: preferences.receiverDevice)
         pendingFM = candidate
         fmPicker?.setStatus("Buffering \(receiver.name)…")
         Task {
-            guard let url = await candidate.start(), pendingFM === candidate else {
-                if pendingFM === candidate { failFM(candidate) }
-                return
-            }
-            let playback: URL
-            do { playback = try target.needsPlaylist ? PlaybackHandoff.stageReceiver(receiver.name, address: url) : url }
-            catch { failFM(candidate); return }
-            let opened: Bool = await withCheckedContinuation { continuation in
-                workspace.open([playback], withApplicationAt: target.app, configuration: NSWorkspace.OpenConfiguration()) { app, error in
-                    continuation.resume(returning: app != nil && error == nil)
+            if candidate.builtIn {
+                guard await candidate.request(nil) == "ready", pendingFM === candidate else {
+                    if pendingFM === candidate { failFM(candidate) }
+                    return
                 }
+            } else {
+                guard let target, let url = await candidate.start(), pendingFM === candidate else {
+                    if pendingFM === candidate { failFM(candidate) }
+                    return
+                }
+                let playback: URL
+                do { playback = try target.needsPlaylist ? PlaybackHandoff.stageReceiver(receiver.name, address: url) : url }
+                catch { failFM(candidate); return }
+                let opened: Bool = await withCheckedContinuation { continuation in
+                    workspace.open([playback], withApplicationAt: target.app, configuration: NSWorkspace.OpenConfiguration()) { app, error in
+                        continuation.resume(returning: app != nil && error == nil)
+                    }
+                }
+                guard pendingFM === candidate else { return }
+                guard opened else { failFM(candidate); return }
             }
-            guard pendingFM === candidate else { return }
-            guard opened else { failFM(candidate); return }
             for _ in 0..<30 {
                 let playing = await candidate.request("playing")
                 guard pendingFM === candidate else { return }
@@ -1350,6 +1743,9 @@ import UniformTypeIdentifiers
                     fmSession = candidate
                     pendingFM = nil
                     fmPlaying = true
+                    if candidate.builtIn {
+                        started(receiver.station, queue: keepQueue ? playingQueue : (fmPicker?.playbackQueue ?? stations), seconds: 0)
+                    } else { saveAudio(active: false) }
                     Task { _ = await checkFMGuestAccess(receiver) }
                     setStatus("Playing \(receiver.name).")
                     fmPicker?.setStatus("Playing \(receiver.name).")
@@ -1369,6 +1765,7 @@ import UniformTypeIdentifiers
         guard pendingFM === session else { return }
         pendingFM = nil
         session.close()
+        setStatus("Could not play \(session.receiver.name). Try Send to External Player.")
         fmPicker?.setStatus("Could not play \(session.receiver.name).")
     }
 
@@ -1381,7 +1778,25 @@ import UniformTypeIdentifiers
                 let reply = await session.request("playing")
                 guard !Task.isCancelled, fmSession === session else { return }
                 fmPlaying = reply == "yes"
+                if fmPlaying && session.builtIn, let state = await session.request("status"), fmSession === session {
+                    let parts = state.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+                    if parts.count == 3 {
+                        let before = elapsed
+                        elapsed = playingItem?.isTrack == true ? (Int(parts[0]) ?? elapsed) : 0
+                        recording = parts[1] == "1"
+                        streamTitle = String(parts[2])
+                        if before / 10 != elapsed / 10 { saveAudio(active: true) }
+                        updatePlayerPanel()
+                    }
+                }
+                guard !Task.isCancelled, fmSession === session else { return }
                 if !fmPlaying {
+                    if session.builtIn {
+                        if reply == "finished" { elapsed = 0 }
+                        saveAudio(active: false)
+                        updatePlayerPanel()
+                        if reply == "finished" { setStatus("Playback finished."); break }
+                    }
                     fmTuning?.dismiss()
                     if let reply, reply != "no" {
                         setStatus(reply)
@@ -1399,6 +1814,7 @@ import UniformTypeIdentifiers
     }
 
     private func stopFMPlayback() {
+        cancelSeek()
         fmMonitor?.cancel()
         fmMonitor = nil
         pendingFM?.close()
@@ -1457,8 +1873,14 @@ import UniformTypeIdentifiers
             },
             syncFavourites: { [weak self] in self?.syncSharedFavouritesNow(on: $0) }) { [weak self] choice in
             guard let self else { return }
+            guard registerPlayerKeys(choice.playerHotkeys) else {
+                _ = registerPlayerKeys(preferences.playerHotkeys)
+                showMessage("Global Hotkeys", "A shortcut is already in use. Choose a different hotkey. Settings have not changed.")
+                return
+            }
             choice.save(to: defaults)
             preferences = choice
+            applyReceiverOutput()
             updateMenuBarItem()
             NSApp.appearance = choice.appearance.appKitAppearance
             if !choice.startupUpdates, pendingUpdate?.automatic == true { pendingUpdate = nil }
@@ -1505,14 +1927,14 @@ import UniformTypeIdentifiers
         } else if focus === table {
             help = ("Results Help", ContextGuide.streams(selected: table.selectedRowIndexes.count, tracks: tracksSelected,
                                                         fileColumns: visibleFileColumns, podcasts: table.showsPodcastColumns) +
-                "\nCommand+D adds or removes a favourite. Command+Shift+B switches views. Command+Shift+R plays a random visible result." +
+                "\nCommand+D adds or removes a favourite. Command+B switches views. Command+Shift+R plays a random visible result." +
                 (showingFavourites ? "\nEscape returns to search results." : ""))
         } else {
             let text = focus?.accessibilityHelp().flatMap { $0.isEmpty ? nil : $0 } ??
                 "Enter a website address and press Return. When streams are found, use the results table to copy or save a stream."
             help = (focus?.accessibilityLabel() ?? "StreamSift Help", text)
         }
-        HelpPanel(title: help.0, text: help.1, manual: { [weak self] in self?.openManual() })
+        HelpPanel(title: help.0, text: help.1, manual: { [weak self] in self?.openManual() }, isHelp: true)
             .present(on: window)
     }
 
@@ -1620,7 +2042,7 @@ extension StreamSiftApp {
             case .play: return "Return"
             case .random: return "Command+Shift+R"
             case .filter: return "Command+L"
-            case .favourites: return "Command+Shift+B"
+            case .favourites: return "Command+B"
             case .saveFavourite: return "Command+D"
             }
         }

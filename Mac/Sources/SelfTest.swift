@@ -17,6 +17,23 @@ func selfTest() throws {
                               address: URL(string: "https://radio.example/subpath/")!)
     let fallbackReceiver = FMReceiver(name: "Previous selection", city: "", country: "", countryName: "",
                                       address: URL(string: "https://other.example/")!)
+    let temporaryQueueEntry = Station(name: "Short-lived", url: "https://example.com/audio?token=secret", format: "MP3",
+                            bitrate: nil, foundOn: "https://example.com/")
+    let queueData = DesktopQueue.encode([receiver.station, temporaryQueueEntry, fallbackReceiver.station])
+    try require(DesktopQueue.restore(queueData, current: receiver.station).map(\.url) ==
+                [receiver.station.url, fallbackReceiver.station.url] &&
+                !String(decoding: queueData, as: UTF8.self).contains("secret"), "Restore safe receiver order")
+    try require(DesktopQueue.restore(queueData, current: temporaryQueueEntry).isEmpty, "Ignore a stale playback queue")
+    let restoredQueue = DesktopQueue.restore(queueData, current: receiver.station)
+    try require(DesktopQueue.neighbour(restoredQueue, current: receiver.station, delta: -1) == nil &&
+                DesktopQueue.neighbour(restoredQueue, current: receiver.station, delta: 1)?.url == fallbackReceiver.station.url &&
+                DesktopQueue.neighbour(restoredQueue, current: fallbackReceiver.station, delta: 1) == nil,
+                "Stop at the first and last playback items")
+    for format in [FMReceiver.mediaFormat, "OpenWebRX receiver"] {
+        let page = "http://167.248.204.133:8080/receiver/"
+        let row = Station(name: "HTTP receiver", url: page, format: format, bitrate: nil, foundOn: page)
+        try require(FMReceiver.from(row)?.address.absoluteString == page, "Public HTTP receivers keep their port and path")
+    }
     let savedAddress = FMReceiver.from(savedReceiver)?.address
     try require(savedAddress == receiver.address &&
                 FMReceiver.preferredIndex(in: [fallbackReceiver, receiver], playing: savedAddress, fallback: fallbackReceiver.address) == 1 &&
@@ -63,6 +80,9 @@ func selfTest() throws {
     prefs.installUpdatesSilently = true
     prefs.mediaPlayer = .vlc
     prefs.appearance = .dark
+    prefs.recordingFolder = root.appendingPathComponent("Test recordings").path
+    prefs.recordingFormat = "FLAC"
+    prefs.skipSilenceDb = -60
     prefs.customFolder = root.path
     prefs.save(to: defaults)
     try require(prefs == Preferences(reading: defaults), "Settings round trip")
@@ -97,9 +117,60 @@ func selfTest() throws {
         window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
         try require(window.focusedView === tabs, "Shift+Tab returns to the tabs")
         window.sendEvent(key(kVK_RightArrow, right))
+        try require(tabs.selectedTabViewItem?.identifier as? String == "Recording", "Right arrow selects Recording")
+        window.sendEvent(key(kVK_Tab, "\t"))
+        try require(window.focusedView?.accessibilityLabel() == "Recording format" &&
+                    (window.focusedView as? NSPopUpButton)?.titleOfSelectedItem == "FLAC", "Tab reaches the saved recording format")
+        window.sendEvent(key(kVK_Tab, "\t"))
+        try require(window.focusedView?.accessibilityLabel() == "Choose Recording Folder", "Tab reaches the recording folder chooser")
+        window.sendEvent(key(kVK_Tab, "\t"))
+        window.sendEvent(key(kVK_Tab, "\t"))
+        try require(window.focusedView?.accessibilityLabel() == "Skip silence" &&
+                    (window.focusedView as? NSPopUpButton)?.titleOfSelectedItem == "-60 dBFS", "Tab reaches saved silence threshold")
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+        try require(window.focusedView === tabs, "Recording returns to the tabs")
+        window.sendEvent(key(kVK_RightArrow, right))
         try require(tabs.selectedTabViewItem?.identifier as? String == "Updates",
                     "The tab strip retains arrow navigation after returning to it")
         try FMTuningSheet.checkKeyboardNavigation(receiver: receiver)
+        let player = DesktopPlayerPanel(setVolume: { _ in }, seek: { _ in }, run: { _ in })
+        player.update("No audio selected.", false, false, canGoBack: false, canGoForward: false, prefs, track: false, elapsed: 0, duration: nil)
+        guard let order = player.window.keyOrder?(), let close = order.last,
+              player.window.makeFirstResponder(close) else { throw UpdateFailure.invalid("Focus Now Playing Close") }
+        for target in order {
+            player.window.sendEvent(key(kVK_Tab, "\t"))
+            try require(player.window.focusedView === target, "Now Playing Tab reaches every control after Close")
+        }
+        for target in order.reversed().dropFirst() + [close] {
+            player.window.sendEvent(key(kVK_Tab, "\t", modifiers: .shift))
+            try require(player.window.focusedView === target, "Now Playing Shift Tab reaches every control")
+        }
+        player.update("Playing: Example", true, false, canGoBack: true, canGoForward: true, prefs, track: true, elapsed: 3, duration: 180)
+        let active = player.window.keyOrder?() ?? []
+        try require(active.count == 9 && active.first?.accessibilityLabel() == "Playback status",
+                    "Now Playing includes the track position and all transport buttons")
+        for target in active {
+            player.window.sendEvent(key(kVK_Tab, "\t"))
+            try require(player.window.focusedView === target, "Now Playing Tab follows the active track controls")
+        }
+        player.update("Playing: Last", true, false, canGoBack: true, canGoForward: false, prefs, track: true, elapsed: 3, duration: 180)
+        let available = player.window.keyOrder?().compactMap { ($0 as? NSButton)?.title } ?? []
+        try require(available.contains("Previous") && !available.contains("Next"), "Disable Next at end of queue")
+        player.window.sendEvent(key(kVK_ANSI_U, "u", modifiers: .command))
+        try require(player.window.focusedView === active.first, "Command U focuses playback status")
+        player.window.help?()
+        guard let help = player.window.attachedSheet as? KeyboardWindow, let body = help.focusedView as? NSTextView else {
+            throw UpdateFailure.invalid("F1 focuses the Now Playing help text")
+        }
+        let instructions = body.string.components(separatedBy: "\n")
+        try require(ContextGuide.helpLines("Command T. Tune. F5 refreshes.\r\n\r\nTry 98.8 MHz. Escape closes.") ==
+                    "Command T. Tune.\nF5 refreshes.\n\nTry 98.8 MHz.\nEscape closes.", "Help splits actions and preserves shortcuts")
+        try require(instructions.count > 5 && instructions.contains { $0.hasPrefix("Command+Option+R") },
+                    "Now Playing help gives each shortcut its own line")
+        player.window.endSheet(help)
     }
     var history = SearchHistory(reading: defaults)
     try require(history.entries.isEmpty, "No default history")

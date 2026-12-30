@@ -129,6 +129,22 @@ internal sealed class KiwiCatalogue
 
 internal sealed class ReceiverCatalogue
 {
+    // Verified from each host's public status.json. A profile need not be active when a guest connects.
+    internal static readonly FmdxReceiver[] OpenWebReceivers =
+    [
+        new("G0XBU", "Manchester", "GB", "United Kingdom", new Uri("http://g0xbuwebsdr.ddns.net:8073/"), OpenWebRx: true, AdvertisedBands: "Airband, PMR446"),
+        new("WM9H", "Milwaukee, Wisconsin", "US", "United States", new Uri("http://wm9h.asuscomm.com/"), OpenWebRx: true, AdvertisedBands: "Airband, GMRS"),
+        new("W5SAT", "Hyde Park, Utah", "US", "United States", new Uri("http://www.w5sat.com/"), OpenWebRx: true, AdvertisedBands: "GMRS"),
+        new("KJ7ABK", "Las Vegas, Nevada", "US", "United States", new Uri("https://websdr.kj7abk.com/"), OpenWebRx: true, AdvertisedBands: "Airband, GMRS"),
+        new("HB3YLK", "Gais", "CH", "Switzerland", new Uri("http://109.202.205.254:8080/"), OpenWebRx: true, AdvertisedBands: "Airband, PMR446"),
+        new("SDR Pagorzyna", "Gorlice", "PL", "Poland", new Uri("http://46.232.212.142:8074/"), OpenWebRx: true, AdvertisedBands: "Airband, PMR446"),
+        new("FARAON", "Bielsko-Biała", "PL", "Poland", new Uri("http://faraon.ath.cx:8073/"), OpenWebRx: true, AdvertisedBands: "PMR446"),
+        new("SDRPT3", "Santarém", "PT", "Portugal", new Uri("http://sdrpt.dynip.sapo.pt:8074/"), OpenWebRx: true, AdvertisedBands: "Airband"),
+        new("MM3NDH", "Central Scotland", "GB", "United Kingdom", new Uri("https://websdr2.scotlandchat.co.uk/"), OpenWebRx: true, AdvertisedBands: "Airband, PMR446"),
+        new("Dannenberg", "Elbe", "DE", "Germany", new Uri("http://hgdyn.spdns.org:8099/"), OpenWebRx: true, AdvertisedBands: "PMR446"),
+        new("HK Solutions", "South East Netherlands", "NL", "Netherlands", new Uri("http://openwebrx.hksolutions.nl:8073/"), OpenWebRx: true, AdvertisedBands: "Airband, PMR446"),
+    ];
+
     private readonly FmdxCatalogue fmdx = new();
     private readonly KiwiCatalogue kiwi = new();
 
@@ -142,9 +158,10 @@ internal sealed class ReceiverCatalogue
         var groups = await Task.WhenAll(fm, sdr, uber, phantom, web888).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string[] providers = ["FM-DX", "KiwiSDR", SdrDirectory.Uber, SdrDirectory.Phantom, SdrDirectory.Web888];
-        var rows = groups.SelectMany(group => group ?? []).DistinctBy(row => row.Address).ToArray();
-        string status = $"{rows.Length} receivers. " + string.Join(", ", groups.Select((group, index) =>
-            group == null ? $"{providers[index]} unavailable" : $"{group.Length} {providers[index]}")) + ".";
+        var rows = OpenWebReceivers.Concat(groups.SelectMany(group => group ?? [])).DistinctBy(row => row.Address).ToArray();
+        var counts = rows.GroupBy(row => row.Provider).Select(group => $"{group.Count()} {group.Key}");
+        var unavailable = providers.Where((_, index) => groups[index] == null).Select(name => name + " unavailable");
+        string status = $"{rows.Length} receivers. " + string.Join(", ", counts.Concat(unavailable)) + ".";
         return (rows, status);
 
         static async Task<FmdxReceiver[]?> Load(Task<FmdxReceiver[]> source)

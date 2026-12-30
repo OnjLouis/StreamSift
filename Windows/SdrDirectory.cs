@@ -60,6 +60,7 @@ internal sealed class SdrDirectory(string provider, Uri endpoint)
             if (name.Length == 0) continue;
             Uri address;
             KiwiBand? band;
+            string network = provider;
             if (uber)
             {
                 if (!row.TryGetProperty("is_online", out var online) || online.ValueKind != JsonValueKind.True ||
@@ -72,11 +73,19 @@ internal sealed class SdrDirectory(string provider, Uri endpoint)
             else
             {
                 string host = Text(row, "hostname", 253);
-                if (Text(row, "software") is not ("PhantomSDR+" or "PhantomSDR") ||
+                string software = Text(row, "software");
+                if (software is not ("PhantomSDR+" or "PhantomSDR" or "OpenWebRX" or "OpenWebRX+" or "OWRXP" or "FlyDog-SDR") ||
                     Number(row, "port") is not (int port and > 0 and <= 65535) ||
                     Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4) ||
-                    !KiwiCatalogue.TryAddress($"{(port == 443 ? "https" : "http")}://{host}:{port}/", out address) ||
-                    Number(row, "center_frequency") is not int center || Number(row, "bandwidth") is not int width ||
+                    !KiwiCatalogue.TryAddress($"{(port == 443 ? "https" : "http")}://{host}:{port}/", out address)) continue;
+                if (software is "OpenWebRX" or "OpenWebRX+" or "OWRXP")
+                {
+                    string location = Text(row, "location_country");
+                    receivers.TryAdd(address, new(name, Text(row, "location_city"), location, location, address, OpenWebRx: true));
+                    continue;
+                }
+                if (software == "FlyDog-SDR") network = "FlyDog";
+                if (Number(row, "center_frequency") is not int center || Number(row, "bandwidth") is not int width ||
                     width <= 0 || center <= 0 || center > int.MaxValue - width / 2) continue;
                 band = KiwiBand.FromHertz(Math.Max(0, center - width / 2), center + width / 2, 0);
             }
@@ -86,7 +95,7 @@ internal sealed class SdrDirectory(string provider, Uri endpoint)
             string code = uber ? Text(row, "country_code", 2).ToUpperInvariant() : country;
             string callsign = Text(row, "callsign", 48);
             receivers.TryAdd(address, new(name, city, code, country, address, band,
-                Notes: callsign.Length > 0 ? callsign : null, Network: provider));
+                Notes: callsign.Length > 0 ? callsign : null, Network: network));
         }
         return receivers.Values.ToArray();
     }

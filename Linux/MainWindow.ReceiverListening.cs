@@ -4,7 +4,7 @@ namespace StreamSift;
 
 internal sealed partial class MainWindow
 {
-    private async Task ReceiverListeningAsync(Gtk.Window owner, FmdxReceiver receiver, FmdxRelay relay,
+    private async Task ReceiverListeningAsync(Gtk.Window owner, FmdxReceiver receiver, IReceiverPlayback relay,
         ISessionReceiverTuning session)
     {
         using var lifetime = new CancellationTokenSource();
@@ -12,7 +12,7 @@ internal sealed partial class MainWindow
         var status = Gtk.Entry.New();
         status.Editable = false;
         Accessibility.SetLabel(status, "Listening status");
-        status.SetTooltipText("Alt+U. Read the latest signal level and receiver messages.");
+        status.SetTooltipText("Alt+S. Read the latest signal level and receiver messages.");
         void Report(string message, bool announce = true)
         {
             if (lifetime.IsCancellationRequested) return;
@@ -29,7 +29,7 @@ internal sealed partial class MainWindow
                 : "Signal level unavailable.", speak);
         }
 
-        var signal = Gtk.Button.NewWithMnemonic("Read _Signal Level");
+        var signal = Gtk.Button.NewWithMnemonic("Read Si_gnal Level");
         signal.SetTooltipText("Read the latest signal strength.");
         signal.OnClicked += (_, _) => ReadSignal(true);
         dialog.Content.Append(signal);
@@ -127,6 +127,41 @@ internal sealed partial class MainWindow
         Action? refreshTranscript = null;
         if (session is OpenWebRxAudio webReceiver)
         {
+            var profiles = webReceiver.Controls.Profiles.ToArray();
+            if (profiles.Length > 1)
+            {
+                var choice = Gtk.DropDown.NewFromStrings(profiles.Select(item => item.Name).ToArray());
+                choice.Selected = (uint)Array.FindIndex(profiles, item => item.Id == webReceiver.Controls.ActiveProfile);
+                dialog.Content.Append(ModalDialog<bool>.Caption("Receiver pro_file:", choice));
+                dialog.Content.Append(choice);
+                var change = Gtk.Button.NewWithMnemonic("Change _band...");
+                change.SetTooltipText(OpenWebRxSessionControls.ProfileWarning);
+                dialog.Content.Append(change);
+                change.OnClicked += async (_, _) =>
+                {
+                    if (choice.Selected >= profiles.Length || !IsCurrent()) return;
+                    var selected = profiles[choice.Selected];
+                    if (selected.Id == webReceiver.Controls.ActiveProfile) { Report("Already on this profile."); return; }
+                    var confirm = new ModalDialog<bool>(dialog.Window, "Change band", 450);
+                    var label = Gtk.Label.New($"Switch to {selected.Name}? {OpenWebRxSessionControls.ProfileWarning}");
+                    label.Wrap = true;
+                    confirm.Content.Append(label);
+                    var cancel = confirm.AddButton("_Cancel", () => confirm.Finish(false), isDefault: true);
+                    confirm.AddButton("Change _band", () => confirm.Finish(true));
+                    if (!await confirm.ShowAsync(cancel) || lifetime.IsCancellationRequested || !IsCurrent()) return;
+                    change.Sensitive = false;
+                    try
+                    {
+                        await webReceiver.SelectProfileAsync(selected.Id, lifetime.Token);
+                        if (!lifetime.IsCancellationRequested) dialog.Finish(true);
+                    }
+                    catch (Exception error) when (FmFailure(error) || error is InvalidDataException or ObjectDisposedException)
+                    {
+                        Report("The receiver did not confirm the profile change.");
+                        if (!lifetime.IsCancellationRequested) change.Sensitive = true;
+                    }
+                };
+            }
             var options = webReceiver.Controls.Options;
             var decoders = webReceiver.Controls.Decoders.Where(decoder => decoder.Supports(webReceiver.Mode)).ToArray();
             var squelch = Gtk.SpinButton.NewWithRange(ReceiverListeningOptions.OpenSquelch, 0, 5);
@@ -231,7 +266,7 @@ internal sealed partial class MainWindow
                 dialog.Content.Append(Gtk.Label.New("Choose USB or LSB in Tune to see available decoders."));
         }
 
-        dialog.Content.Append(ModalDialog<bool>.Caption("Stat_us:", status));
+        dialog.Content.Append(ModalDialog<bool>.Caption("_Status:", status));
         dialog.Content.Append(status);
         dialog.AddButton("_Close", () => dialog.Finish(false));
         void PlaybackChanged()

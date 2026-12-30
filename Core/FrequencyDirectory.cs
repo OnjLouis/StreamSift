@@ -103,7 +103,13 @@ public static class FrequencyDirectory
     public const string Hint = "Search by station, country, language, mode, kHz or MHz. Try 7-8 for a range in MHz.";
     public static readonly string[] Orders = ["Frequency", "Station", "Country", "Mode"];
     internal static volatile FrequencyEntry[] Entries = ScheduleUpdates.ReadSaved() ?? Load();
-    internal static void Replace(FrequencyEntry[] entries) => Entries = entries;
+    private static int generation;
+    public static int Generation => Volatile.Read(ref generation);
+    internal static void Replace(FrequencyEntry[] entries)
+    {
+        Entries = entries;
+        Interlocked.Increment(ref generation);
+    }
     public static string? ScheduledTitle(decimal dial, string mode, DateTimeOffset now)
     {
         mode = mode switch
@@ -124,6 +130,12 @@ public static class FrequencyDirectory
         _ = Entries;
         ScheduleUpdates.Check();
     }
+    public static Task<string> RefreshAsync()
+    {
+        _ = Entries;
+        return ScheduleUpdates.RefreshAsync();
+    }
+
     public static string Source => Entries.FirstOrDefault()?.Source ?? "EiBi";
     public static readonly string[] Categories = ["All types", .. Entries.Select(x => x.Category).Distinct().OrderBy(x => x)];
     private static readonly string StarPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

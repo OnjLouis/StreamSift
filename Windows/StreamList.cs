@@ -195,6 +195,12 @@ internal sealed class FileResultItem : ListViewItem
     {
         DisplayName = displayName;
         Tag = station;
+        if (FavouritePlaylist.IsPlaylist(station))
+        {
+            Text = $"Playlist: {displayName}";
+            SubItems.AddRange([station.Format, "", ""]);
+            return;
+        }
         if (!station.IsTrack)
         {
             Text = displayName + ", Live stream, " + station.Format +

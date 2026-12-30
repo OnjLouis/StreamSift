@@ -1,4 +1,33 @@
+import Foundation
+
 enum ContextGuide {
+    static let nowPlaying = """
+    Command+U: Read playback status.
+    Control+Space: Play or pause.
+    Command+full stop: Stop playback.
+    Command+Option+R: Start or stop recording.
+    Command+Page Up: Previous item.
+    Command+Page Down: Next item.
+    Command+Up: Raise the volume.
+    Command+Down: Lower the volume.
+    Volume slider: Adjust with the arrow keys.
+    Left or Command+Left: Skip back in a track.
+    Right or Command+Right: Skip forward in a track.
+    Position slider: Up or Down moves one second.
+    Page Up or Page Down: Move one minute.
+    Home: Go to the start.
+    End: Go to the last second.
+    Escape: Close Now Playing and keep listening.
+    """
+
+    static func helpLines(_ text: String) -> String {
+        // Leave the shortcut and its description together, as in "Command T. Tune".
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: #"(?<=[.!?]) +(?=[A-Z0-9])"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^((?:(?:Command|Option|Control|Shift)[+ ])+(?:\S+|full stop|Page Up|Page Down)|F\d+|Return|Escape|Space|Delete)\.\n"#,
+                                  with: "$1. ", options: .regularExpression)
+    }
+
     static let reviewText = """
     This is the full line from the list. It cannot be edited.
 

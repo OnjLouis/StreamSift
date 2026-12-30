@@ -14,7 +14,12 @@ internal sealed partial class MainWindow
             return;
         }
         if (trayIcon != null) return;
-        trayIcon = new(Window.Present, QuitApplication);
+        trayIcon = new(Window.Present, () =>
+        {
+            if (playerWindow == null) TogglePlayer();
+            else playerWindow.Present();
+        }, QuitApplication);
+        UpdatePlaybackCaption();
         _ = RefreshTrayAsync();
         trayTimer = GLib.Functions.TimeoutAddSeconds(GLib.Constants.PRIORITY_DEFAULT_IDLE, 5, () =>
         {

@@ -196,6 +196,7 @@ Require(SearchSequence.CanSearchStation("#ThePlaylist") && SearchSequence.CanSea
 
 Require(LocalMedia.TryInput("http://100.64.17.5:8073/", out var localReceiver) &&
     !PublicNetwork.TryInput(localReceiver.AbsoluteUri, out _) && LocalMedia.TryInput("https://radio.local/", out _) &&
+    LocalMedia.TryInput("http://radio.lan:8073/", out _) && !PublicNetwork.TryInput("http://radio.lan:8073/", out _) &&
     !LocalMedia.TryInput("http://169.254.169.254/", out _) && !LocalMedia.TryInput("https://example.com/", out _) &&
     !LocalMedia.TryInput("http://user:password@192.168.1.1/radio", out _),
     "An explicit local URL uses the scoped path while public discovery still refuses private or metadata targets.");
@@ -319,6 +320,15 @@ const string fixedRadioPage = "https://tuner.example/fixed/";
 const string fixedRadioStream = "https://tuner.example/fixed/live.mp3";
 const string fmPlayerMarkup = "<title>Community FM receiver</title><button class='playbutton'>Play</button><script src='./js/3las.js'></script>";
 handler.Text(receiverPage, fmPlayerMarkup);
+const string httpReceiverPage = "http://tuner.example:8080/receiver/";
+handler.Text(httpReceiverPage, fmPlayerMarkup);
+const string httpWebPage = "http://web.example:8073/";
+handler.Text(httpWebPage, "<div id='openwebrx-frequency-container'></div><script src='/compiled/receiver.js'></script>");
+var webHttp = await engine.FindAsync(new Uri(httpWebPage), CancellationToken.None);
+Require(webHttp.Stations is [{ Format: "OpenWebRX receiver", LocalOnly: false }], "Direct HTTP OpenWebRX pages remain receivers.");
+var publicHttpReceiver = await engine.FindAsync(new Uri(httpReceiverPage), CancellationToken.None);
+Require(publicHttpReceiver.Stations is [{ Format: "FM receiver", LocalOnly: false } fmHttp] &&
+    fmHttp.Url.AbsoluteUri == httpReceiverPage, "Direct public HTTP FM-DX pages remain tunable receivers.");
 handler.Text(fixedRadioPage, fmPlayerMarkup.Replace("./js/3las.js", "https://elsewhere.example/js/3las.js") +
     $"<audio src='{fixedRadioStream}'></audio>");
 handler.Audio(fixedRadioStream, mp3);
@@ -662,6 +672,16 @@ trail.Open(new MediaFolder("Up one level", new Uri("https://example.org/media/")
 Require(trail.Begin(true, false) == parentListing && trail.ReturnTo == childFolder.Url &&
     trail.Begin(false, true) == null, "Going up restores the cached listing and child while refresh requests new data.");
 
+using (var bundled = typeof(FrequencyDirectory).Assembly.GetManifestResourceStream("StreamSift.Frequencies.tsv")!)
+    Require(FrequencyDirectory.Parse(bundled).Any(row => row.Country == "Switzerland" && row.Mode == "AM" &&
+        row.Dial == 125.725m && row.Category == "Aviation"), "The offline directory includes Swiss airband before any download.");
+
+Require(!ScheduleUpdates.CheckDue(TimeSpan.FromMilliseconds(11999), manual: true)
+    && ScheduleUpdates.CheckDue(TimeSpan.FromSeconds(12), manual: true)
+    && !ScheduleUpdates.CheckDue(TimeSpan.FromHours(23), manual: false)
+    && ScheduleUpdates.CheckDue(TimeSpan.FromDays(1), manual: false)
+    && ScheduleUpdates.CheckDue(TimeSpan.FromMinutes(-1), manual: false),
+    "Manual frequency checks allow five per minute. Automatic checks remain daily and tolerate clock rollback.");
 var filterTest = Directory.CreateTempSubdirectory("frequency-filters-").FullName;
 try
 {

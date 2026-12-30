@@ -29,7 +29,7 @@ if (args is ["--refresh-radio"])
     return 0;
 }
 
-if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["--fm-guest-access"])
+if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["--fm-direct"] or ["--audio-direct"] or ["--fm-guest-access"])
 {
     try
     {
@@ -47,11 +47,16 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
             await JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), receivers, ScannerJson.Default.FmdxReceiverArray);
             return 0;
         }
-        var receiver = JsonSerializer.Deserialize(await Console.In.ReadLineAsync(deadline.Token) ?? "", ScannerJson.Default.FmdxReceiver);
-        if (receiver == null || receiver.Name.Length is < 1 or > 180 || receiver.Address.Query.Length != 0 ||
-            (receiver.Local ? receiver.Kiwi != null || !LocalMedia.TryInput(receiver.Address.AbsoluteUri, out _) :
-             receiver.Kiwi == null ? !PublicNetwork.TryUrl(receiver.Address.AbsoluteUri, null, out var receiverURL) ||
-                receiverURL.Scheme != Uri.UriSchemeHttps : !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out _)))
+        var line = await Console.In.ReadLineAsync(deadline.Token) ?? "";
+        var media = args[0] == "--audio-direct" ? JsonSerializer.Deserialize(line, ScannerJson.Default.AudioRequest) : null;
+        if (args[0] == "--audio-direct" && (media == null || media.Address == null || !media.Address.IsAbsoluteUri ||
+            media.Name == null || media.Format == null)) return 2;
+        var receiver = media == null ? JsonSerializer.Deserialize(line, ScannerJson.Default.FmdxReceiver) :
+            new FmdxReceiver(media.Name, "", "", "", media.Address);
+        if (receiver == null || media == null && (receiver.Address == null || receiver.Name.Length is < 1 or > 180 || receiver.Address.Query.Length != 0 ||
+            (receiver.Local ? !LocalMedia.TryInput(receiver.Address.AbsoluteUri, out _) :
+             receiver.Kiwi == null ? !PublicNetwork.TryUrl(receiver.Address.AbsoluteUri, null, out _) :
+                !KiwiCatalogue.TryAddress(receiver.Address.AbsoluteUri, out _))))
             return 2;
         if (args[0] == "--fm-guest-access")
         {
@@ -60,17 +65,82 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
             Console.WriteLine(access.ToString().ToLowerInvariant());
             return 0;
         }
-        using var buffered = await FmdxAudio.OpenAsync(receiver, deadline.Token);
-        await buffered.PrimeAsync(deadline.Token);
-        using var relay = new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
-            receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(fmClient, receiver, token),
-            buffered, kiwi: receiver.HasSessionTuning);
-        Console.WriteLine(relay.Address.AbsoluteUri);
+        if (media != null) deadline.CancelAfter(TimeSpan.FromSeconds(media.Position > 0 ? 90 : 25));
+        using var buffered = media == null ? await FmdxAudio.OpenAsync(receiver, deadline.Token) :
+            await MediaInput.OpenAsync(new Station(media.Name, media.Address, media.Format, null, media.Address, media.Hls,
+                IsTrack: media.Track) { LocalOnly = media.Local }, deadline.Token);
+        bool builtIn = args[0] == "--fm-direct" || media != null;
+        if (!builtIn) await buffered.PrimeAsync(deadline.Token);
+        using IReceiverPlayback relay = builtIn ? new DirectReceiver(buffered, () => { }) { StartPosition = Math.Clamp(media?.Position ?? 0, 0, 604800) } :
+            new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
+                receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(fmClient, receiver, token),
+                buffered, kiwi: receiver.HasSessionTuning);
+        if (relay is DirectReceiver direct)
+        {
+            direct.ConfigureOutput(int.TryParse(Environment.GetEnvironmentVariable("STREAMSIFT_RECEIVER_VOLUME"), out int volume)
+                ? volume : 100, Environment.GetEnvironmentVariable("STREAMSIFT_RECEIVER_OUTPUT"));
+            await direct.StartAsync(deadline.Token);
+            Console.WriteLine("ready");
+        }
+        else Console.WriteLine(((FmdxRelay)relay).Address.AbsoluteUri);
+        Task<string?>? fmMetadata = null;
+        string? rds = null;
+        long nextMetadata = 0;
+        async Task<string?> ReadRds()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            try { return await FmdxTuner.TitleAsync(fmClient, receiver, timeout.Token); }
+            catch (Exception e) when (e is IOException or JsonException or HttpRequestException or
+                OperationCanceledException or InvalidDataException or InvalidOperationException) { return null; }
+        }
         while (await Console.In.ReadLineAsync() is { } command)
         {
+            if (command == "spectrum")
+            {
+                Console.WriteLine(relay is DirectReceiver playing ? Convert.ToBase64String(playing.Spectrum()) : "");
+                continue;
+            }
+            if (relay is DirectReceiver player && command.Split(' ', 3) is ["output", var volumeText, var device] &&
+                int.TryParse(volumeText, out int percent))
+            {
+                try
+                {
+                    player.ConfigureOutput(percent, System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(device)));
+                    Console.WriteLine("ok");
+                }
+                catch (FormatException) { Console.WriteLine("error Invalid audio output."); }
+                continue;
+            }
+            if (relay is DirectReceiver recorder && command.Split(' ', 3) is ["record", var recordingFormat, var recordingFolder])
+            {
+                try
+                {
+                    string path = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(recordingFolder));
+                    var fields = recordingFormat.Split(':', 2);
+                    int threshold = fields.Length == 2 && int.TryParse(fields[1], out int level) ? level : 0;
+                    Console.WriteLine(recorder.ToggleRecording(path, fields[0], threshold).ReplaceLineEndings(" "));
+                }
+                catch (FormatException) { Console.WriteLine("Invalid recording folder."); }
+                continue;
+            }
+            if (command == "status" && relay is DirectReceiver monitor)
+            {
+                if (media == null && !receiver.HasSessionTuning)
+                {
+                    if (fmMetadata is { IsCompletedSuccessfully: true }) rds = fmMetadata.Result;
+                    if (Environment.TickCount64 >= nextMetadata)
+                    {
+                        nextMetadata = Environment.TickCount64 + 10000;
+                        fmMetadata = ReadRds();
+                    }
+                }
+                string title = monitor.Title ?? rds ?? "";
+                Console.WriteLine($"{monitor.Position}\t{(monitor.Recording ? 1 : 0)}\t{title.ReplaceLineEndings(" ")}");
+                continue;
+            }
             if (command == "playing")
             {
-                Console.WriteLine(relay.IsPlaying ? "yes" : relay.EndReason ?? "no");
+                Console.WriteLine(relay.IsPlaying ? "yes" : relay is DirectReceiver { Completed: true } ? "finished" : relay.EndReason ?? "no");
                 continue;
             }
             if (!relay.IsPlaying)
@@ -97,7 +167,10 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                             var decoders = web.Controls.Decoders.Where(value => value.Supports(web.Mode)).ToArray();
                             var state = new ReceiverListeningReply(session.SignalDbm, listeningOptions.NarrowFilter,
                                 listeningOptions.SquelchDbm, listeningOptions.Decoder, listeningOptions.ToneHz, decoders,
-                                transcript.Revision, transcript.Text, transcript.Error);
+                                transcript.Revision, transcript.Text, transcript.Error)
+                            {
+                                Profiles = web.Controls.Profiles.ToArray(), ActiveProfile = web.Controls.ActiveProfile
+                            };
                             Console.WriteLine(JsonSerializer.Serialize(state, ScannerJson.Default.ReceiverListeningReply));
                         }
                         else
@@ -136,6 +209,14 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                         }
                         await kiwiFilter.SetPassbandAsync(range, tuningDeadline.Token);
                         Console.WriteLine("Bandwidth change sent.");
+                    }
+                    else if (session is OpenWebRxAudio live && command.Split(' ') is ["profile", var encoded])
+                    {
+                        var id = live.Controls.Profiles.FirstOrDefault(item =>
+                            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(item.Id)) == encoded)?.Id;
+                        if (id == null) throw new InvalidDataException("That profile is no longer available.");
+                        await live.SelectProfileAsync(id, tuningDeadline.Token);
+                        Console.WriteLine("Profile changed.");
                     }
                     else if (session is OpenWebRxAudio filter &&
                         command.Split(' ') is ["configure", var squelch, var decoder, var tone] &&
@@ -201,7 +282,7 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
         return 0;
     }
     catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or
-        OperationCanceledException or JsonException or System.Net.WebSockets.WebSocketException)
+        OperationCanceledException or JsonException or System.Net.WebSockets.WebSocketException or System.ComponentModel.Win32Exception)
     {
         Console.Error.WriteLine("The public radio receiver did not respond.");
         return 9;
@@ -383,10 +464,13 @@ internal sealed record SharedSyncRequest(SharedFavouriteGroup[] Groups, string? 
 internal sealed record SharedSyncGroup(string Key, ResultRow[] Stations);
 internal sealed record SharedSyncReply(SharedSyncGroup[]? Groups, string? Checkpoint, string? Error = null,
     bool Conflict = false, string? Summary = null);
+internal sealed record AudioRequest(string Name, Uri Address, string Format, bool Hls, bool Track, bool Local, int Position);
 internal sealed record ReceiverList(FmdxReceiver[] Rows, string Status);
 internal sealed record ReceiverListeningReply(int? SignalDbm, bool NarrowBandwidth, int? SquelchDbm,
     string? Decoder, int? ToneHz, ReceiverDecoder[] Decoders, int Revision, string? Transcript, string? Error)
 {
+    public ReceiverProfile[]? Profiles { get; init; }
+    public string? ActiveProfile { get; init; }
     public KiwiPassband? Passband { get; init; }
     public KiwiPassband? DefaultPassband { get; init; }
     public int? CutoffLimitHz { get; init; }
@@ -397,6 +481,7 @@ internal sealed record Reply(ResultRow[] Stations, int Requests, int Unreachable
     bool EntryWasWebsite, bool EntryWasFileIndex, bool PreferListedOrder, string? ListingNotice, PodcastShow[] PodcastShows, MediaFolder[] Folders);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(AudioRequest))]
 [JsonSerializable(typeof(Reply))]
 [JsonSerializable(typeof(ResultRow))]
 [JsonSerializable(typeof(FavouriteReply))]

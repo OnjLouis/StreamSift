@@ -155,7 +155,7 @@ internal static class Extraction
         void Html(string body)
         {
             var document = new HtmlParser().ParseDocument(body);
-            if (discoverPageMedia && page.Scheme == Uri.UriSchemeHttps &&
+            if (discoverPageMedia && page.Scheme is "http" or "https" &&
                 mime is "text/html" or "application/xhtml+xml" &&
                 (receiver = FmDxPage.Read(document, page) ?? OpenWebRxPage.Read(document, page)) != null) return;
             if (allowFileIndex && (fileIndex = FileIndex.Read(document, page, token)) != null) return;

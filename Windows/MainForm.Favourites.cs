@@ -43,7 +43,7 @@ internal sealed partial class MainForm
     private ToolStripMenuItem BuildFavouritesMenu()
     {
         var menu = new ToolStripMenuItem("Favour&ites");
-        showFavouritesCommand = MenuCommand.Create("&Show Favourites", SwitchFavourites, Keys.Control | Keys.Shift | Keys.B);
+        showFavouritesCommand = MenuCommand.Create("&Show Favourites", SwitchFavourites, Keys.Control | Keys.B);
         toggleFavouriteCommand = MenuCommand.Create("Add to &Favourites", ToggleFavourite, Keys.Control | Keys.D);
         importFavouritesCommand = MenuCommand.Create("&Import Favourites...", () => _ = ImportFavourites(),
             Keys.Control | Keys.Shift | Keys.I);
@@ -225,10 +225,10 @@ internal sealed partial class MainForm
         showingFavourites = !showingFavourites;
         RefreshFavouritePlaylists();
         resultQuery = showingFavourites ? favouriteResultQuery : searchResultQuery;
-        streamsLabel.Text = showingFavourites ? "Favourite&s:" : "Re&sults:";
+        streamsLabel.Text = showingFavourites ? "Favou&rites:" : "&Results:";
         results.AccessibleName = showingFavourites ? "Favourites" : "Results";
-        results.AccessibleDescription = showingFavourites ? "Press Escape or Ctrl+Shift+B to return to search results." : null;
-        streamsCommand.Text = showingFavourites ? "Go to Favourite&s" : "Go to Re&sults";
+        results.AccessibleDescription = showingFavourites ? "Press Escape or Ctrl+B to return to search results." : null;
+        streamsCommand.Text = showingFavourites ? "Go to Favou&rites" : "Go to &Results";
         showFavouritesCommand.Text = showingFavourites ? "Return to &Search Results" : "&Show Favourites";
         RenderResults(preserveSelection: false, restoredSelection: showingFavourites ? favouriteSelection : searchSelection);
         SetStatus(showingFavourites ? (favourites.Items.Length == 0 ? "No favourites." :

@@ -1,7 +1,36 @@
+using System.Text.RegularExpressions;
+
 namespace StreamSift;
 
 internal static class ContextGuide
 {
+    internal const string NowPlaying = """
+        Alt+U: Read playback status.
+        Ctrl+Space: Play or pause.
+        Full stop or Ctrl+full stop: Stop playback.
+        Ctrl+R: Start or stop recording.
+        Ctrl+Page Up: Previous item.
+        Ctrl+Page Down: Next item.
+        Ctrl+Up: Raise the volume.
+        Ctrl+Down: Lower the volume.
+        Volume slider: Adjust with the arrow keys.
+        Left or Ctrl+Left: Skip back in a track.
+        Right or Ctrl+Right: Skip forward in a track.
+        Position slider: Up or Down moves one second.
+        Page Up or Page Down: Move one minute.
+        Home: Go to the start.
+        End: Go to the last second.
+        Escape: Close Now Playing and keep listening.
+        """;
+
+    internal static string HelpLines(string text)
+    {
+        // Keep a shortcut such as "Alt+S. Search" with its action.
+        return Regex.Replace(text.ReplaceLineEndings("\n"),
+            @"(?m)^(?:(?:Ctrl|Alt|Shift)\+\S+(?: or \S+)?|F\d+|Enter|Escape|Space|Backspace)\. +|(?<=[.!?]) +(?=[A-Z0-9])",
+            match => match.Value[0] == ' ' ? "\n" : match.Value);
+    }
+
     internal const string ReviewText = "This is the full line from the list. It cannot be edited.\r\n\r\n" +
         "Arrow keys: Read through the text.\r\nShift with arrow keys: Select text.\r\n" +
         "Ctrl+C: Copy the selection.\r\nEscape: Return to the list.";

@@ -77,7 +77,14 @@ struct ListeningSlot {
         source = credit(content)
         return content.split(whereSeparator: \.isNewline).compactMap(ListeningSlot.init)
     }()
+    @MainActor static private(set) var generation = 0
     static func update() { Task { await ScheduleUpdates.shared.check() } }
+    static func refresh() async -> String { await ScheduleUpdates.shared.check(manual: true) }
+    @MainActor static func replace(_ rows: [ListeningSlot], source: String) {
+        entries = rows
+        self.source = credit(source)
+        generation += 1
+    }
     @MainActor static let categories = ["All types"] + Set(entries.map(\.type)).sorted()
     static let sorts = ["Frequency", "Station", "Country", "Mode"]
     static var stars: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "FrequencyFavourites") ?? []) }
@@ -169,9 +176,10 @@ import CryptoKit
 
 private actor ScheduleUpdates {
     static let shared = ScheduleUpdates()
-    static let bundled = 2026122902
+    static let bundled = 2026123001
     private static let key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaNQ96Miia5tln8k1rPT5SYHKG0Fz4MFA/IAcEyqumnVdffXQohPzn4ncGGZgMv92r5y5QtA8NT/5ENUsthIwxw=="
-    private static let limit = 4000000
+    private static let limit = 10_000_000
+    private static let maximumRows = 100_000
     static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("StreamSiftSchedule.dat")
 
@@ -201,7 +209,7 @@ private actor ScheduleUpdates {
 
     private func download(_ suffix: String, maximum: Int) async throws -> Data {
         let url = URL(string: "https://onj.me/streamsift/frequencies." + suffix)!
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
         request.httpShouldHandleCookies = false
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == url,
@@ -214,24 +222,43 @@ private actor ScheduleUpdates {
         return result
     }
 
-    func check() async {
+    private static let manualInterval: TimeInterval = 12
+    private static let automaticInterval: TimeInterval = 86_400
+    private var pending: Task<String, Never>?
+
+    func check(manual: Bool = false) async -> String {
+        if let pending { return await pending.value }
         let defaults = UserDefaults.standard
-        let age = Date().timeIntervalSince1970 - defaults.double(forKey: "FrequencyScheduleCheck")
-        if age >= 0 && age < 86400 { return }
-        defaults.set(Date().timeIntervalSince1970, forKey: "FrequencyScheduleCheck")
+        let now = Date().timeIntervalSince1970
+        let age = now - defaults.double(forKey: "FrequencyScheduleCheck")
+        if age >= 0 && age < (manual ? Self.manualInterval : Self.automaticInterval) {
+            return "Please allow 12 seconds between directory checks."
+        }
+        defaults.set(now, forKey: "FrequencyScheduleCheck")
+        let task = Task { await fetch() }
+        pending = task
+        defer { pending = nil }
+        return await task.value
+    }
+
+    private func fetch() async -> String {
         do {
             var header = try await download("txt", maximum: 256)
-            guard let revision = Self.revision(header),
-                  revision > (Self.saved()?.0 ?? Self.bundled) else { return }
+            let current = Self.saved()?.0 ?? Self.bundled
+            guard let revision = Self.revision(header), revision >= current else { throw URLError(.badServerResponse) }
+            if revision == current { return "Frequency Directory is up to date." }
             let data = try await download("tsv", maximum: Self.limit)
             guard Self.revision(header, payload: data) == revision, let source = String(data: data, encoding: .utf8),
-                  source.hasPrefix("# StreamSift 1 | EiBi ") else { return }
+                  source.hasPrefix("# StreamSift 1 | EiBi ") else { throw URLError(.badServerResponse) }
             let rows = source.split(separator: "\n").compactMap(ListeningSlot.init)
-            guard (1000...30000).contains(rows.count) else { return }
+            guard (1000...Self.maximumRows).contains(rows.count) else { throw URLError(.badServerResponse) }
             header.append(10)
             header.append(data)
             try header.write(to: Self.file, options: .atomic)
-            await MainActor.run { ListeningSlot.entries = rows; ListeningSlot.source = ListeningSlot.credit(source) }
-        } catch { return }
+            await ListeningSlot.replace(rows, source: source)
+            return "Frequency Directory updated."
+        } catch {
+            return "Could not update the Frequency Directory. Your existing listings are still available."
+        }
     }
 }

@@ -4,7 +4,7 @@ namespace StreamSift;
 
 internal sealed class TrayIcon : IDisposable
 {
-    private const uint AddIcon = 0, DeleteIcon = 2, ReturnFocus = 3, SetVersion = 4;
+    private const uint AddIcon = 0, ModifyIcon = 1, DeleteIcon = 2, ReturnFocus = 3, SetVersion = 4;
     private const uint NotifyIconVersion = 4;
     private const uint CallbackMessage = 0x8041; // WM_APP + 65
     private const uint IconId = 1;
@@ -40,6 +40,14 @@ internal sealed class TrayIcon : IDisposable
                 ShellNotifyIcon(ReturnFocus, ref data);
         };
         Register();
+    }
+
+    internal void SetTitle(string caption)
+    {
+        if (caption.Length > 127) caption = caption[..(char.IsHighSurrogate(caption[126]) ? 126 : 127)];
+        if (data.Tip == caption) return;
+        data.Tip = caption;
+        if (IsAvailable) ShellNotifyIcon(ModifyIcon, ref data);
     }
 
     private void Register()

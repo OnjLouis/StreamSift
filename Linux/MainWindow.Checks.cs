@@ -72,10 +72,10 @@ internal sealed partial class MainWindow
         SwitchFavourites();
         Check(showingFavourites && visibleResults.SequenceEqual([a]) && !IsEnabled("refresh") && IsEnabled("export-favourites") &&
             StatusText.EndsWith("Press Escape to return to search results.", StringComparison.Ordinal) &&
-            resultsLabel.GetLabel() == "Favourite_s:", "Favourites replace the results.");
+            resultsLabel.GetLabel() == "Favou_rites:", "Favourites replace the results.");
         favourites.SetSharedFolder(new(Path.GetTempPath(), null, Automatic: false));
         UpdateSelection();
-        Check(IsEnabled("refresh") && menuSignature.Contains("Refresh Favourites", StringComparison.Ordinal),
+        Check(IsEnabled("refresh") && menuSignature.Contains("R_efresh Favourites", StringComparison.Ordinal),
             "F5 is available in Favourites when a shared folder is configured.");
         Check(EscapeMainWindow() && !showingFavourites && visibleResults.Length == 2 && IsEnabled("refresh"),
             "Escape returns from Favourites to the results.");

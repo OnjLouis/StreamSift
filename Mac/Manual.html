@@ -13,21 +13,33 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Mac</h1>
-<p id="current-version">Version 1.5.0</p>
+<p id="current-version">Version 1.6.0</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
 <li><a href="#find">Find streams and files</a></li>
 <li><a href="#listen">Use search results</a></li>
+<li><a href="#folders">Browse folders</a></li>
+<li><a href="#playback">Playback and Now Playing</a></li>
+<li><a href="#recording">Recording</a></li>
 <li><a href="#preferences">Settings</a></li>
 <li><a href="#keys">Keyboard shortcuts</a></li>
 <li><a href="#updates">Updates</a></li>
 <li><a href="#limits">Limits and privacy</a></li>
 <li><a href="#fm-receivers">Radio receivers</a></li>
+<li><a href="#frequency-directory">Frequency Directory</a></li>
 <li><a href="#credits">Credits and support</a></li>
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.6.0</h3>
+<ul>
+<li>Use StreamSift’s built-in player for radio receivers or all audio. Choose your output device, adjust the volume and switch back to your external player whenever you like.</li>
+<li>Open Now Playing with Command+P to see the title and spectrum, move between items and skip through recordings or podcasts. Set up global hotkeys and choose whether to resume playback when StreamSift starts.</li>
+<li>Press Command+Option+R to record audio you have permission to save. Choose a separate folder and format, and optionally skip silence. Completed filenames show the start and finish times. Press Command+Shift+N to open the folder.</li>
+<li>Find more receivers, filter by Airband, PMR446 or GMRS and hide shared tuners. Change the active OpenWebRX band directly in the Frequency Directory. Squelch is remembered on the same receiver and band.</li>
+<li>Check for new frequency listings from the directory. Saved playlists appear above individual favourites.</li>
+</ul>
 <h3>1.5.0</h3>
 <ul>
 <li>Browse subfolders on public file indexes, Dropbox and Google Drive. Go up a level without repeating the search.</li>
@@ -239,7 +251,7 @@ dd { margin-bottom: .5rem; }
 <p>Directory results open in filename order, ignoring case and sorting numbers naturally. Track 2 comes before Track 10. The columns are Name, Format, Size and Date modified. Press F4 to read the full row. Filter and Sort also offers Listed order, track name in reverse, and both directions for date modified and file size when the directory reports them. Missing values come last. Sizes use the values as listed, which can be rounded. Select tracks after sorting to play them in that order.</p>
 <p>When a radio stream reports a track title, <strong>Playing</strong> shows the title reported during the scan. Press Command+R to check for an updated title.</p>
 <h3>Favourites and random playback</h3>
-<p>Select a track or station and use Add to Favourites in the Favourites menu or toolbar, or press Command+D. The command changes to Remove from Favourites when the item is saved. Command+Shift+B switches between Favourites and search results. In Favourites, Escape also returns to the search results. Use Play Random in Actions or press Command+Shift+R to send a random visible entry in the current list to your chosen player.</p>
+<p>Select a track or station and use Add to Favourites in the Favourites menu or toolbar, or press Command+D. The command changes to Remove from Favourites when the item is saved. Command+B switches between Favourites and search results. In Favourites, Escape also returns to the search results. Use Play Random in Actions or press Command+Shift+R to send a random visible entry in the current list to your chosen player.</p>
 <p>You can save public HTTP and HTTPS radio links, including stable live HLS playlists. Import the station address, rather than the individual segments in a streaming manifest. Temporary or private links are skipped. Search again if a station changes its address.</p>
 <p>Receiver notes in the receiver picker show the owner's description or antenna and equipment details when supplied. You can also search the notes using the receiver filter.</p>
 <p>Use Import Favourites to open an OPML file from another podcast app. StreamSift adds public HTTPS feeds to the Podcasts group, skips duplicates and reports unsupported addresses. Choose a feed and press Return to see its episodes. Use Export Favourites and choose the .opml format to save those feeds. Podcast subscriptions stay on this computer.</p>
@@ -249,7 +261,7 @@ dd { margin-bottom: .5rem; }
 <p>In Favourites, press Command+5 to move to the Favourite playlists table. Use Up and Down to choose a playlist, then Tab to reach its entries. All Favourites shows the entire library. With focus on a playlist name, press Delete or use Delete Playlist in the Favourites menu. StreamSift asks for confirmation and preserves any copies of its entries that belong to other playlists.</p>
 <p>In Settings, select Playlists and Favourites. Choose the same synced folder on each device. StreamSift syncs quietly when it opens, when you open Favourites, and every 30 seconds while running. It merges changes from different devices automatically. Press Command+R or F5 in Favourites to sync immediately. Use Default Folder turns off automatic sync. Stable public HTTP and HTTPS radio stations and receivers sync across updated devices. Private and temporary addresses are excluded.</p>
 <ul>
-<li><strong>Play Result:</strong> Select one result and press Return to open its address in the media player chosen in Settings, without saving a playlist in your playlist folder.</li>
+<li><strong>Play Result:</strong> Press Return or double-click to play a result using your <a href="#playback">playback choice</a>.</li>
 <li><strong>Open Address in Browser:</strong> Open the selected address in your default browser without saving a playlist. The browser decides whether it can play that format.</li>
 <li><strong>Copy Addresses:</strong> Copy the selected URLs, one per line.</li>
 <li><strong>Save Playlist:</strong> Choose a file name and location for one M3U8 playlist containing all selected items. The dialog starts in the playlist folder from Settings.</li>
@@ -258,13 +270,49 @@ dd { margin-bottom: .5rem; }
 
 </ul>
 <p>To change which player Shift+Return opens, select an <code>.m3u8</code> file in Finder, choose File, Get Info, select the player under Open with, and choose Change All. The Media player setting does not change this association.</p>
+<h2 id="folders">Browse folders</h2>
+<p>When a public file index, shared Dropbox page or public Google Drive folder lists subfolders, they appear above the tracks. Press <kbd>Command+Shift+B</kbd> to focus the folders and Return to open one. Choose Up one level or press <kbd>Delete</kbd> from the folder list to return to the previous listing. Refresh to check for changes. Some shared pages only show part of a folder. Google Drive lists audio with an available Download button. You can also paste a public Drive file link. Only the address you entered appears in Recent Searches. Random and playlists use audio entries only.</p>
+<h2 id="playback">Playback and Now Playing</h2>
+<p>Open Settings, then General. Under <strong>Playback</strong>, choose how you want to listen.</p>
+<ul>
+<li><strong>External player</strong> sends results to the app chosen under Media player.</li>
+<li><strong>StreamSift for radio receivers only</strong> lets you hear tuning changes directly. Other audio opens in your external player.</li>
+<li><strong>StreamSift for all audio</strong> also plays stations, podcasts and files in the built-in player.</li>
+</ul>
+<p>Press Return to play. <kbd>Command+E</kbd> sends a selection to the external player. MP3 and radio receivers work without an extra decoder. Other formats, including AAC, FLAC, Opus and supported unencrypted HLS streams, need FFmpeg installed. If a format cannot play, try the external player.</p>
+<p><kbd>Control+Space</kbd> plays or pauses. <kbd>Command+Up</kbd> and <kbd>Command+Down</kbd> adjust the built-in player volume. Choose a sound card under Output device.</p>
+<h3>Now Playing</h3>
+<p><kbd>Command+P</kbd> shows or hides Now Playing. You can also Tab to Now Playing after Status and any Tune receiver button while built-in audio is playing or paused. With the built-in player, a visualiser shows bass on the left and treble on the right. It has no keyboard controls. Use the Volume slider to adjust playback with the arrow keys. Escape closes the window without stopping playback. Press <kbd>Command+U</kbd> in Now Playing to read playback status.</p>
+<p>Previous and Next stop at the first and last items in the list you started in. When you reopen StreamSift, the built-in player remembers the order of reusable addresses, including filtered receiver lists. Temporary links, private addresses and HLS playlists are left out.</p>
+<p>Press <kbd>Command+Page Up</kbd> or <kbd>Command+Page Down</kbd> to change items. Outside text entry, <kbd>Command+Left</kbd> and <kbd>Command+Right</kbd> skip within a file. <kbd>Command+.</kbd> stops playback.</p>
+<p>In Now Playing, Left and Right skip back and forward in a file or podcast. Set each interval in Settings, General. When the duration is known, the Position slider also lets you move by one second with Up or Down, by a minute with Page Up or Page Down, or to the first or last second with Home or End. On the Volume slider, arrows adjust volume instead. Stop recording before seeking.</p>
+<h3>Resume playback</h3>
+<p>Turn on Resume playback when StreamSift starts to reconnect automatically if you quit while playing. Otherwise press Play when ready. Live stations reconnect live. Files resume from the saved position, which can take longer for long episodes. Some addresses, including temporary links, are not saved.</p>
+<h3>Global hotkeys</h3>
+<p>To control playback from other apps, open Global hotkeys in Settings. Choose a shortcut for each action you want. For example, choose <kbd>Command+Shift+Minus</kbd> for Volume down and <kbd>Command+Shift+Equals</kbd> for Volume up. The numeric keypad has separate Plus and Minus choices. You can also choose <kbd>Option+Shift</kbd> with Page Up, Page Down, Home or End. Choose Unassigned to clear a shortcut. Choose OK to save.</p>
+<p>Assign <strong>Show or hide StreamSift</strong> to bring the main window to the front from another app. When the main window is in front, the same shortcut hides StreamSift without stopping playback.</p>
+<h2 id="recording">Recording</h2>
+<p>Play something in StreamSift’s built-in player. Press <kbd>Command+Option+R</kbd> to start recording and press it again to finish. Record only where permitted.</p>
+<p>You can retune a receiver during a recording. Pausing, changing sources, stopping playback or quitting finishes the file. Recording never restarts automatically.</p>
+<h3>Finding your recordings</h3>
+<p>Press <kbd>Command+Shift+N</kbd> to open the recordings folder. The filename shows the local start time. When recording finishes, StreamSift adds the stop time, including the date if it changed.</p>
+<p>For example, <code>StreamSift 2026-12-30 14-31-27 to 16-33-22.flac</code> covers just over two hours. With Skip silence on, the file might contain only five minutes of sound.</p>
+<p>In Settings, open <strong>Recording</strong> to change the folder or format for new recordings. The default is WAV in the StreamSift folder inside Music. Your playlist and favourites folder is separate. With FFmpeg installed, choose FLAC for lossless compression, MP3 for compatibility or Opus for smaller files.</p>
+<h3>Choosing a level for Skip silence</h3>
+<p>Leave <strong>Skip silence</strong> off to record continuously. For conversations on a quiet radio channel, try <strong>−60 dBFS</strong> and listen back to a short test.</p>
+<ul>
+<li>If soft voices disappear, try −70 dBFS.</li>
+<li>If background noise keeps the recording going, try −50 dBFS.</li>
+</ul>
+<p>The threshold measures sound before the playback volume control. You can turn down the player without changing what gets recorded. StreamSift keeps up to 0.2 seconds before sound and 0.4 seconds after it to protect the edges of words.</p>
+<p>OpenWebRX squelch controls what reaches the player. Skip silence only removes quiet gaps from the recording. It cannot bring back speech that the receiver muted.</p>
 <h2 id="preferences">Settings</h2>
-<p>In General, enable <strong>Keep running in the menu bar when closed</strong>. Press Command+W in the main window to hide StreamSift from the Dock and app switcher while receiver playback continues. To return, choose <strong>Open StreamSift</strong> from the StreamSift status menu. With VoiceOver, press VO+M twice to reach the status menus. Command+H uses the usual macOS Hide command. To quit, use Command+Q when StreamSift is active or choose <strong>Quit StreamSift</strong> from its status menu.</p>
+<p>In General, enable <strong>Keep running in the menu bar when closed</strong>. Press Command+W in the main window to hide StreamSift from the Dock and app switcher while receiver playback continues. Choose <strong>Now Playing</strong> for playback controls alone. To return, choose <strong>Open StreamSift</strong> from the StreamSift status menu. With VoiceOver, press VO+M twice to reach the status menus. Command+H uses the usual macOS Hide command. To quit, use Command+Q when StreamSift is active or choose <strong>Quit StreamSift</strong> from its status menu.</p>
 <p>Choose StreamSift, Settings or press Command+,.</p>
 <p>In General, choose System, Light or Dark under <strong>Appearance</strong> and press OK. System follows your Mac's appearance.</p>
 <p>When a website scan finds no results, Find Streams and Files tries the public radio directory and then the browser, if available. Use the Actions menu to choose one method, or press Escape to cancel the entire search.</p>
 <p>On the General tab, turn search sounds on or off. When sounds are enabled, the search sound plays at the start and repeats every two seconds while the search runs. Choose the playlist save folder under Playlists and Favourites. The default is the <code>StreamSift</code> folder inside Music. The folder is created when you first open it from StreamSift or save a playlist there.</p>
-<p>In General, use <strong>Media player</strong> to choose where Return and double-click send a result. Automatic uses the Mac default for <code>.m3u8</code> if set, otherwise it looks for VLC, then FastPlay. If a player you picked is missing, StreamSift tells you which player it could not find.</p>
+<p>In General, use <strong>Media player</strong> to choose the external player. Automatic uses the Mac default for <code>.m3u8</code> if set, otherwise it looks for VLC, then FastPlay. If a player you picked is missing, StreamSift tells you which player it could not find.</p>
 <p>Use <strong>Choose Player</strong> to select a Mac app that can open <code>.m3u8</code> playlists. Its name appears under Media player once you choose it. Select OK to use it only in StreamSift. The player receives a temporary playlist with the selected results in order. If you move the app, use Choose Player again. Press F1 on either control for help.</p>
 <p>On the Updates tab, Check for updates at startup is on by default unless you have saved a different choice. When an update is available, StreamSift opens a dialog with release notes. Choose Install Update or Later. Turn on Install updates silently if you prefer automatic installation after a startup check. It is off by default. Turn startup checks off to check only when you ask.</p>
 <h2 id="keys">Keyboard shortcuts</h2>
@@ -283,13 +331,29 @@ dd { margin-bottom: .5rem; }
 <dt>Command+L</dt><dd>Filter and sort the current results.</dd>
 <dt>Command+F</dt><dd>Find text in the visible results.</dd>
 <dt>Command+G / Command+Shift+G</dt><dd>Find the next or previous match. F3 and Shift+F3 also work when sent as function keys.</dd>
-<dt>Command+R or F5</dt><dd>Refresh the last search, or sync the shared folder when viewing Favourites.</dd>
+<dt>Command+R or F5</dt><dd>Refresh the last search, sync the shared folder in Favourites, or check for new listings in the Frequency Directory.</dd>
 <dt>Right-click or VO+Shift+M on a result</dt><dd>Open the result's context menu.</dd>
 <dt>Command+A in Results</dt><dd>Select all visible results.</dd>
 <dt>Command+C in Results</dt><dd>Copy the selected addresses. In an edit field, Command+C copies selected text as usual.</dd>
 <dt>Command+S</dt><dd>Save the selected items in one playlist.</dd>
 <dt>Shift+Return on a result</dt><dd>Save a playlist and open it in the Mac default app for M3U8 files.</dd>
 <dt>Command+Shift+O</dt><dd>Open the playlist folder.</dd>
+<dt>Command+P</dt><dd>Show or hide Now Playing.</dd>
+<dt>Control+Space</dt><dd>Play or pause.</dd>
+<dt>Command+full stop</dt><dd>Stop playback.</dd>
+<dt>Command+Page Up / Page Down</dt><dd>Play the previous or next item.</dd>
+<dt>Command+Left / Right</dt><dd>Skip back or forward outside a text field.</dd>
+<dt>Command+Up / Down</dt><dd>Raise or lower the volume.</dd>
+<dt>Command+U in Now Playing</dt><dd>Read playback status.</dd>
+<dt>Command+Option+R</dt><dd>Start or stop recording.</dd>
+<dt>Command+E</dt><dd>Send to the external player.</dd>
+<dt>Command+Shift+B</dt><dd>Move to folders.</dd>
+<dt>Command+Shift+M</dt><dd>Browse radio receivers.</dd>
+<dt>Command+T</dt><dd>Tune the playing receiver.</dd>
+<dt>Command+B</dt><dd>Switch between Favourites and results.</dd>
+<dt>Command+D</dt><dd>Add to or remove from Favourites.</dd>
+<dt>Command+Shift+R</dt><dd>Play a random item.</dd>
+<dt>Command+Shift+N</dt><dd>Open the recordings folder in Finder. StreamSift creates the folder if needed.</dd>
 <dt>Command+,</dt><dd>Open Settings.</dd>
 <dt>Command+N</dt><dd>Clear the search and return to the search field.</dd>
 <dt>Command+Shift+Return</dt><dd>Find with Browser.</dd>
@@ -308,23 +372,29 @@ dd { margin-bottom: .5rem; }
 <p>A search has request, size and time limits. Normal searches do not execute page JavaScript. Find with Browser runs scripts in a temporary session without your browsing profile, cookies or logins. Neither mode scans private network addresses or bypasses sign-in, DRM or regional restrictions.</p>
 <p>Searches contact the sites and media addresses they check. Radio directory searches match against public catalogues on your device. If a normal name search finds no playable station, StreamSift sends the entered name to Podcast Index to look up a podcast feed. Recent successful searches are stored in StreamSift's settings on your Mac. Addresses with query parameters, fragments or credentials are not saved in history. StreamSift does not keep playback history. If you copy, export or send a URL to another app, that app may save the full address, including any parameters.</p>
 <p>For a TuneIn station page, website search sends the station ID to TuneIn's public service. StreamSift removes recognised location and listener identifiers from addresses found through that service before checking or listing them. Some stream addresses still use provider-specific parameters that may expire.</p>
-<p>On <strong>Found on</strong> in Details, choose <strong>Add Playlist to Favourites</strong> from the context menu or press Option+Shift+Return to keep a public M3U, M3U8, PLS or XSPF playlist as one favourite. Open that favourite to fetch the latest list.</p>
+<p>On <strong>Found on</strong> in Details, choose <strong>Add Playlist to Favourites</strong> from the context menu or press Option+Shift+Return to keep a public M3U, M3U8, PLS or XSPF playlist as one favourite. Saved playlist links appear first in Favourites. Open one to fetch its latest stations in Search Results.</p>
 <h2 id="fm-receivers">Radio receivers</h2>
+<p>OpenWebRX squelch controls which radio signals you hear. StreamSift restores your threshold when you resume or reopen the same receiver on the same band. Changing receivers or bands resets squelch to open. Set it to the lowest value to hear weak signals again.</p>
 <p>Web-888 joins the receiver list. Like KiwiSDR, it uses an individual listening channel. Some operators limit access or the number of listeners.</p>
+<p>Filter receivers by Airband, PMR446 or GMRS to find advertised coverage. A matching receiver may cover only part of the band or have a different profile active. Reception depends on the antenna and location. Hide shared tuners excludes FM-DX and OpenWebRX, where a change can affect other listeners.</p>
+<p>On OpenWebRX, a profile sets the band you can tune. You can change it in <strong>Listening Options</strong> or directly in the Frequency Directory.</p>
 <p>Personal SDRs share the last successfully chosen frequency and mode on this device. Try tuning a Kiwi to 7.1 MHz LSB, then opening a Web-888. If it supports those settings, it starts there too. Unsupported settings leave the saved choice intact. FM-DX is shared, so connecting never retunes it.</p>
-<h3>Browse folders</h3>
-<p>When a public file index, shared Dropbox page or public Google Drive folder lists subfolders, they appear above the tracks. Press <kbd>Command+B</kbd> to focus the folders and Return to open one. Choose Up one level or press <kbd>Delete</kbd> from the folder list to return to the previous listing. Refresh to check for changes. Some shared pages only show part of a folder. Google Drive lists audio with an available Download button. You can also paste a public Drive file link. Only the address you entered appears in Recent Searches. Random and playlists use audio entries only.</p>
-<h3>Frequency Directory</h3>
+<h3 id="frequency-directory">Frequency Directory</h3>
+<p>The directory shows frequencies within the receiver’s <strong>active band</strong>. For example, an OpenWebRX receiver listed under Airband might open on shortwave. Searching for 121.5 MHz there will find nothing until you switch to a profile that covers 121.5 MHz.</p>
+<p>If the receiver offers several profiles, choose <strong>Change band</strong> in the directory. Choose the profile you want and confirm the change. A profile change can affect everyone using that tuner. The directory updates in place and keeps your search and filters.</p>
+<p>If the list is still empty, check the active range, clear the search and try All types. Turn off Scheduled now, Favourites only and Receiver country only. A listing describes a possible signal. What you hear depends on location, time and reception.</p>
+<p>Command+3 moves to the selected frequency’s details. Shift+Tab returns to the list. Command+D adds or removes the frequency and mode in Favourites.</p>
+<p>Press <kbd>Command+R</kbd> or <kbd>F5</kbd> in the directory to check for new listings. StreamSift downloads the directory only when a newer version is available. Allow 12 seconds between checks. Refreshing keeps your filters and does not retune the receiver.</p>
 <p>Choose Frequency Directory in Tune. Down Arrow moves from Search to the list. Search for a name, country, language, mode or frequency in kHz or MHz. Combine words or enter a range such as 7-8. Try <strong>7880 Germany</strong> to find the Pinneberg weather fax. The listing sets 7.8781 MHz USB so you can hear the tones.</p>
 <p>From the list, press Tab to read or copy the selected frequency’s details. Shift+Tab returns to the list. Press F1 for help with the focused control.</p>
 <p>The directory remembers type, sort order, Scheduled now and Favourites only. The search text stays when you reopen the directory during this session. Compatible players can display a scheduled name for the current dial, mode and UTC time. This is a timetable match, not confirmation of reception.</p>
 <p>The directory opens on the current frequency when it matches a listing. Receiver country only starts checked for recognised locations and follows you between receivers. Clear it to search worldwide. StreamSift remembers the choice. For relays the country is the transmitter site when known.</p>
 <p>Compact view combines matching listings on the same frequency and mode. Read the details for the individual stations and times, or clear Compact view to show each separately.</p>
 <p>Filter by signal type, scheduled now or favourites. Use the arrows to browse and press Return to tune without leaving the list. Enable Tune as I browse to tune after a short pause. This choice is remembered across receivers and restarts. Review the details for other frequencies and listening notes. Save favourite frequency and mode pairs separately from favourite receivers. Press Escape to return to Tune.</p>
-<p>Listings use <a href="http://www.eibispace.de/">EiBi</a> schedules and selected amateur frequencies. Times are UTC. The schedule tells you what may be on air. Reception depends on the receiver and local conditions. StreamSift checks onj.me for a signed schedule at most once a day. You can browse the saved listings offline. Listening still needs an internet connection. Your searches, saved frequencies and tuning history stay on your device.</p>
+<p>Listings use <a href="http://www.eibispace.de/">EiBi</a> schedules, <a href="https://ourairports.com/data/">OurAirports</a> airband data and selected amateur frequencies including <a href="https://hearham.com/repeaters">Hear Ham</a> repeaters. Clear <strong>Scheduled now</strong> to include unscheduled activity. Times are UTC. The schedule tells you what may be on air. Reception depends on the receiver and local conditions. StreamSift checks onj.me automatically for a signed directory at most once a day. You can browse the saved listings offline. Listening still needs an internet connection. Your searches, saved frequencies and tuning history stay on your device.</p>
 <h3>Choosing a receiver</h3>
 <p>Choose UberSDR or PhantomSDR in the receiver type filter, or type the name in the search field. Playback uses your own tuning session. UberSDR requires guest access. PhantomSDR needs the receiver’s Kiwi bridge enabled. If an operator has disabled access or all slots are busy, try another receiver.</p>
-<p>Press <kbd>Command+Shift+M</kbd> to browse FM-DX, KiwiSDR, UberSDR, PhantomSDR and Web-888 together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Return to play the selected receiver in your media player. After it starts playing, press Return again to open Tune. <kbd>Command+T</kbd> and <kbd>Shift+Return</kbd> also work. Press <kbd>Command+D</kbd> to save the receiver to Favourites.</p>
+<p>Press <kbd>Command+Shift+M</kbd> to browse FM-DX, KiwiSDR, UberSDR, PhantomSDR and Web-888 together. Filter by name, location or provider, such as <strong>KiwiSDR</strong>. Press Return to play the selected receiver. After it starts playing, press Return again to open Tune. <kbd>Command+T</kbd> and <kbd>Shift+Return</kbd> also work. Press <kbd>Command+D</kbd> to add or remove the selected receiver in Favourites. Previous and Next move the selection to the playing receiver when it appears in the filtered list.</p>
 <p>To use the receiver's web player, highlight the receiver and choose <strong>Open Receiver Website</strong> or press <kbd>Option+Return</kbd>. This opens the page in your default browser and keeps the receiver list open.</p>
 <p>While a tunable receiver is playing, <kbd>Command+T</kbd> opens Tune from the main window or Favourites. You can also tab past Status to <strong>Tune Receiver</strong>. This also works when you search for a supported FM-DX receiver page and play it from Results.</p>
 <p>KiwiSDR rows show their listening range. Tune changes only your listening session and offers AM, SSB, CW and narrowband FM modes. SAS and QAM play both stereo channels. The directory comes from the AetherSDR mirror, and StreamSift checks that the receiver permits external app playback before connecting. A full receiver may ask you to try again later. Keep StreamSift open while listening in your player.</p>
@@ -346,6 +416,27 @@ dd { margin-bottom: .5rem; }
 <p>THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
 <p><a href="https://onj.me/contact">Contact Andre</a> or <a href="https://onj.me/donate">support development</a>.</p>
 </main>
+<details><summary>NLayer MPEG audio decoder licence</summary><pre>MIT License
+
+Copyright (c) 2018 Mark Heath, Andrew Ward &amp; Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre></details>
 <details><summary>Concentus audio decoder licence</summary><pre>Copyright (c) by various holding parties, including (but not limited to):
 Skype Limited, Xiph.Org Foundation, CSIRO, Microsoft Corporation,
 Jean-Marc Valin, Gregory Maxwell, Mark Borgerding, Timothy B. Terriberry,

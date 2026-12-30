@@ -13,16 +13,20 @@ internal sealed record FmPickerState(string Query, FmReceiverView View, Uri? Sel
     }
 }
 
-internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order, string? Provider = null)
+internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order, string? Provider = null, bool HideShared = false, string? Band = null)
 {
+    internal static readonly string[] Bands = ["All bands", "Airband", "PMR446", "GMRS"];
     private static readonly StringComparer NameComparer = StringComparer.CurrentCultureIgnoreCase;
 
     internal IEnumerable<FmdxReceiver> MatchesLocation(IEnumerable<FmdxReceiver> catalogue, string query)
     {
         string? country = Country;
         string? provider = Provider;
+        bool hideShared = HideShared;
+        string? band = Band;
         return catalogue.Where(row => (country == null || row.Country == country) &&
-            (provider == null || row.Provider == provider) && row.Matches(query));
+            (provider == null || row.Provider == provider) && (!hideShared || !row.SharedTuner) &&
+            (band == null || row.Coverage.Contains(band, StringComparison.Ordinal)) && row.Matches(query));
     }
 
     internal FmdxReceiver[] Apply(IEnumerable<FmdxReceiver> catalogue, string query, Func<FmdxReceiver, FmdxGuestAccess> access)

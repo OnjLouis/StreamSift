@@ -128,6 +128,15 @@ internal static class FmdxChecks
             """u8.ToArray(), SdrDirectory.Uber).Single();
         check(uber.Kiwi?.Maximum == 32 && uber.Country == "GB" && uber.Matches("uber") &&
               FmdxReceiver.FromStation(uber.ToStation())?.Provider == "UberSDR", "UberSDR public receivers and favourites");
+        var mixed = SdrDirectory.Read("""
+            [{"name":"Air","software":"OpenWebRX+","hostname":"rx.example.org","port":8073},
+             {"name":"Local","software":"OpenWebRX","hostname":"127.0.0.1","port":8073},
+             {"name":"Other","software":"Other","hostname":"unknown.example.org","port":80},
+             {"name":"FlyDog","software":"FlyDog-SDR","hostname":"dog.example.org","port":80,
+              "center_frequency":15000000,"bandwidth":30000000}]
+            """u8.ToArray(), SdrDirectory.Phantom);
+        check(mixed.Length == 2 && mixed[0].OpenWebRx && mixed[0].Kiwi == null && mixed[1].Provider == "FlyDog",
+            "Keep supported OpenWebRX and FlyDog entries in mixed listings");
         var phantom = SdrDirectory.Read("""
             [{"name":"Test","software":"PhantomSDR+","hostname":"sdr.example","port":443,
               "center_frequency":14175000,"bandwidth":768000,"location_country":"Switzerland"},
@@ -152,7 +161,10 @@ internal static class FmdxChecks
         }
         CheckKiwi(check);
         await CheckKiwiReconnectAsync(check);
+        await CheckHomeReceiverAsync(check);
         await CheckOpenWebRxAsync(check);
+        TuningMemory.Save(121.975m, KiwiMode.AM);
+        await CheckOpenWebRxAsync(check, invalidDefault: true);
         var countries = FmdxCatalogue.Read("""
             {"dataset":[
                 {"status":1,"name":"Bangor","country":"ie","countryName":"United Kingdom of Great Britain and Northern Ireland","url":"https://bangor.example.org/"},
@@ -173,18 +185,39 @@ internal static class FmdxChecks
               {"status":2,"name":"Locked","url":"https://locked.example.org/"},
               {"status":0,"name":"Offline","url":"https://offline.example.org/"},
               {"status":1,"name":"Unsafe","url":"https://192.168.1.5/"},
-              {"status":1,"name":"HTTP","url":"http://dx.example.org/"},
+              {"status":1,"name":"Miami","url":"http://167.248.204.133:8080/radio"},
+              {"status":1,"name":"Private","url":"http://192.168.1.5/"},
+              {"status":1,"name":"Credentials","url":"http://user:pass@dx.example.org/"},
+              {"status":1,"name":"Query","url":"http://dx.example.org/?key=value"},
               {"status":1,"name":"Token","url":"https://dx.example.org/?key=value"},
               {"status":1,"name":"Bad","url":"https://bad.example.org/","city":7}
             ]}
             """u8.ToArray());
-        check(receivers.Length == 2, "FMDX keeps distinct public HTTPS receivers and rejects locked, offline and unsafe entries.");
+        check(receivers.Length == 3, "FM-DX keeps public HTTP and HTTPS receivers and rejects locked, offline and unsafe entries.");
+        var miami = receivers.Single(receiver => receiver.Name == "Miami");
+        var saved = FavouritePlaylist.Parse(FavouritePlaylist.Export([miami.ToStation()])).Stations.Single();
+        check(!miami.Local && FmdxReceiver.FromStation(saved)?.Address == miami.Address &&
+            FmdxAudio.SocketAddress(miami, "audio") == new Uri("ws://167.248.204.133:8080/radio/audio") &&
+            FmdxAudio.SocketAddress(miami, "text") == new Uri("ws://167.248.204.133:8080/radio/text"),
+            "Public HTTP FM-DX favourites preserve port, subpath, audio and tuning.");
+        check(LocalMedia.TryInput("http://192.168.1.5:8080/", out var localUrl) &&
+            FmdxReceiver.FromStation(new FmdxReceiver("Home", "", "", "", localUrl, Local: true).ToStation()) is { Local: true } home &&
+            FmdxAudio.SocketAddress(home, "audio").Scheme == "ws" &&
+            FmdxReceiver.FromStation(saved with { Url = localUrl }) == null,
+            "Only explicitly local receivers may use a private address.");
+        var localKiwi = saved with { Format = "KiwiSDR receiver", Url = localUrl, FoundOn = localUrl, LocalOnly = true };
+        check(FmdxReceiver.FromStation(localKiwi) is { Local: true, Kiwi: not null } homeKiwi &&
+            homeKiwi.ToStation().Format == localKiwi.Format &&
+            FmdxReceiver.FromStation(localKiwi with { LocalOnly = false }) == null &&
+            FmdxReceiver.FromStation(localKiwi with { FoundOn = saved.Url }) == null &&
+            FmdxReceiver.FromStation(localKiwi with { Format = "UberSDR receiver" }) == null,
+            "Explicit home KiwiSDRs stay on their own origin and cannot be injected through public listings.");
         var chosen = receivers.Single(receiver => receiver.City == "Winchester");
         var imported = FavouritePlaylist.Parse(FavouritePlaylist.Export([chosen.ToStation()])).Stations.Single();
         check(FmdxReceiver.FromStation(imported) is { } restored && restored.Address == chosen.Address &&
             restored.Name == chosen.Name && FmdxReceiver.FromStation(imported with { IsTrack = true }) == null,
             "An FM favourite round-trips through a playlist as a receiver rather than a direct audio address.");
-        check(chosen.ToString() == "Hörne Receiver, Winchester, GB, FM-DX" &&
+        check(FmdxAudio.SocketAddress(chosen, "audio").Scheme == "wss" && chosen.ToString() == "Hörne Receiver, Winchester, GB, FM-DX" &&
             chosen.Address.AbsolutePath == "/receiver/" && chosen.Matches("horne gb") &&
             chosen.Matches("United Kingdom") && !chosen.Matches("London"),
             "FMDX receiver text, subpath and accent-insensitive search.");
@@ -403,9 +436,51 @@ internal static class FmdxChecks
         }
     }
 
-    private static async Task CheckOpenWebRxAsync(Action<bool, string> check)
+    private static async Task CheckHomeReceiverAsync(Action<bool, string> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        using var listener = new TestListener();
+        listener.Start();
+        var address = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
+        using var client = PublicNetwork.CreateClient();
+        foreach (var kind in new[] { "KiwiSDR", "Web-888" })
+        {
+            var page = ReplyAsync("/", "text/html", $"<title>Home {kind}</title>");
+            var search = await new SearchSequence(client).FindAsync(address.AbsoluteUri, SearchMethod.Passive, true, token);
+            await page;
+            var receiver = FmdxReceiver.FromStation(search.Result.Stations.Single());
+            check(receiver is { Local: true, Kiwi: not null } && receiver.Provider == kind,
+                $"A directly entered local {kind} stays on the local route.");
+            var status = ReplyAsync("/status", "text/plain", "status=active\noffline=no\next_api=0\n");
+            try
+            {
+                using var audio = await FmdxAudio.OpenAsync(receiver!, token);
+                check(false, "The home receiver declined external playback.");
+            }
+            catch (InvalidDataException error)
+            {
+                check(error.Message.Contains("public app playback"), "Home receivers still control app access.");
+            }
+            await status;
+        }
+
+        async Task ReplyAsync(string path, string mime, string body)
+        {
+            using var peer = await listener.AcceptTcpClientAsync(token);
+            using var stream = peer.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            check(await reader.ReadLineAsync().WaitAsync(token) == $"GET {path} HTTP/1.1", "Expected home receiver route.");
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync().WaitAsync(token))) { }
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"), token);
+        }
+    }
+
+    private static async Task CheckOpenWebRxAsync(Action<bool, string> check, bool invalidDefault = false)
+    {
+        bool longPause = Environment.GetEnvironmentVariable("STREAMSIFT_TEST_LONG_SQUELCH") == "1";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(longPause ? 30 : 8));
         var token = timeout.Token;
         using var listener = new TestListener();
         listener.Start();
@@ -418,6 +493,15 @@ internal static class FmdxChecks
             "An explicit local OpenWebRX page is recognised as a receiver.");
         using var audio = await FmdxAudio.OpenAsync(receiver!, token);
         var tuning = (OpenWebRxAudio)audio;
+        if (invalidDefault)
+        {
+            check(tuning.Frequency == 21.4m && tuning.Mode == KiwiMode.USB,
+                "Use the active band centre when both the remembered frequency and the receiver default are out of range.");
+            check(TuningMemory.Read(new KiwiBand(118, 137), [KiwiMode.AM]) == (121.975m, KiwiMode.AM),
+                "The safe start leaves the previous personal tuning intact.");
+            await server;
+            return;
+        }
         check(tuning.Band == new KiwiBand(99.5m, 100.5m) && tuning.Frequency == 100m &&
             tuning.Mode == KiwiMode.WFM && tuning.SupportedModes.Contains(KiwiMode.NFM),
             "OpenWebRX uses the receiver's active band, frequency and mode.");
@@ -456,18 +540,48 @@ internal static class FmdxChecks
         await tuning.SetBandwidthAsync(false, token);
         check(tuning.Controls.Options is { NarrowFilter: false, SquelchDbm: -100, Decoder: null, ToneHz: 1200 },
             "Restoring standard bandwidth preserves the applied listening settings.");
+        byte[] quiet = new byte[8192];
+        check(await tuning.ReadPcmAsync(quiet, token) == quiet.Length && quiet.AsSpan(4096).IndexOfAnyExcept((byte)0) < 0,
+            "OpenWebRX keeps the audio clock running while squelch leaves only control messages.");
+        byte[] resumed = new byte[8192];
+        long lastBlock = Environment.TickCount64;
+        do
+        {
+            int size = await tuning.ReadPcmAsync(resumed, token);
+            long now = Environment.TickCount64;
+            check(size == resumed.Length && now - lastBlock < 12000, "Squelch never starves the player watchdog.");
+            lastBlock = now;
+        } while (longPause && resumed.AsSpan().IndexOfAnyExcept((byte)0) < 0);
+        check(resumed.AsSpan().IndexOfAnyExcept((byte)0) >= 0, "Audio resumes when the squelch opens.");
+        TuningMemory.Save(100.1m, KiwiMode.USB);
+        var reconnection = ServeAsync(reopen: true);
+        using var again = await OpenWebRxAudio.OpenAsync(receiver!, token);
+        check(((OpenWebRxAudio)again).Controls.Options.SquelchDbm == -100, "Reopening the previous band restores its squelch.");
+        await reconnection;
+
         var drm = tuning.SupportedModes.Single(mode => mode.ToString() == "DRM");
         await tuning.TuneAsync(100.2m, drm, token);
         check(tuning.Mode == drm && tuning.Frequency == 100.2m, "OpenWebRX switches the current listening session to DRM.");
+        check(tuning.Controls.Profiles.Count == 2 && tuning.Controls.ActiveProfile == "rx|fm",
+            "OpenWebRX accepts valid profile choices once");
+        try { await tuning.SelectProfileAsync("other|test", token); check(false, "Reject unknown profile"); }
+        catch (InvalidDataException) { }
+        var select = tuning.SelectProfileAsync("rx|air", token);
+        while (!select.IsCompleted && await audio.ReadAsync(output, token) > 0) { }
+        await select;
+        check(tuning.Frequency == 123.45m && tuning.Mode == KiwiMode.AM &&
+            tuning.Band == new KiwiBand(122, 124), "Confirmed profile replaces the tuning scale and mode");
+        check(tuning.Controls.Options.SquelchDbm == -150, "A new receiver band starts with open squelch.");
         await server;
+        check(!File.Exists(Path.Combine(TuningMemory.Folder, "LastSquelch")), "Changing bands forgets the old threshold.");
 
-        async Task ServeAsync()
+        async Task ServeAsync(bool reopen = false)
         {
             const string html = """
                 <title>Fixture receiver</title><div id="openwebrx-frequency-container"></div>
                 <script src="compiled/receiver.js"></script>
                 """;
-            for (int request = 0; request < 3; request++)
+            for (int request = reopen ? 1 : 0; request < 3; request++)
             {
                 using var peer = await listener.AcceptTcpClientAsync(token);
                 using var stream = peer.GetStream();
@@ -494,7 +608,17 @@ internal static class FmdxChecks
                     "OpenWebRX starts an ordinary guest listening session.");
                 await SendAsync("CLIENT DE SERVER server=openwebrx");
                 await SendAsync("""{"type":"config","value":{"audio_compression":"adpcm"}}""");
-                await SendAsync("""{"type":"config","value":{"center_freq":100000000,"samp_rate":1000000,"start_mod":"wfm","start_offset_freq":0}}""");
+                if (invalidDefault)
+                {
+                    await SendAsync("""{"type":"config","value":{"center_freq":21400000,"samp_rate":1000000,"start_mod":"usb","start_offset_freq":-1326000}}""");
+                    string dial = await ReceiveAsync();
+                    check(dial.Contains("\"offset_freq\":0,") && dial.Contains("\"mod\":\"usb\"") &&
+                        (await ReceiveAsync()).Contains("\"action\":\"start\""), "Start the private dial at centre without switching profiles.");
+                    await socket.SendAsync(new byte[] { 2, 83, 89, 78, 67, 0, 0, 0, 0, 0x11 }.AsMemory(), WebSocketMessageType.Binary, true, token);
+                    return;
+                }
+                await SendAsync("""{"type":"profiles","value":[{"id":"rx|fm","name":"FM"},{"id":"rx|air","name":"Airband"},{"id":"rx|air","name":"Duplicate"},{"id":"bad","name":"Invalid"}]}""");
+                await SendAsync("""{"type":"config","value":{"sdr_id":"rx","profile_id":"fm","center_freq":100000000,"samp_rate":1000000,"start_mod":"wfm","start_offset_freq":0}}""");
                 await SendAsync("""
                     {"type":"modes","value":[
                         {"type":"analog","modulation":"drm"},
@@ -504,6 +628,14 @@ internal static class FmdxChecks
                     ]}
                     """);
                 await SendAsync("""{"type":"smeter","value":-82.7}""");
+                if (reopen)
+                {
+                    string settings = await ReceiveAsync();
+                    await ReceiveAsync();
+                    await socket.SendAsync(new byte[] { 2, 83, 89, 78, 67, 0, 0, 0, 0, 0x11 }.AsMemory(), WebSocketMessageType.Binary, true, token);
+                    check(settings.Contains("\"squelch_level\":-100,"), "The first command restores the saved squelch.");
+                    return;
+                }
                 check((await ReceiveAsync()).Contains("\"mod\":\"wfm\"", StringComparison.Ordinal) &&
                     (await ReceiveAsync()).Contains("\"action\":\"start\"", StringComparison.Ordinal),
                     "OpenWebRX starts the active profile's audio without changing the SDR or its profile.");
@@ -534,6 +666,13 @@ internal static class FmdxChecks
                     standard.Contains("\"high_cut\":2700", StringComparison.Ordinal) &&
                     standard.Contains("\"squelch_level\":-100", StringComparison.Ordinal),
                     "Restoring the standard passband retains the applied squelch level.");
+                for (int i = 0; i < (longPause ? 75 : 1); i++)
+                {
+                    await Task.Delay(180, token);
+                    await SendAsync("""{"type":"smeter","value":0.000000000001}""");
+                }
+                for (int i = 0; i < 9; i++)
+                    await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
                 using var drm = System.Text.Json.JsonDocument.Parse(await ReceiveAsync());
                 var tuning = drm.RootElement.GetProperty("params");
                 check(tuning.GetProperty("mod").GetString() == "drm" &&
@@ -543,6 +682,14 @@ internal static class FmdxChecks
                     tuning.GetProperty("squelch_level").GetInt32() == -150 &&
                     !tuning.GetProperty("secondary_mod").GetBoolean(),
                     "DRM uses the receiver's audio decoder with the full passband and open squelch.");
+                using var change = System.Text.Json.JsonDocument.Parse(await ReceiveAsync());
+                check(change.RootElement.GetProperty("type").GetString() == "selectprofile" &&
+                    change.RootElement.GetProperty("params").GetProperty("profile").GetString() == "rx|air",
+                    "Only the explicit selection sends a shared profile change");
+                await SendAsync("""{"type":"config","value":{"sdr_id":"rx","profile_id":"air","center_freq":123000000,"samp_rate":2000000,"start_mod":"am","start_offset_freq":450000}}""");
+                await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
+                check((await ReceiveAsync()).Contains("\"offset_freq\":450000"), "Set the new profile's private dial");
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", token);
 
                 async Task<string> ReceiveAsync() => Encoding.UTF8.GetString(command, 0,
                     (await socket.ReceiveAsync(command.AsMemory(), token)).Count);
@@ -584,6 +731,12 @@ internal static class FmdxChecks
         FmdxReceiver fm = new("Test FM", "Lincoln", "GB", "United Kingdom", new Uri("https://fm.example.org/"));
         var web = new FmdxReceiver("Test OpenWebRX", "", "", "", new Uri("https://web.example.org/"), OpenWebRx: true);
         FmdxReceiver[] combined = [fm, kiwi, web];
+        check(new FmReceiverView(null, null, default, HideShared: true).MatchesLocation(combined, "").SequenceEqual([kiwi]),
+            "Hide shared dials and shared OpenWebRX profiles without hiding private SDR sessions");
+        var advertised = ReceiverCatalogue.OpenWebReceivers;
+        check(new FmReceiverView("GB", null, default, Band: "PMR446").MatchesLocation(advertised, "airband").Any() &&
+            new FmReceiverView(null, null, default, Band: "GMRS").MatchesLocation(advertised, "").All(row => row.Country == "US"),
+            "Band, country and receiver search intersect");
         check(FmReceiverView.Providers(combined).SequenceEqual(new[] { "FM-DX", "KiwiSDR", OpenWebRxPage.Provider }) &&
             new FmReceiverView(null, null, FmReceiverOrder.Name, OpenWebRxPage.Provider)
                 .Apply(combined, "", _ => FmdxGuestAccess.Allowed).SequenceEqual(new[] { web }) &&

@@ -80,6 +80,7 @@ internal sealed partial class ResultDialog : AppearanceForm
                 "Open episodes" => "Enter. Show episodes of the selected podcast.",
                 "Play receiver" => "Enter. Play the selected receiver.",
                 "Tune" => "Enter. Send the frequency and keep tuning.",
+                "Change band" => "Enter. Switch to this profile for everyone using the tuner.",
                 "Find" => "Enter. Find matching text in the results.",
                 "Apply" when title == "Receiver listening options" => "Enter. Send the squelch and any selected decoder settings.",
                 "Apply" when title == "Filter and Sort Receivers" => "Enter. Apply the receiver filters and sort order.",
@@ -165,6 +166,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         return dialog;
     }
 
+    internal Station[]? ReceiverQueue { get; private set; }
+
     internal static ResultDialog FmReceiverPicker(FmdxReceiver[] receivers, Action openManual,
         Action<ResultDialog, FmdxReceiver, Action<string>> play,
         Func<ResultDialog, FmdxReceiver, Action<string>, Task> tune,
@@ -173,7 +176,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         Func<IEnumerable<FmdxReceiver>, CancellationToken, Task<int>>? probe = null,
         Func<Uri?>? playing = null, FmPickerState? initial = null, Action<FmPickerState>? remember = null,
         Action<FmdxReceiver, Action<string>>? saveFavourite = null, string directoryStatus = "",
-        Action<ResultDialog, FmdxReceiver, Action<string>>? openWebsite = null)
+        Action<ResultDialog, FmdxReceiver, Action<string>>? openWebsite = null,
+        Predicate<FmdxReceiver>? isFavourite = null)
     {
         var filter = new TextBox { AccessibleName = "Filter radio receivers", MaxLength = 120, Text = initial?.Query ?? "" };
         filter.Enter += (_, _) => filter.SelectAll();
@@ -210,23 +214,34 @@ internal sealed partial class ResultDialog : AppearanceForm
         var cancel = (Button)dialog.CancelButton!;
         var random = new Button { Text = "Play ran&dom", AutoSize = true, TabIndex = 1 };
         var options = new Button { Text = "Filter and s&ort receivers…", AutoSize = true, TabIndex = 3 };
-        cancel.TabIndex = 2;
+        cancel.TabIndex = 6;
         actions.Controls.Add(random);
-        actions.Controls.SetChildIndex(random, actions.Controls.GetChildIndex(cancel));
         actions.Controls.Add(options);
         dialog.fields = [.. dialog.fields,
             (random, "Alt+D. Play a random receiver from the filtered list."),
             (options, "Alt+O. Filter by network, country or guest tuning access and choose the sort order.")];
         if (saveFavourite != null)
         {
-            var favourite = new Button { Text = "Add to Fa&vourites", AutoSize = true, TabIndex = 4 };
-            void SaveSelected() { if (list.SelectedItem is FmdxReceiver selected) saveFavourite(selected, Report); }
+            var favourite = new ShortcutButton { ShortcutText = "Ctrl+D", AutoSize = true, TabIndex = 4 };
+            void UpdateFavourite()
+            {
+                var selected = list.SelectedItem as FmdxReceiver;
+                favourite.Enabled = selected != null;
+                favourite.Text = selected != null && isFavourite?.Invoke(selected) == true
+                    ? "Remove from Favour&ites" : "Add to Favour&ites";
+            }
+            void SaveSelected()
+            {
+                if (list.SelectedItem is not FmdxReceiver selected) return;
+                saveFavourite(selected, Report);
+                UpdateFavourite();
+            }
             favourite.Click += (_, _) => SaveSelected();
-            list.SelectedIndexChanged += (_, _) => favourite.Enabled = list.SelectedIndex >= 0;
-            favourite.Enabled = list.SelectedIndex >= 0;
+            list.SelectedIndexChanged += (_, _) => UpdateFavourite();
+            UpdateFavourite();
             dialog.favouriteAction = SaveSelected;
             actions.Controls.Add(favourite);
-            dialog.fields = [.. dialog.fields, (favourite, "Ctrl+D or Alt+V. Save the selected receiver in Favourites.")];
+            dialog.fields = [.. dialog.fields, (favourite, "Ctrl+D. Add or remove the selected receiver in Favourites.")];
         }
         if (openWebsite != null)
         {
@@ -241,6 +256,7 @@ internal sealed partial class ResultDialog : AppearanceForm
                 "Alt+Enter. Open the selected receiver in your browser.")];
             actions.Controls.Add(website);
         }
+        actions.Controls.SetChildIndex(cancel, actions.Controls.Count - 1);
         var view = initial?.View ?? default;
         FmdxReceiver[] matches = [];
         guestAccess ??= _ => FmdxGuestAccess.Unknown;
@@ -255,7 +271,22 @@ internal sealed partial class ResultDialog : AppearanceForm
             dialog.primary.Enabled = !tuning && selected != null;
             if (website != null) website.Enabled = selected != null;
         }
-        refreshTuning = UpdateTuneButton;
+        var shownPlaying = playing?.Invoke();
+        refreshTuning = () =>
+        {
+            var current = playing?.Invoke();
+            if (shownPlaying != current)
+            {
+                shownPlaying = current;
+                int index = FmPickerState.Selection(matches, current);
+                if (index >= 0 && index != list.SelectedIndex)
+                {
+                    list.SelectedIndex = index;
+                    if (dialog.ContainsFocus) list.Focus();
+                }
+            }
+            UpdateTuneButton();
+        };
         async Task TuneSelected()
         {
             if (tuning || list.SelectedItem is not FmdxReceiver selected || !canTune(selected)) return;
@@ -279,6 +310,7 @@ internal sealed partial class ResultDialog : AppearanceForm
             {
                 list.Items.Clear();
                 list.Items.AddRange(matches);
+                dialog.ReceiverQueue = matches.Select(match => match.ToStation()).ToArray();
                 if (matches.Length > 0)
                     list.SelectedIndex = Math.Max(0, index);
             }
@@ -345,6 +377,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         }
         FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
         var provider = Choice("Receiver type", ["All types", .. providers], Array.IndexOf(providers, view.Provider) + 1);
+        var bands = Choice("Band", FmReceiverView.Bands, Math.Max(0, Array.IndexOf(FmReceiverView.Bands, view.Band)));
+        var hideShared = new CheckBox { Text = "&Hide shared tuners", AutoSize = true, Checked = view.HideShared };
         var country = Choice("Country", ["All countries", .. countries.Select(item => item.Name)],
             Array.FindIndex(countries, item => item.Code == view.Country) + 1);
         var access = Choice("Guest tuning", ["Any", "Tuning allowed", "Tuning unavailable", "Tuning not verified"],
@@ -364,6 +398,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         };
         var dialog = new ResultDialog("Filter and Sort Receivers", "Apply", openManual, 400,
             ("Receiver t&ype:", provider, "Shows all receivers or only the selected receiver platform."),
+            ("&Band:", bands, "Filters by advertised coverage. A different profile may be active."),
+            ("", hideShared, "Hide FM-DX and OpenWebRX, where changing the tuning or profile can affect others."),
             ("&Country:", country, "Limits receivers to the selected country."),
             ("&Guest tuning:", access, "Filters by the last tuning access check."),
             ("&Sort order:", sort, "Changes the order of the receiver list."),
@@ -372,7 +408,8 @@ internal sealed partial class ResultDialog : AppearanceForm
             ("Status:", status, "Shows the number of receivers checked."));
         FmReceiverView Read() => new(country.SelectedIndex == 0 ? null : countries[country.SelectedIndex - 1].Code,
             accessValues[access.SelectedIndex], (FmReceiverOrder)sort.SelectedIndex,
-            provider.SelectedIndex == 0 ? null : providers[provider.SelectedIndex - 1]);
+            provider.SelectedIndex == 0 ? null : providers[provider.SelectedIndex - 1],
+            hideShared.Checked, bands.SelectedIndex <= 0 ? null : FmReceiverView.Bands[bands.SelectedIndex]);
         read = Read;
         var lifetime = new CancellationTokenSource();
         dialog.FormClosed += (_, _) => lifetime.Cancel();
@@ -397,7 +434,8 @@ internal sealed partial class ResultDialog : AppearanceForm
         KiwiMode kiwiMode = KiwiMode.AM, Func<decimal, KiwiMode, Task<(string Message, bool Confirmed)>>? applyKiwiMode = null,
         KiwiBand? sessionBand = null, IReadOnlyList<KiwiMode>? supportedModes = null,
         Func<string?>? readSignal = null, Action<Form>? openListeningOptions = null,
-        Func<decimal, KiwiMode, decimal>? automaticStep = null)
+        Func<decimal, KiwiMode, decimal>? automaticStep = null, OpenWebRxAudio? webSession = null,
+        CancellationToken session = default)
     {
         var kiwi = sessionBand ?? receiver.Kiwi;
         var modes = (supportedModes ?? KiwiAudio.Modes).ToArray();
@@ -464,6 +502,14 @@ internal sealed partial class ResultDialog : AppearanceForm
             mono.Dispose();
             audioFeedback.Dispose();
         }
+        var applyingListing = false;
+        Button? directory = null;
+        if (kiwi != null && mode != null)
+        {
+            directory = new Button { Text = "Frequency di&rectory…", AutoSize = true };
+            rows.Add(("Frequencies:", directory, "Alt+R. Browse schedules and tune by frequency and mode."));
+            feedback.Text += FrequencyDirectory.Identify(current);
+        }
         if (openListeningOptions != null)
         {
             var more = new Button { Text = "&More tuning options…", AutoSize = true };
@@ -475,14 +521,6 @@ internal sealed partial class ResultDialog : AppearanceForm
         {
             signal = new TextBox { AccessibleName = "Signal strength", ReadOnly = true };
             rows.Add(("Si&gnal strength:", signal, "Read the latest signal level. It stays steady while you review it."));
-        }
-        var applyingListing = false;
-        Button? directory = null;
-        if (kiwi != null && mode != null)
-        {
-            directory = new Button { Text = "Frequency di&rectory…", AutoSize = true };
-            rows.Add(("Frequencies:", directory, "Alt+R. Browse schedules and tune by frequency and mode."));
-            feedback.Text += FrequencyDirectory.Identify(current);
         }
         rows.Add(("Stat&us:", feedback, "Alt+U. Read the frequency, station name and tuning response."));
         rows.Add((kiwi == null ? "Shared receiver:" : "Tuning range:", notice, sharedWarning));
@@ -666,7 +704,25 @@ internal sealed partial class ResultDialog : AppearanceForm
                     await TuneAsync(row.Dial, announceSuccess: false);
                     return feedback.Text;
                 }, openManual, country: FrequencyDirectory.ReceiverCountry(receiver.CountryName, receiver.Country, receiver.City),
-                    dial: displayedFrequency, mode: modes[mode.SelectedIndex].ToString());
+                    dial: displayedFrequency, mode: modes[mode.SelectedIndex].ToString(), web: webSession, session: session,
+                    bandChanged: web =>
+                    {
+                        applyingListing = true;
+                        kiwi = web.Band;
+                        frequency.Minimum = kiwi.Minimum;
+                        frequency.Maximum = kiwi.Maximum;
+                        modes = web.SupportedModes.ToArray();
+                        mode.Items.Clear();
+                        mode.Items.AddRange(modes.Select(value => value.ToString()).ToArray());
+                        mode.SelectedIndex = Math.Max(0, Array.IndexOf(modes, web.Mode));
+                        frequency.Value = displayedFrequency = web.Frequency;
+                        frequency.Increment = frequency.ReadIncrement(frequency.Value);
+                        renderedText = frequency.Text;
+                        notice.Text = $"Your listening range is {kiwi}.";
+                        feedback.Text = $"Frequency: {displayedFrequency} MHz.";
+                        applyingListing = false;
+                        Update();
+                    });
                 browser.ShowDialog(dialog);
                 if (dialog.DialogResult == DialogResult.None) frequency.Focus();
             };
@@ -746,6 +802,7 @@ internal sealed partial class ResultDialog : AppearanceForm
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (MainForm.ReceiverShortcut(this, keyData)) return true;
         if (keyData == Keys.F3 && searchField is { } filter)
         {
             filter.Focus();

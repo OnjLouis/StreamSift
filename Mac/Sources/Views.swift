@@ -50,10 +50,22 @@ class KeyboardWindow: NSWindow {
     var cancel: (() -> Bool)?
     var findResult: ((Bool) -> Bool)?
     var refresh: (() -> Void)?
+    var focusDetails: (() -> Void)?
+    var playerKey: ((Int, NSEvent.ModifierFlags) -> Bool)?
     var keyOrder: (() -> [NSView])?
 
     // A menu key equivalent can arrive before sendEvent, especially in sheets.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .command,
+           event.charactersIgnoringModifiers == "3", let focusDetails, attachedSheet == nil {
+            focusDetails()
+            return true
+        }
+        if event.modifierFlags.intersection([.control, .option, .shift, .command]) == .command,
+           event.charactersIgnoringModifiers == "r", let refresh, sheetParent != nil {
+            if !event.isARepeat && attachedSheet == nil { refresh() }
+            return true
+        }
         if Int(event.keyCode) == kVK_F1,
            event.modifierFlags.intersection([.control, .option, .shift, .command]).isEmpty,
            let help {
@@ -68,7 +80,7 @@ class KeyboardWindow: NSWindow {
             guard let self, self.attachedSheet == nil, let control = self.helpControl,
                   let text = control.accessibilityHelp(), !text.isEmpty else { return }
             let title = control.accessibilityLabel() ?? (control as? NSButton)?.title ?? self.title
-            HelpPanel(title: title + " Help", text: text, manual: manual).present(on: self)
+            HelpPanel(title: title + " Help", text: text, manual: manual, isHelp: true).present(on: self)
         }
     }
 
@@ -87,6 +99,7 @@ class KeyboardWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown {
             let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+            if playerKey?(Int(event.keyCode), flags) == true { return }
             switch (Int(event.keyCode), flags) {
             case (kVK_F1, []): if let help { help(); return }
             case (kVK_F1, .shift): if let updates { updates(); return }
@@ -94,7 +107,11 @@ class KeyboardWindow: NSWindow {
             case (kVK_Delete, []): if goUp?() == true { return }
             case (kVK_Escape, []): if cancel?() == true { return }
             case (kVK_F3, []), (kVK_F3, .shift): if findResult?(flags == .shift) == true { return }
-            case (kVK_F5, []): if let refresh { refresh(); return }
+            case (kVK_F5, []):
+                if let refresh {
+                    if !event.isARepeat { refresh() }
+                    return
+                }
             case (kVK_Tab, []), (kVK_Tab, .shift):
                 if let controls = keyOrder?(), !controls.isEmpty {
                     let reverse = flags == .shift
@@ -169,6 +186,7 @@ enum FileResultColumn: String, CaseIterable {
     }
 
     static func reviewLine(for station: Station, named name: String) -> String {
+        if station.format == "Playlist" { return "Playlist: \(name)" }
         let size = Self.size.value(for: station, named: name)
         if station.isPodcastEpisode == true {
             let duration = Self.duration.value(for: station, named: name)
@@ -220,7 +238,7 @@ final class FavouritePlaylistTable: NSTableView {
         target = self
         doubleAction = #selector(enter)
         setAccessibilityLabel("Folders")
-        setAccessibilityHelp("Command+B focuses folders. Return opens a folder and Delete goes up one level.")
+        setAccessibilityHelp("Command+Shift+B focuses folders. Return opens a folder and Delete goes up one level.")
     }
     @objc private func enter() { if entries.indices.contains(selectedRow) { open?(selectedRow) } }
     override func keyDown(with event: NSEvent) {
@@ -338,14 +356,15 @@ final class StreamTable: NSTableView {
     private let manual: (() -> Void)?
     private var reviewHelpManual: (() -> Void)?
 
-    init(title: String, text: String, bodyLabel: String = "Help text", manual: (() -> Void)? = nil) {
+    init(title: String, text: String, bodyLabel: String = "Help text", manual: (() -> Void)? = nil, isHelp: Bool = false) {
         self.manual = manual
-        panel = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 205),
+        panel = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: isHelp ? 620 : 480, height: isHelp ? 320 : 205),
                                styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         body = readOnlyText(bodyLabel, hint: "Read or copy this text. Escape closes.")
         super.init()
         panel.title = title
-        body.string = text
+        body.string = isHelp ? ContextGuide.helpLines(text) : text
+        panel.initialFirstResponder = body
         let open = NSButton(title: "Open Manual", target: self, action: #selector(openManual))
         let close = NSButton(title: "Close", target: self, action: #selector(closePanel))
         open.setAccessibilityHelp("Open the full StreamSift manual.")
@@ -390,7 +409,7 @@ final class StreamTable: NSTableView {
         guard panel.isKeyWindow, let parent = panel.sheetParent, let manual = reviewHelpManual else { return }
         let reading = panel.firstResponder === body
         HelpPanel(title: reading ? "Review Text Help" : "Close Help",
-                  text: reading ? ContextGuide.reviewText : ContextGuide.reviewClose, manual: manual)
+                  text: reading ? ContextGuide.reviewText : ContextGuide.reviewClose, manual: manual, isHelp: true)
             .present(on: parent, over: panel)
     }
 
@@ -403,12 +422,24 @@ final class StreamTable: NSTableView {
     private let tabs = SettingsTabs()
     private let appearance = NSPopUpButton()
     private let sounds = NSButton(checkboxWithTitle: "Search sounds", target: nil, action: nil)
+    private let output = NSPopUpButton()
+    private let skipBack = NSPopUpButton()
+    private let skipForward = NSPopUpButton()
+    private let volume = NSSlider()
+    private let percent = NSTextField(labelWithString: "")
+    private var outputs = ReceiverDevice.outputs()
+    private let builtIn = NSPopUpButton()
+    private let resume = NSButton(checkboxWithTitle: "Resume playback when StreamSift starts", target: nil, action: nil)
+    private var keyMenus: [NSPopUpButton] = []
     private let closeToMenuBar = NSButton(checkboxWithTitle: "Keep running in the menu bar when closed", target: nil, action: nil)
     private let mediaPlayer = NSPopUpButton()
     private let choosePlayer = NSButton(title: "Choose Player...", target: nil, action: nil)
     private var customPlayerPath: String?
     private let updates = NSButton(checkboxWithTitle: "Check for updates at startup", target: nil, action: nil)
     private let silentUpdates = NSButton(checkboxWithTitle: "Install updates silently", target: nil, action: nil)
+    private let recordingFormat = NSPopUpButton()
+    private let silence = NSPopUpButton()
+    private let recordingFolder = NSTextField()
     private let folder = NSTextField()
     private let current: Preferences
     private let changeFolder: (NSWindow, Bool, @escaping (URL) -> Void) -> Void
@@ -429,7 +460,7 @@ final class StreamTable: NSTableView {
         self.apply = apply
         self.changeFolder = changeFolder
         self.syncFavourites = syncFavourites
-        window = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 250),
+        window = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 415),
                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
         window.title = "StreamSift Settings"
@@ -443,6 +474,33 @@ final class StreamTable: NSTableView {
         appearance.selectItem(withTitle: current.appearance.title)
         label("Appearance", for: appearance, hint: "System follows your Mac's appearance. Light and Dark use that appearance in StreamSift.")
         sounds.state = current.sounds ? .on : .off
+        builtIn.addItems(withTitles: ["External player", "StreamSift for radio receivers only", "StreamSift for all audio"])
+        builtIn.selectItem(at: current.internalAudio ? 2 : current.builtInReceivers ? 1 : 0)
+        label("Playback", for: builtIn, hint: "Choose what plays in StreamSift. Command P opens Now Playing.")
+        resume.state = current.resumeAudio ? .on : .off
+        label("Resume playback when StreamSift starts", for: resume, hint: "Reconnect live or resume the last file if you quit during playback.")
+        if !outputs.contains(where: { $0.id == current.receiverDevice }) {
+            outputs.append(ReceiverDevice(id: current.receiverDevice, name: "Saved device (unavailable)"))
+        }
+        for device in outputs {
+            let name = output.itemTitles.contains(device.name) ? "\(device.name) (\(output.numberOfItems + 1))" : device.name
+            output.addItem(withTitle: name)
+        }
+        output.selectItem(at: outputs.firstIndex(where: { $0.id == current.receiverDevice }) ?? 0)
+        output.widthAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
+        output.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label("Playback output device", for: output, hint: "Choose a sound card for the built-in player.")
+        volume.minValue = 0
+        volume.maxValue = 100
+        volume.integerValue = current.receiverVolume
+        volume.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        volume.target = self
+        volume.action = #selector(volumeChanged)
+        volumeChanged()
+        label("Playback volume", for: volume, hint: "Command Up or Down during playback. Recordings keep their original level.")
+        builtIn.target = self
+        builtIn.action = #selector(playerChanged)
+        playerChanged()
         closeToMenuBar.state = current.closeToMenuBar ? .on : .off
         label("Keep running in the menu bar when closed", for: closeToMenuBar,
               hint: "Command+W keeps playback running in the menu bar. Command+Q quits.")
@@ -485,10 +543,45 @@ final class StreamTable: NSTableView {
         appearanceLabel.setAccessibilityServesAsTitleForUIElements([appearance])
         let appearanceRow = NSStackView(views: [appearanceLabel, appearance])
         appearanceRow.alignment = .centerY
-        let general = NSStackView(views: [sounds, playerRow, appearanceRow, closeToMenuBar])
+        let outputRow = NSStackView(views: [NSTextField(labelWithString: "Output device:"), output])
+        let volumeRow = NSStackView(views: [NSTextField(labelWithString: "Playback volume:"), volume, percent])
+        let playbackRow = NSStackView(views: [NSTextField(labelWithString: "Playback:"), builtIn])
+        for (menu, name, value) in [(skipBack, "Skip back", current.skipBack), (skipForward, "Skip forward", current.skipForward)] {
+            menu.addItems(withTitles: Preferences.skipIntervals.map { "\($0) seconds" })
+            menu.selectItem(at: Preferences.skipIntervals.firstIndex(of: value)!)
+            label(name, for: menu, hint: "Choose the skip interval for files and podcasts in Now Playing.")
+        }
+        let skips = NSStackView(views: [NSTextField(labelWithString: "Skip back:"), skipBack,
+                                        NSTextField(labelWithString: "Skip forward:"), skipForward])
+        let general = NSStackView(views: [sounds, playerRow, playbackRow, outputRow, volumeRow, resume, appearanceRow, closeToMenuBar, skips])
         general.orientation = .vertical
         general.alignment = .leading
         general.edgeInsets = NSEdgeInsets(top: 15, left: 15, bottom: 15, right: 15)
+        recordingFormat.addItems(withTitles: Preferences.recordingFormats)
+        recordingFormat.selectItem(withTitle: current.recordingFormat)
+        label("Recording format", for: recordingFormat, hint: "WAV and FLAC keep the original quality. MP3 and Opus save space.")
+        recordingFolder.stringValue = current.recordingFolder ?? Preferences.defaultFolder.path
+        recordingFolder.isEditable = false
+        recordingFolder.isSelectable = true
+        recordingFolder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label("Recording folder", for: recordingFolder, hint: "Where new recordings are saved, independently of playlists and favourites.")
+        let chooseRecording = NSButton(title: "Choose Recording Folder...", target: self, action: #selector(browseRecording))
+        let resetRecording = NSButton(title: "Use Default Recording Folder", target: self, action: #selector(defaultRecording))
+        label("Choose Recording Folder", for: chooseRecording, hint: "Choose a folder for new recordings.")
+        label("Use Default Recording Folder", for: resetRecording, hint: "Save new recordings in the StreamSift folder inside Music.")
+        let recordingRow = NSStackView(views: [NSTextField(labelWithString: "Folder:"), recordingFolder])
+        let formatRow = NSStackView(views: [NSTextField(labelWithString: "Format:"), recordingFormat])
+        let note = NSTextField(wrappingLabelWithString: "Changes apply to your next recording. WAV works on its own. FLAC, MP3 and Opus need FFmpeg.")
+        silence.addItems(withTitles: Preferences.silenceLevels.map { $0 == 0 ? "Off" : "\($0) dBFS" })
+        silence.selectItem(at: Preferences.silenceLevels.firstIndex(of: current.skipSilenceDb) ?? 0)
+        label("Skip silence", for: silence, hint: "Off records continuously. Try minus 60 dBFS with squelch. A level closer to zero cuts more sound, including quiet speech. Playback volume has no effect.")
+        let silenceRow = NSStackView(views: [NSTextField(labelWithString: "Skip silence:"), silence])
+        let recording = NSStackView(views: [formatRow, recordingRow, chooseRecording, resetRecording, silenceRow, note])
+        recording.orientation = .vertical
+        recording.alignment = .leading
+        recording.edgeInsets = general.edgeInsets
+        recordingRow.widthAnchor.constraint(equalTo: recording.widthAnchor, constant: -30).isActive = true
+        note.widthAnchor.constraint(equalTo: recordingRow.widthAnchor).isActive = true
         let playlists = NSStackView(views: [row, browse, reset, sync])
         playlists.orientation = .vertical
         playlists.alignment = .leading
@@ -499,7 +592,19 @@ final class StreamTable: NSTableView {
         updateStack.orientation = .vertical
         updateStack.alignment = .leading
         updateStack.edgeInsets = general.edgeInsets
-        for (name, content) in [("General", general), ("Playlists and Favourites", playlists), ("Updates", updateStack)] {
+        let hotkeys = NSStackView()
+        hotkeys.orientation = .vertical
+        hotkeys.alignment = .leading
+        hotkeys.edgeInsets = general.edgeInsets
+        for (index, name) in PlaybackKeys.names.enumerated() {
+            let button = NSPopUpButton()
+            button.addItems(withTitles: PlaybackKeys.choices)
+            if current.playerHotkeys.indices.contains(index) { button.selectItem(withTitle: current.playerHotkeys[index]) }
+            label(name, for: button, hint: "Choose a global hotkey that works while StreamSift is in the background.")
+            keyMenus.append(button)
+            hotkeys.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: name), button]))
+        }
+        for (name, content) in [("General", general), ("Playlists and Favourites", playlists), ("Recording", recording), ("Updates", updateStack), ("Global hotkeys", hotkeys)] {
             let tab = NSTabViewItem(identifier: name)
             tab.label = name
             tab.view = content
@@ -518,15 +623,21 @@ final class StreamTable: NSTableView {
         content.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
         tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -28).isActive = true
         window.contentView = content
-        window.keyOrder = { [weak self, weak browse, weak reset, weak sync, weak ok, weak cancel] in
+        window.keyOrder = { [weak self, weak browse, weak reset, weak sync, weak chooseRecording, weak resetRecording, weak ok, weak cancel] in
             guard let self, let ok, let cancel else { return [] }
             switch tabs.selectedTabViewItem?.identifier as? String {
+            case "Recording":
+                let controls: [NSView?] = [tabs, recordingFormat, chooseRecording, resetRecording, silence, cancel, ok]
+                return controls.compactMap { $0 }
+            case "Global hotkeys": return [tabs] + keyMenus.map { $0 as NSView } + [cancel, ok]
             case "Updates": return [tabs, updates] + (silentUpdates.isEnabled ? [silentUpdates] : []) + [cancel, ok]
             case "Playlists and Favourites":
                 let controls: [NSView?] = [tabs, browse, reset, sync, cancel, ok]
                 return controls.compactMap { $0 }
             default:
-                return [tabs, sounds, mediaPlayer, choosePlayer, appearance, closeToMenuBar, cancel, ok]
+                var order: [NSView] = [tabs, sounds, mediaPlayer, choosePlayer, builtIn]
+                if output.isEnabled { order += [output, volume, resume] }
+                return order + [appearance, closeToMenuBar, skipBack, skipForward, cancel, ok]
             }
         }
         window.initialFirstResponder = tabs
@@ -534,6 +645,13 @@ final class StreamTable: NSTableView {
     }
 
     @objc private func dismiss() { window.performClose(nil) }
+    @objc private func volumeChanged() { percent.stringValue = "\(volume.integerValue)%" }
+    @objc private func playerChanged() {
+        output.isEnabled = builtIn.indexOfSelectedItem > 0
+        resume.isEnabled = output.isEnabled
+        volume.isEnabled = output.isEnabled
+    }
+
     private func playerLabel(_ choice: MediaPlayerChoice) -> String {
         guard choice == .custom, let customPlayerPath else { return choice.title }
         return "Custom (\(choice.displayName(customPath: customPlayerPath)))"
@@ -564,6 +682,22 @@ final class StreamTable: NSTableView {
         }
     }
 
+    @objc private func browseRecording() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Recording Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: recordingFolder.stringValue, isDirectory: true)
+        panel.beginSheetModal(for: window) { [weak self] result in
+            if result == .OK, let url = panel.url { self?.recordingFolder.stringValue = url.path }
+        }
+    }
+
+    @objc private func defaultRecording() {
+        recordingFolder.stringValue = Preferences.defaultFolder.path
+    }
+
     @objc private func browseFolder() {
         changeFolder(window, false) { [weak self] in self?.folder.stringValue = $0.path }
     }
@@ -583,6 +717,17 @@ final class StreamTable: NSTableView {
         var chosen = current
         chosen.appearance = AppearanceChoice(rawValue: appearance.selectedItem?.representedObject as? String ?? "") ?? .system
         chosen.sounds = sounds.state == .on
+        chosen.skipSilenceDb = Preferences.silenceLevels[silence.indexOfSelectedItem]
+        chosen.recordingFormat = Preferences.recordingFormats[recordingFormat.indexOfSelectedItem]
+        chosen.recordingFolder = recordingFolder.stringValue == Preferences.defaultFolder.path ? nil : recordingFolder.stringValue
+        chosen.skipBack = Preferences.skipIntervals[skipBack.indexOfSelectedItem]
+        chosen.skipForward = Preferences.skipIntervals[skipForward.indexOfSelectedItem]
+        chosen.receiverVolume = volume.integerValue
+        chosen.receiverDevice = outputs[output.indexOfSelectedItem].id
+        chosen.builtInReceivers = builtIn.indexOfSelectedItem > 0
+        chosen.internalAudio = builtIn.indexOfSelectedItem == 2
+        chosen.resumeAudio = resume.state == .on
+        chosen.playerHotkeys = keyMenus.map { $0.titleOfSelectedItem ?? PlaybackKeys.choices[0] }
         chosen.closeToMenuBar = closeToMenuBar.state == .on
         chosen.startupUpdates = updates.state == .on
         chosen.installUpdatesSilently = silentUpdates.state == .on
@@ -597,6 +742,6 @@ final class StreamTable: NSTableView {
         let focused = window.helpControl
         let contents = focused?.accessibilityHelp().flatMap { $0.isEmpty ? nil : $0 } ??
             "Set up search options, playback, the playlist folder and update checks."
-        HelpPanel(title: focused?.accessibilityLabel() ?? "Settings Help", text: contents, manual: manual).present(on: window)
+        HelpPanel(title: focused?.accessibilityLabel() ?? "Settings Help", text: contents, manual: manual, isHelp: true).present(on: window)
     }
 }
