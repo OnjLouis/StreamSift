@@ -55,7 +55,7 @@ public sealed partial class MainActivity
             content.AddView(controls);
             empty = owner.Text("No favourites");
             content.AddView(empty);
-            list = new ListView(owner) { ContentDescription = "Favourites", ItemsCanFocus = true };
+            list = new ListView(owner) { FastScrollEnabled = true, ContentDescription = "Favourites", ItemsCanFocus = true };
             adapter = new FavouriteAdapter(this);
             list.Adapter = adapter;
             refresh = new SwipeRefreshLayout(owner);

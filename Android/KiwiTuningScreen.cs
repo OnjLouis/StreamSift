@@ -30,7 +30,7 @@ public sealed partial class MainActivity
         filter.SetSingleLine(true);
         var options = Button("Filter and sort", () => { });
         var summary = Text("");
-        var list = new ListView(this);
+        var list = new ListView(this) { FastScrollEnabled = true, VerticalScrollBarEnabled = true };
         body.AddView(filter);
         var band = Button("Change band", () => { });
         band.TooltipText = OpenWebRxSessionControls.ProfileWarning;
@@ -188,7 +188,7 @@ public sealed partial class MainActivity
             info.AddView(Text("Tap a line to copy"));
             var detailsList = new ListView(this)
             {
-                Adapter = new FrequencyRows(this, global::Android.Resource.Layout.SimpleListItem1, lines)
+                FastScrollEnabled = true, Adapter = new FrequencyRows(this, global::Android.Resource.Layout.SimpleListItem1, lines)
             };
             detailsList.ItemClick += (_, tap) =>
             {

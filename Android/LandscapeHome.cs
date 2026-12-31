@@ -85,9 +85,9 @@ public sealed partial class MainActivity
         upFolder.Visibility = parent ? ViewStates.Visible : ViewStates.Gone;
         upFolder.Enabled = search == null;
         SetFolderBack(parent && presentation != HomePresentation.LandscapeSpectrum);
-        filter.Visibility = random.Visibility = parent && found.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
+        filter.Visibility = random.Visibility = folders.Count > 0 && found.Length == 0 ? ViewStates.Gone : ViewStates.Visible;
         resultActions.Visibility = presentation == HomePresentation.LandscapeSpectrum ||
-            (found.Length == 0 && podcastBrowse == null && !parent) ? ViewStates.Gone : ViewStates.Visible;
+            (found.Length == 0 && podcastBrowse == null && folders.Count == 0) ? ViewStates.Gone : ViewStates.Visible;
     }
 
     private void RefreshSpectrumCapture()

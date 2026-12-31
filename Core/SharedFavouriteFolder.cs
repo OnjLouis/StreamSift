@@ -25,7 +25,8 @@ public static class SharedFavouriteFolder
     public static SharedFavouriteResult Sync(string selectedFolder, SharedFavouriteGroup[] library,
         SharedFavouriteCheckpoint? previous, bool mergeConflicts = false)
     {
-        string folder = Path.Combine(selectedFolder, FolderName);
+        bool direct = FolderName.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(selectedFolder)), StringComparison.OrdinalIgnoreCase);
+        string folder = direct ? selectedFolder : Path.Combine(selectedFolder, FolderName);
         if (!Directory.Exists(selectedFolder)) throw new DirectoryNotFoundException("The shared folder is unavailable.");
         return Sync(Directory.Exists(folder)
                 ? Directory.EnumerateFiles(folder, "*.json").Select(path =>

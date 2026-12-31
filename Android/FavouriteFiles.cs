@@ -286,8 +286,13 @@ public sealed partial class MainActivity
             var result = await Task.Run(() =>
             {
                 var tree = FilesPreferences.OpenTree(location);
-                var folder = tree.Folder(SharedFavouriteFolder.FolderName);
-                var files = tree.Children(folder).Where(file => !file.IsFolder)
+                var folder = tree.SharedRoot(out bool direct);
+                var contents = tree.Children(folder);
+                if (direct && previous != null && contents.FirstOrDefault(f => f.IsFolder &&
+                    f.Name == SharedFavouriteFolder.FolderName) is { } nested &&
+                    tree.Children(nested.Id).Any(f => f.Name == previous.Revision.ToString("N") + ".json"))
+                    previous = null;
+                var files = contents.Where(file => !file.IsFolder)
                     .Select(file => (file.Name, (Func<Stream>)(() => tree.Open(file))));
                 return SharedFavouriteFolder.Sync(files, (name, bytes) => tree.Write(folder, name, bytes), local, previous, merge);
             });

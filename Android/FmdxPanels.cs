@@ -152,7 +152,7 @@ public sealed partial class MainActivity
         var filter = new EditText(this) { Hint = "Name, location or type", ContentDescription = "Filter radio receivers" };
         filter.SetSingleLine(true);
         var state = Text("Loading public radio receivers…");
-        var list = new ListView(this);
+        var list = new ListView(this) { FastScrollEnabled = true, VerticalScrollBarEnabled = true };
         var options = ToolbarButton(Resource.Drawable.fm_filter, "Filter and Sort Receivers", () => { });
         var random = ToolbarButton(Resource.Drawable.fm_shuffle, "Play Random", () => { });
         var now = ToolbarButton(Resource.Drawable.fm_playing, "Now Playing", () => { });
@@ -397,7 +397,7 @@ public sealed partial class MainActivity
         var filter = new EditText(this) { Hint = "Filter countries" };
         filter.SetSingleLine(true);
         var all = Button("All countries", () => { });
-        var list = new ListView(this);
+        var list = new ListView(this) { FastScrollEnabled = true, VerticalScrollBarEnabled = true };
         body.AddView(filter);
         body.AddView(all);
         body.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1));

@@ -11,6 +11,16 @@ internal sealed class FavouriteDocumentTree(ContentResolver resolver, AndroidUri
     private string RootId => DocumentsContract.GetTreeDocumentId(tree)!;
     private AndroidUri Address(string id) => DocumentsContract.BuildDocumentUriUsingTree(tree, id)!;
 
+    internal string SharedRoot(out bool direct)
+    {
+        using var root = Address(RootId);
+        using var cursor = resolver.Query(root, ["_display_name"], null, null, null);
+        if (cursor == null || !cursor.MoveToFirst() || string.IsNullOrEmpty(cursor.GetString(0)))
+            throw new IOException("The selected folder name is unavailable. Check your files provider and try again.");
+        direct = SharedFavouriteFolder.FolderName.Equals(cursor.GetString(0), StringComparison.OrdinalIgnoreCase);
+        return direct ? RootId : Folder(SharedFavouriteFolder.FolderName);
+    }
+
     internal Entry[] Children(string? parent = null)
     {
         using var address = DocumentsContract.BuildChildDocumentsUriUsingTree(tree, parent ?? RootId);

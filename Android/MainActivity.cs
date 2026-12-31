@@ -296,7 +296,7 @@ public sealed partial class MainActivity : Activity
         browseFolders = new ScrollView(this);
         browseFolders.Visibility = ViewStates.Gone;
         resultColumn.AddView(browseFolders);
-        list = new ListView(this) { ContentDescription = "Results", ItemsCanFocus = true };
+        list = new ListView(this) { FastScrollEnabled = true, ContentDescription = "Results", ItemsCanFocus = true };
         list.ScrollStateChanged += (_, args) =>
         {
             if (!TouchExploration && args.ScrollState == ScrollState.Idle)

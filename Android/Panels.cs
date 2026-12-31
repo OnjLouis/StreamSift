@@ -248,7 +248,7 @@ public sealed partial class MainActivity
             Container.AddView(actions);
             empty = owner.Text(description);
             Container.AddView(empty);
-            Rows = new ListView(owner);
+            Rows = new ListView(owner) { FastScrollEnabled = true, VerticalScrollBarEnabled = true };
             Container.AddView(Rows, new LinearLayout.LayoutParams(LayoutParams.MatchParent, 0, 1));
         }
 
