@@ -114,6 +114,27 @@ internal static class PodcastFeed
             ? new string(characters) : null;
     }
 
+    private static bool PublicImageOptions(string query)
+    {
+        if (query.Length == 0) return true;
+        foreach (var part in query[1..].Split('&'))
+        {
+            var field = part.Split('=', 2);
+            if (field.Length != 2) return false;
+            var value = field[1].ToLowerInvariant();
+            if (field[0].ToLowerInvariant() switch
+            {
+                "w" or "h" or "width" or "height" or "s" or "c" or "q" or "quality" or "size" or "v"
+                    => value.Length is > 0 and <= 10 && value.All(char.IsAsciiDigit),
+                "f" or "format" or "fm" => value is "jpg" or "jpeg" or "png" or "webp" or "auto",
+                "fit" => value is "crop" or "cover" or "contain" or "scale" or "fill",
+                _ => false
+            }) continue;
+            return false;
+        }
+        return true;
+    }
+
     private static Uri? Artwork(XElement node, Uri feed)
     {
         var candidates = new[] { (string?)node.Element(ITunes + "image")?.Attribute("href"),
@@ -121,7 +142,7 @@ internal static class PodcastFeed
             node.Element(Atom + "icon")?.Value };
         foreach (var value in candidates)
             if (!string.IsNullOrWhiteSpace(value) && PublicNetwork.TryUrl(value.Trim(), feed, out var url) &&
-                url.Scheme == Uri.UriSchemeHttps && url.Query.Length == 0 && url.AbsoluteUri.Length <= 2048)
+                url.Scheme == Uri.UriSchemeHttps && url.AbsoluteUri.Length <= 2048 && PublicImageOptions(url.Query))
                 return url;
         return null;
     }

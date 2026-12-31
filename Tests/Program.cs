@@ -111,6 +111,17 @@ if (stationsToSave.Stations is not [{ IsHls: true, IsTrack: false }, { IsHls: tr
     throw new Exception("Stable public HLS, IP and parameterised radio links should round-trip without signed URLs or segments.");
 
 var coverFeed = new Uri("https://example.org/podcast/feed.xml");
+var scaledCover = PodcastFeed.Read("""
+    <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+    <image><url>show.jpg?s=800&amp;c=85&amp;f=jpg</url></image>
+    <item><itunes:image href="/episode.png?w=300&amp;h=300"/><enclosure url="one.mp3"/></item>
+    <item><itunes:image href="/private.jpg?token=secret"/><enclosure url="two.mp3"/></item>
+    </channel></rss>
+    """u8.ToArray(), coverFeed, coverFeed, CancellationToken.None);
+if (scaledCover?.Tracks.Select(row => row.PodcastArtwork?.AbsoluteUri).SequenceEqual(
+    ["https://example.org/episode.png?w=300&h=300", "https://example.org/podcast/show.jpg?s=800&c=85&f=jpg"]) != true)
+    throw new Exception("Keep public image options and fall back for signed covers.");
+
 var coverTest = PodcastFeed.Read("""
     <rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
     <image><url>show.jpg</url></image>
