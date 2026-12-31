@@ -25,6 +25,16 @@ internal static class SharedFavouritesChecks
             var savedList = SharedFavouriteFolder.Sync(Directory.CreateDirectory(Path.Combine(root, "lists")).FullName,
                 [new("", [bookmark!, bookmark!])], null);
             var exported = FavouritePlaylist.Parse(FavouritePlaylist.Export(savedList.Groups.Single().Stations));
+            var chosen = Path.Combine(root, "lists", "StreamSift Shared Favourites");
+            var fromChild = SharedFavouriteFolder.Sync(chosen + Path.DirectorySeparatorChar, [], null);
+            Check(fromChild.Checkpoint == savedList.Checkpoint && !Directory.Exists(Path.Combine(chosen, "StreamSift Shared Favourites")),
+                "Choosing the shared directory directly uses its history without nesting.");
+            var oldRoot = Directory.CreateDirectory(Path.Combine(root, "old")).FullName;
+            var stale = SharedFavouriteFolder.Sync(oldRoot, [new("", [first])], null);
+            Directory.Move(Path.Combine(oldRoot, "StreamSift Shared Favourites"), Path.Combine(chosen, "StreamSift Shared Favourites"));
+            var repaired = SharedFavouriteFolder.Sync(chosen, stale.Groups, stale.Checkpoint);
+            Check(repaired.Groups.Single().Stations.Length == 2 && repaired.Groups.Single().Stations.Any(FavouritePlaylist.IsPlaylist),
+                "Nested checkpoint recovers the saved playlist and preserves local additions.");
             Check(exported.Stations.Length == 1 && FavouritePlaylist.IsPlaylist(exported.Stations[0]) &&
                 exported.Stations[0].Url == address && !FavouritePlaylist.IsPlaylist(radio),
                 "One playlist favourite survives sync and export without reclassifying HLS.");

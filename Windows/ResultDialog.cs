@@ -168,6 +168,20 @@ internal sealed partial class ResultDialog : AppearanceForm
 
     internal Station[]? ReceiverQueue { get; private set; }
 
+    internal Button AddNowPlaying(Action open)
+    {
+        var actions = primary.Parent!;
+        var cancel = (Button)CancelButton!;
+        var player = new ShortcutButton { Text = "Now Playing…", ShortcutText = "Ctrl+P",
+            AutoSize = true, TabIndex = cancel.TabIndex };
+        cancel.TabIndex++;
+        player.Click += (_, _) => open();
+        actions.Controls.Add(player);
+        actions.Controls.SetChildIndex(cancel, actions.Controls.Count - 1);
+        fields = [.. fields, (player, "Ctrl+P. Open playback and recording controls.")];
+        return player;
+    }
+
     internal static ResultDialog FmReceiverPicker(FmdxReceiver[] receivers, Action openManual,
         Action<ResultDialog, FmdxReceiver, Action<string>> play,
         Func<ResultDialog, FmdxReceiver, Action<string>, Task> tune,
@@ -472,7 +486,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         var rows = new List<(string Label, Control Input, string Help)>
         {
             ("Frequency &step:", step, "Alt+S. Choose how far Up or Down tunes. Tab returns to the frequency."),
-            ("&Frequency (MHz):", frequency, "Alt+F. Up and Down tune immediately. Type MHz and press Enter. Shift+Tab moves to the step.")
+            ("&Frequency (MHz):", frequency, "Alt+F. Up or Down tunes one step. Page Up or Page Down tunes ten steps. Type MHz and press Enter. Shift+Tab moves to the step.")
         };
         ComboBox? mode = null;
         if (applyKiwiMode != null)
@@ -750,6 +764,7 @@ internal sealed partial class ResultDialog : AppearanceForm
 
     private sealed class FrequencySpinBox : SelectOnEntrySpinBox
     {
+        private const int PageSteps = 10;
         internal event Action<decimal>? Stepped;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal Func<decimal, decimal>? ReadIncrement { get; set; }
@@ -758,11 +773,20 @@ internal sealed partial class ResultDialog : AppearanceForm
 
         public override void DownButton() => Step(base.DownButton);
 
-        private void Step(Action change)
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData is not (Keys.PageUp or Keys.PageDown)) return base.ProcessCmdKey(ref msg, keyData);
+            Step(keyData == Keys.PageUp ? base.UpButton : base.DownButton, PageSteps);
+            return true;
+        }
+
+        private void Step(Action change, int steps = 1)
         {
             decimal previous = Value;
-            if (ReadIncrement != null) Increment = ReadIncrement(previous);
-            change();
+            decimal single = ReadIncrement?.Invoke(previous) ?? Increment;
+            Increment = single * steps;
+            try { change(); }
+            finally { Increment = single; }
             decimal current = Value;
             if (current != previous) Stepped?.Invoke(current);
         }

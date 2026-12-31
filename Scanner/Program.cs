@@ -116,9 +116,18 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                 try
                 {
                     string path = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(recordingFolder));
-                    var fields = recordingFormat.Split(':', 2);
-                    int threshold = fields.Length == 2 && int.TryParse(fields[1], out int level) ? level : 0;
-                    Console.WriteLine(recorder.ToggleRecording(path, fields[0], threshold).ReplaceLineEndings(" "));
+                    var fields = recordingFormat.Split(':', 3);
+                    int threshold = fields.Length >= 2 && int.TryParse(fields[1], out int level) ? level : 0;
+                    string result;
+                    if (fields.Length == 3)
+                    {
+                        string times = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(fields[2]));
+                        result = times.Split('|') is [var from, var until] &&
+                            RecordingWindow.TryCreate(from, until, DateTimeOffset.Now, out var plan)
+                            ? recorder.ScheduleRecording(plan, path, fields[0], threshold) : RecordingWindow.Invalid;
+                    }
+                    else result = recorder.ToggleRecording(path, fields[0], threshold);
+                    Console.WriteLine(result.ReplaceLineEndings(" "));
                 }
                 catch (FormatException) { Console.WriteLine("Invalid recording folder."); }
                 continue;
@@ -135,7 +144,7 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                     }
                 }
                 string title = monitor.Title ?? rds ?? "";
-                Console.WriteLine($"{monitor.Position}\t{(monitor.Recording ? 1 : 0)}\t{title.ReplaceLineEndings(" ")}");
+                Console.WriteLine($"{monitor.Position}\t{(monitor.Recording ? 1 : monitor.Scheduled ? 2 : 0)}\t{monitor.RecordingStatus}\t{title.ReplaceLineEndings(" ")}");
                 continue;
             }
             if (command == "playing")

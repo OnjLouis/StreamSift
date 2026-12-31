@@ -54,7 +54,7 @@ internal sealed partial class MainForm
             if ((key & Keys.KeyCode) is Keys.R or Keys.OemPeriod) main.ReceiverControl(key == (Keys.Control | Keys.OemPeriod));
             else
             {
-                int volume = Math.Clamp(main.preferences.ReceiverVolume + (key == (Keys.Control | Keys.Up) ? 5 : -5), 0, 100);
+                int volume = PlaybackVolume.Step(main.preferences.ReceiverVolume, key == (Keys.Control | Keys.Up));
                 if (volume == main.preferences.ReceiverVolume) return true;
                 main.SetPlaybackVolume(volume);
                 var message = $"Volume {volume}%";
@@ -94,7 +94,8 @@ internal sealed partial class MainForm
     private void RefreshRecording()
     {
         recordReceiver.Enabled = stopReceiver.Enabled = fmdxRelay is DirectReceiver { IsPlaying: true };
-        recordReceiver.Text = fmdxRelay is DirectReceiver { Recording: true } ? "Stop recording no&w" : "Record audio no&w";
+        recordReceiver.Text = fmdxRelay is DirectReceiver { Recording: true } ? "Stop recording no&w" :
+            fmdxRelay is DirectReceiver { Scheduled: true } ? "Cancel recording &window" : "Record audio no&w";
     }
 
     private enum RelayUpdate { Playing, Stopped, Failed }
@@ -172,9 +173,13 @@ internal sealed partial class MainForm
             () => fmdxRelay is { IsPlaying: true } ? playingReceiver?.Address : null,
             fmPickerState, state => fmPickerState = state, ToggleFmFavourite, directoryStatus, OpenReceiverWebsite,
             receiver => favourites.Contains(receiver.ToStation()));
+        var player = dialog.AddNowPlaying(() => OpenReceiverPlayer(dialog));
+        void RefreshPlayerButton() => player.Visible = InternalPlayer != null;
+        RefreshPlayerButton();
+        fmPlaybackChanged += RefreshPlayerButton;
         fmPlaybackChanged += refreshTuning;
         try { dialog.ShowDialog(this); }
-        finally { fmPlaybackChanged -= refreshTuning; }
+        finally { fmPlaybackChanged -= refreshTuning; fmPlaybackChanged -= RefreshPlayerButton; }
     }
 
     private void OpenReceiverWebsite(ResultDialog owner, FmdxReceiver receiver, Action<string> report)
@@ -343,6 +348,32 @@ internal sealed partial class MainForm
         dialog.Close();
     }
 
+    private ResultDialog? openTuner;
+
+    private void OpenReceiverPlayer(Form caller)
+    {
+        if (caller.Owner is PlayerWindow parent)
+        {
+            caller.Close();
+            parent.Activate();
+            return;
+        }
+        if (playerView != null && playerView.Owner != caller) playerView.Close();
+        if (playerView == null) ShowPlayer(caller);
+        else playerView.Activate();
+    }
+
+    private void ShowTuner(ResultDialog tuner, Form owner)
+    {
+        openTuner = tuner;
+        try
+        {
+            if (InternalPlayer != null) tuner.AddNowPlaying(() => OpenReceiverPlayer(tuner));
+            tuner.ShowDialog(owner);
+        }
+        finally { openTuner = null; }
+    }
+
     private async Task TuneFmReceiverAsync(Form owner, FmdxReceiver receiver, Action<string> report)
     {
         if (fmdxTune != null || closing || !CanTuneReceiver(receiver) || PlayingRelay(receiver) is not { } relay) return;
@@ -399,7 +430,7 @@ internal sealed partial class MainForm
                             if (controls?.ActiveProfile != profile) { reopen = true; optionsOwner.Close(); }
                         });
                     tuneDialog = sessionPicker;
-                    sessionPicker.ShowDialog(owner);
+                    ShowTuner(sessionPicker, owner);
                     if (!reopen) break;
                 }
                 request.Cancel();
@@ -468,7 +499,7 @@ internal sealed partial class MainForm
                 readSignal: state?.SignalLevel != null ? () => state?.SignalLevel is decimal level
                     ? $"{(level < 0 ? "minus " : "")}{Math.Abs(level):0.#} dBf" : null : null);
             tuneDialog = picker;
-            picker.ShowDialog(owner);
+            ShowTuner(picker, owner);
             request.Cancel();
         }
         catch (InvalidDataException error)

@@ -50,6 +50,10 @@ In **Now Playing**, use **Remove from Favourites** to remove a saved item. **Pla
 
 Choose **UberSDR** or **PhantomSDR** in the receiver type filter, or search the receiver list by name. Tune uses the receiver’s frequency range and available modes. UberSDR needs guest access and PhantomSDR needs its Kiwi bridge enabled. If a receiver is busy or unavailable, try another one.
 
+## Move through long lists
+
+Drag the scroll bar to move quickly through long results, radio receivers or frequency listings. With VoiceOver, find **Scroll position** and swipe up or down to move ten percentage points at a time. In Genres, use the alphabetical index to jump to a letter.
+
 ## Browse folders
 
 On public file indexes, shared Dropbox pages and public Google Drive folders, open a folder above the tracks. Choose **Up one level** beside Random to return, or use a two-finger scrub with VoiceOver on iPhone and iPad or Back on Android. The button stays visible while you scroll. A partial listing means more files may be available on the website. Playback and Random skip folders. For Google Drive, use a public folder or file link that allows downloads without signing in. Browsing inside a folder leaves your recent searches unchanged. StreamSift can remember the last file and position on this device for supported Dropbox and Google Drive links. Turn on **Resume playback on launch** to continue automatically if the file was playing. The share must still work and support seeking.
@@ -110,7 +114,9 @@ On Apple Watch and Apple TV, enter a public HTTPS address ending in .opml in Sea
 
 Reimporting a StreamSift export adds only addresses missing from all your groups to **Saved in StreamSift**. Named playlist imports keep their own membership. An address can appear in more than one group, with duplicates skipped within each group.
 
-To share favourites between devices, go to **Settings → Playlists and Favourites → Choose Playlists and Favourites Folder** and select the same synced folder on each device. After an edit, choose **Sync Favourites Now** on that device. Once the file provider has transferred the changes, do the same on the other device. The first sync combines the libraries. Later syncs ask before merging edits made on both devices. Automatic backups and playlist import folders are described under each device below.
+To share favourites between devices, go to **Settings → Playlists and Favourites → Choose Playlists and Favourites Folder** and select the same synced folder on each device. If you see **StreamSift Shared Favourites** inside it, choose the parent folder to keep imports and backups together. Selecting **StreamSift Shared Favourites** itself also works for favourites sync.
+
+After an edit, choose **Sync Favourites Now** on that device. Once the file provider has transferred the changes, do the same on the other device. The first sync combines the libraries. Later syncs ask before merging edits made on both devices. Automatic backups and playlist import folders are described under each device below.
 
 ## Settings and appearance
 

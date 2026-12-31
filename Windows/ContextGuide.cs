@@ -4,11 +4,37 @@ namespace StreamSift;
 
 internal static class ContextGuide
 {
+    internal const string PlaybackStatus = "Read the playback state, title and any recording times.\n\n" + NowPlaying;
+    internal const string PlaybackVolume = "Change StreamSift’s volume without changing system volume.\n" +
+        "Arrow keys: Adjust the level.\nCtrl+Up and Ctrl+Down use one percentage point below 20% and five above.\n" +
+        "Global volume shortcuts use the same steps. Both stop at 20% when crossing the boundary.";
+    internal static string PlaybackPosition(int back, int forward) =>
+        $"Move within this file or episode.\nUp or Down: Move one second.\nLeft: Back {back} seconds.\nRight: Forward {forward} seconds.\n" +
+        "Page Up or Page Down: Move one minute.\nHome or End: Jump to the start or last second.";
+    internal const string PreviousItem = "Ctrl+Page Up: Play the previous item in the playback list.";
+    internal const string NextItem = "Ctrl+Page Down: Play the next item in the playback list.";
+    internal static string PlayPause(bool playing) => playing
+        ? "Ctrl+Space: Pause playback. Live radio resumes at the live point."
+        : "Ctrl+Space: Start or resume playback. Unfinished episodes resume at their saved position.";
+    internal const string StopPlayback = "Full stop or Ctrl+full stop: Stop playback and end any recording or pending schedule.";
+    internal static string Record(bool recording, bool pending) => recording
+        ? "Ctrl+R: Finish and save the recording. Playback continues."
+        : pending ? "Ctrl+R: Cancel the scheduled recording. Playback continues."
+        : "Ctrl+R: Start recording now. Press again to save. Choose the folder and format in Recording preferences.";
+    internal static string Schedule(bool recording) => recording
+        ? "Ctrl+H: Set an end time or the number of minutes left to record."
+        : "Ctrl+H: Schedule a recording.\n" + RecordingWindow.Help;
+    internal const string TunePlaying = "Ctrl+T: Open or return to the tuner for the receiver you’re listening to.";
+    internal const string AdvanceFiles = "Space: Turn automatic playback of the next file or episode on or off.";
+    internal const string ClosePlayer = "Escape: Close Now Playing. Playback and recording continue.";
+
     internal const string NowPlaying = """
         Alt+U: Read playback status.
         Ctrl+Space: Play or pause.
         Full stop or Ctrl+full stop: Stop playback.
         Ctrl+R: Start or stop recording.
+        Ctrl+H: Schedule recording. Leave Start blank to record now. End accepts a time or minutes.
+        Ctrl+R cancels a pending schedule. Stopping or switching playback ends the schedule.
         Ctrl+T: Tune the receiver when it allows tuning.
         Auto-advance files: Play the next file or episode when this one finishes.
         Unfinished files resume automatically. Completed episodes show Played.

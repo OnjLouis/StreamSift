@@ -4,6 +4,38 @@ using IOPath = System.IO.Path;
 
 namespace StreamSift;
 
+internal readonly record struct RecordingWindow(DateTimeOffset Start, DateTimeOffset End)
+{
+    internal const string Help = "Start in local 24-hour time, or leave blank for now. End at a time such as 23:30 or after a number of minutes, such as 120. Earlier times roll over to tomorrow. Keep this item playing and the computer awake.";
+    internal const string Invalid = "Use HH:mm for times or 1 to 1440 minutes for the duration. Start and end must differ.";
+
+    internal static bool TryCreate(string start, string end, DateTimeOffset now, out RecordingWindow window)
+    {
+        window = default;
+        var from = now;
+        if (start.Trim().Length != 0 && !Next(start, now, true, out from)) return false;
+        if (int.TryParse(end, out int minutes) && minutes is > 0 and <= 1440)
+            window = new(from, from.AddMinutes(minutes));
+        else if (Next(end, from, false, out var until)) window = new(from, until);
+        else return false;
+        return true;
+    }
+
+    private static bool Next(string text, DateTimeOffset origin, bool starting, out DateTimeOffset value)
+    {
+        value = origin;
+        if (!TimeOnly.TryParseExact(text.Trim(), new[] { "H:mm", "HH:mm" },
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var clock)) return false;
+        var local = origin.LocalDateTime;
+        if (clock.Hour == local.Hour && clock.Minute == local.Minute) return starting;
+        var candidate = local.Date.Add(clock.ToTimeSpan());
+        if (candidate < local) candidate = candidate.AddDays(1);
+        if (TimeZoneInfo.Local.IsInvalidTime(DateTime.SpecifyKind(candidate, DateTimeKind.Unspecified))) return false;
+        value = new DateTimeOffset(candidate);
+        return value > origin;
+    }
+}
+
 internal sealed class AudioRecording : IDisposable
 {
     internal static readonly int[] SilenceLevels = [0, -70, -60, -50, -40, -30];
@@ -19,10 +51,12 @@ internal sealed class AudioRecording : IDisposable
 
     internal string Path { get; private set; }
     private readonly Func<DateTime> clock;
-    private readonly DateTime startedAt;
-    private readonly string stem;
+    private DateTime startedAt;
+    private string stem;
+    private readonly int rate, channels;
+    private readonly long waveLimit;
     private bool finished;
-    private readonly WaveRecording? wave;
+    private WaveRecording? wave;
     private readonly Process? encoder;
     private readonly Channel<byte[]>? pending;
     private readonly Task? pump;
@@ -35,8 +69,11 @@ internal sealed class AudioRecording : IDisposable
     private int queued, cursor, tail;
 
     internal AudioRecording(string directory, int rate, int channels, string format, Func<DateTime>? clock = null,
-        int skipSilenceDb = 0)
+        int skipSilenceDb = 0, long waveLimit = int.MaxValue)
     {
+        this.rate = rate;
+        this.channels = channels;
+        this.waveLimit = waveLimit;
         if (skipSilenceDb != 0 && SilenceLevels.Contains(skipSilenceDb))
             threshold = (int)Math.Ceiling(32768 * Math.Pow(10, skipSilenceDb / 20.0));
         if (!Formats.Contains(format)) throw new InvalidDataException("Choose a supported recording format.");
@@ -116,7 +153,23 @@ internal sealed class AudioRecording : IDisposable
 
     private void Emit(byte[] data)
     {
-        if (wave != null) wave.Write(data);
+        if (wave != null)
+        {
+            if (wave.Length + data.Length > waveLimit)
+            {
+                var boundary = clock();
+                finished = true;
+                FinishPart(boundary);
+                startedAt = boundary;
+                stem = IOPath.Combine(IOPath.GetDirectoryName(Path)!, FormattableString.Invariant($"StreamSift {startedAt:yyyy-MM-dd HH-mm-ss}"));
+                Path = stem + ".wav";
+                for (int suffix = 1; File.Exists(Path) || Directory.Exists(Path); suffix++)
+                    Path = $"{stem}_{suffix}.wav";
+                wave = new WaveRecording(Path, rate, channels);
+                finished = false;
+            }
+            wave.Write(data);
+        }
         else if (pump!.IsCompleted || !pending!.Writer.TryWrite((byte[])data.Clone()))
             throw new IOException("The encoder stopped accepting audio.");
     }
@@ -126,7 +179,11 @@ internal sealed class AudioRecording : IDisposable
         if (finished) return;
         finished = true;
         // Read the clock before draining the encoder. Skipped silence still counts as elapsed time.
-        var stop = clock();
+        FinishPart(clock());
+    }
+
+    private void FinishPart(DateTime stop)
+    {
         if (wave != null) wave.Dispose();
         else FinishEncoder();
 

@@ -1,11 +1,20 @@
 import Foundation
 
 enum ContextGuide {
+    static let recordingSchedule = """
+    Leave Start blank to record now or enter a local 24-hour time.
+    Enter an end time or a duration in minutes, such as 120 for two hours.
+    Earlier times roll over to tomorrow.
+    Keep this item playing and the Mac awake.
+    """
+
     static let nowPlaying = """
     Command+U: Read playback status.
     Control+Space: Play or pause.
     Command+full stop: Stop playback.
     Command+Option+R: Start or stop recording.
+    Control+H: Schedule recording. Set start and end times or record for a number of minutes.
+    Command+Option+R cancels a pending recording.
     Command+T: Tune the receiver when it allows tuning.
     Auto-advance files: Play the next file or episode when this one finishes.
     Unfinished files resume automatically. Completed episodes show Played.

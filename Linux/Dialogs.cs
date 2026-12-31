@@ -12,6 +12,7 @@ internal sealed class ModalDialog<T>
     internal Action? OpenManual { get; set; }
     internal bool IsHelp { get; set; }
     internal string? HelpTitle { get; set; }
+    internal string? HelpText { get; set; }
 
     internal ModalDialog(Gtk.Window owner, string title, int width = 460)
     {
@@ -70,7 +71,7 @@ internal sealed class ModalDialog<T>
     private async Task ShowHelpAsync(string title)
     {
         var focused = Window.GetFocus();
-        string hint = HelpFor(focused) ?? "Tab moves through the controls. Escape closes this window.";
+        string hint = HelpText ?? HelpFor(focused) ?? "Tab moves through the controls. Escape closes this window.";
         await Dialogs.TextAsync(Window, HelpTitle ?? title + " help", hint, manual: OpenManual, isHelp: true);
         if (Window.Visible && focused?.GetRoot() == Window) focused.GrabFocus();
     }

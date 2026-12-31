@@ -174,6 +174,11 @@ func selfTest() throws {
                     "The tab strip retains arrow navigation after returning to it")
         try FMTuningSheet.checkKeyboardNavigation(receiver: receiver)
         var playerCommand = -1
+        for (level, down, up) in [(0, 0, 1), (1, 0, 2), (10, 9, 11), (19, 18, 20),
+                                  (20, 19, 25), (22, 20, 27), (25, 20, 30), (99, 94, 100), (100, 95, 100)] {
+            try require(DesktopPlayerPanel.steppedVolume(level, up: false) == down &&
+                        DesktopPlayerPanel.steppedVolume(level, up: true) == up, "Volume shortcut step at \(level)%")
+        }
         let player = DesktopPlayerPanel(setVolume: { _ in }, seek: { _ in }, run: { playerCommand = $0 })
         player.update("No audio selected.", false, false, canGoBack: false, canGoForward: false, prefs, track: false, elapsed: 0, duration: nil)
         guard let order = player.window.keyOrder?(), let close = order.last,
@@ -188,11 +193,14 @@ func selfTest() throws {
         }
         player.update("Playing: Example", true, false, canGoBack: true, canGoForward: true, prefs, track: true, elapsed: 3, duration: 180)
         let active = player.window.keyOrder?() ?? []
-        try require(active.count == 10 && active.first?.accessibilityLabel() == "Playback status",
+        try require(active.count == 11 && active.first?.accessibilityLabel() == "Playback status" &&
+                    active.contains { ($0 as? NSButton)?.title == "Schedule Recording…" },
                     "Now Playing includes the track position and all transport buttons")
+        var playerHints = Set<String>()
         for target in active {
             player.window.sendEvent(key(kVK_Tab, "\t"))
             try require(player.window.focusedView === target, "Now Playing Tab follows the active track controls")
+            try require(playerHints.insert(player.focusedHelp()).inserted, "Each Now Playing control has distinct F1 help")
         }
         player.update("Playing: Last", true, false, canGoBack: true, canGoForward: false, prefs, track: true, elapsed: 3, duration: 180)
         let available = player.window.keyOrder?().compactMap { ($0 as? NSButton)?.title } ?? []
@@ -202,6 +210,13 @@ func selfTest() throws {
         try require(player.window.playerKey?(kVK_ANSI_T, .command) == false && playerCommand == -1, "Files cannot tune")
         player.update("Receiver", true, false, canGoBack: false, canGoForward: false, prefs, track: false, elapsed: 0, duration: nil, tunable: true)
         try require(player.window.playerKey?(kVK_ANSI_T, .command) == true && playerCommand == 5, "Command T tunes in Now Playing")
+        try require(player.window.playerKey?(kVK_ANSI_H, .control) == true && playerCommand == 7 &&
+                    player.window.playerKey?(kVK_ANSI_H, .command) == false, "Control H schedules and Command H stays available for Hide")
+        if let tune = player.window.keyOrder?().first(where: { ($0 as? NSButton)?.title == "Tune…" }) {
+            player.window.makeFirstResponder(tune)
+            try require(player.focusedHelp().contains("Command+T"), "Tune has contextual keyboard help")
+            player.window.sendEvent(key(kVK_ANSI_U, "u", modifiers: .command))
+        }
         player.window.help?()
         guard let help = player.window.attachedSheet as? KeyboardWindow, let body = help.focusedView as? NSTextView else {
             throw UpdateFailure.invalid("F1 focuses the Now Playing help text")

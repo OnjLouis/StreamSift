@@ -45,7 +45,7 @@ internal sealed partial class MainWindow
             return true;
         }
         if (key is not (Gdk.Constants.KEY_Up or Gdk.Constants.KEY_Down)) return false;
-        int level = Math.Clamp(preferences.ReceiverVolume + (key == Gdk.Constants.KEY_Up ? 5 : -5), 0, 100);
+        int level = PlaybackVolume.Step(preferences.ReceiverVolume, key == Gdk.Constants.KEY_Up);
         if (level == preferences.ReceiverVolume) return true;
         SetPlaybackVolume(level);
         SetStatus($"Volume {level}%");
@@ -159,7 +159,7 @@ internal sealed partial class MainWindow
             }
             PlayReceiver(receiver);
         });
-        Gtk.Button options = null!;
+        Gtk.Button options = null!, player = null!;
         Gtk.Button favourite = null!;
         favourite = dialog.AddButton("Add to Favour_ites", ToggleFavouriteReceiver);
         favourite.SetTooltipText("Ctrl+D. Add or remove the selected receiver in Favourites.");
@@ -186,6 +186,8 @@ internal sealed partial class MainWindow
         }
         var website = dialog.AddButton("Open receiver _website", OpenReceiverWebsite);
         options = dialog.AddButton("Filter and _Sort", () => _ = OptionsAsync());
+        receiverBrowser = dialog;
+        player = dialog.AddButton("Now Playing…", OpenReceiverPlayer, hint: "Ctrl+P. Open playback and recording controls.");
         dialog.AddButton("_Cancel", () => dialog.Finish(false));
         async Task OptionsAsync()
         {
@@ -202,6 +204,7 @@ internal sealed partial class MainWindow
             play.Label = Selected() is { } item && CanTuneFM(item) ? "_Tune" : "_Play";
             play.SetTooltipText(play.Label == "_Tune" ? "Enter. Tune the playing receiver." : "Enter. Play the selected receiver.");
             random.Sensitive = matches.Length > 0;
+            player.Visible = InternalPlayer != null;
             options.Sensitive = all.Length > 0;
             favourite.Sensitive = Selected() != null;
             favourite.Label = Selected() is { } row && favourites.Contains(row.ToStation())
@@ -252,6 +255,11 @@ internal sealed partial class MainWindow
         keys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
         keys.OnKeyPressed += (sender, args) =>
         {
+            if (args.Keyval == Gdk.Constants.KEY_p && (args.State & Modifiers) == Gdk.ModifierType.ControlMask && InternalPlayer != null)
+            {
+                OpenReceiverPlayer();
+                return true;
+            }
             if (ReceiverKey(args.Keyval, args.State & Modifiers)) return true;
             if (args.Keyval == Gdk.Constants.KEY_F3)
             {
@@ -312,6 +320,7 @@ internal sealed partial class MainWindow
         finally
         {
             fmPickerState = new(query, fmView, lastSelection);
+            receiverBrowser = null;
             pickerOpen = false;
             FmPlaybackChanged -= PlaybackChanged;
         }
@@ -756,6 +765,7 @@ internal sealed partial class MainWindow
 
     private async Task TuneFMAsync(Gtk.Window owner, FmdxReceiver receiver)
     {
+        if (receiverTuner != null) { receiverTuner.Window.Present(); return; }
         if (!CanTuneFM(receiver) || fmRelay is not { } relay) return;
         var kiwi = relay.PlayingSession;
         using var lifetime = new CancellationTokenSource();
@@ -773,7 +783,7 @@ internal sealed partial class MainWindow
         feedback.Editable = false;
         feedback.SetText("Reading current frequency…");
         step.SetTooltipText("Choose how far Up or Down moves the frequency.");
-        field.SetTooltipText("Up and Down tune immediately. Type MHz and press Enter to tune.");
+        field.SetTooltipText("Up or Down tunes one step. Page Up or Page Down tunes ten steps. Type MHz and press Enter to tune.");
         mono.SetTooltipText("Switch this shared receiver between forced mono and automatic stereo.");
         audioStatus.SetTooltipText("Read the confirmed audio mode.");
         feedback.SetTooltipText("Alt+U. Read the frequency, station and tuning response.");
@@ -966,6 +976,8 @@ internal sealed partial class MainWindow
             });
             signal.Visible = false;
         }
+        if (InternalPlayer != null)
+            dialog.AddButton("Now Playing…", OpenReceiverPlayer, hint: "Ctrl+P. Open playback and recording controls.");
         dialog.AddButton("_Close", () => dialog.Finish(false));
         tune.Sensitive = field.Sensitive = false;
         void LostPlayback()
@@ -979,13 +991,28 @@ internal sealed partial class MainWindow
         keys.SetPropagationPhase(Gtk.PropagationPhase.Capture);
         keys.OnKeyPressed += (sender, args) =>
         {
+            if (args.Keyval == Gdk.Constants.KEY_p && (args.State & Modifiers) == Gdk.ModifierType.ControlMask && InternalPlayer != null)
+            {
+                OpenReceiverPlayer();
+                return true;
+            }
             if (ReceiverKey(args.Keyval, args.State & Modifiers)) return true;
-            if (!field.IsFocus() || !field.Sensitive || args.Keyval is not (Gdk.Constants.KEY_Up or Gdk.Constants.KEY_Down)) return false;
+            if (!field.IsFocus() || !field.Sensitive || (args.State & Modifiers) != 0) return false;
+            const int pageSteps = 10;
+            int count = args.Keyval switch
+            {
+                Gdk.Constants.KEY_Up => 1,
+                Gdk.Constants.KEY_Down => -1,
+                Gdk.Constants.KEY_Page_Up => pageSteps,
+                Gdk.Constants.KEY_Page_Down => -pageSteps,
+                _ => 0
+            };
+            if (count == 0) return false;
             decimal selected = steps[step.Selected];
             if (selected == 0 && kiwi != null && modes != null)
                 selected = kiwi.AutomaticStepKHz(frequency, supportedModes[modes.Selected]);
-            decimal offset = selected / 1000m;
-            decimal next = Math.Clamp(frequency + (args.Keyval == Gdk.Constants.KEY_Up ? offset : -offset),
+            decimal offset = count * selected / 1000m;
+            decimal next = Math.Clamp(frequency + offset,
                 kiwi?.Band.Minimum ?? FmdxTuner.MinimumFm, kiwi?.Band.Maximum ?? FmdxTuner.MaximumFm);
             if (next != frequency)
             {
@@ -996,6 +1023,7 @@ internal sealed partial class MainWindow
             return true;
         };
         dialog.Window.AddController(keys);
+        receiverTuner = dialog;
         var shown = dialog.ShowAsync();
         async Task FollowFrequencyAsync()
         {
@@ -1083,6 +1111,7 @@ internal sealed partial class MainWindow
             await frequencyMonitor;
             if (kiwi == null) fmStep = (int)step.Selected;
             else kiwiStep = (int)step.Selected;
+            receiverTuner = null;
             FmPlaybackChanged -= LostPlayback;
         }
     }

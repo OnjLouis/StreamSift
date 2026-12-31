@@ -42,17 +42,36 @@ internal sealed partial class MainWindow
         }
     }
 
+    private ModalDialog<bool>? receiverBrowser, receiverTuner;
+
+    private void OpenReceiverPlayer()
+    {
+        if (playerWindow != null && receiverTuner?.Window.GetTransientFor() == playerWindow)
+        {
+            receiverTuner.Finish(false);
+            playerWindow.Present();
+            return;
+        }
+        if (playerWindow == null) TogglePlayer();
+        else
+        {
+            playerWindow.SetTransientFor(receiverTuner?.Window ?? receiverBrowser?.Window ?? Window);
+            playerWindow.SetModal(true);
+            playerWindow.Present();
+        }
+    }
+
     private void TogglePlayer()
     {
         if (playerWindow != null) { playerWindow.Close(); return; }
         var panel = playerWindow = Gtk.Window.New();
         panel.SetTitle("Now Playing");
-        panel.SetTransientFor(Window);
+        panel.SetTransientFor(receiverTuner?.Window ?? receiverBrowser?.Window ?? Window);
+        panel.SetModal(receiverTuner != null || receiverBrowser != null);
         panel.SetDefaultSize(460, 190);
         var content = Gtk.Box.New(Gtk.Orientation.Vertical, 12);
         content.MarginStart = content.MarginEnd = content.MarginTop = content.MarginBottom = 16;
         var title = Gtk.Label.New(PlayerStatus);
-        title.SetTooltipText("Alt+U. Playback status.");
         title.Selectable = title.Wrap = true;
         title.MaxWidthChars = 58;
         content.Append(title);
@@ -81,14 +100,12 @@ internal sealed partial class MainWindow
         var position = Gtk.Scale.NewWithRange(Gtk.Orientation.Horizontal, 0, 1, 1);
         var time = ModalDialog<bool>.Caption("Playback position", position);
         position.SetDrawValue(false);
-        position.SetTooltipText("Up and Down move one second. Page Up and Down move one minute. Home and End jump to the start or last second.");
         position.OnValueChanged += (_, _) => { if (!updating) Seek((int)Math.Round(position.GetValue())); };
         content.Append(time);
         content.Append(position);
         var volume = Gtk.Scale.NewWithRange(Gtk.Orientation.Horizontal, 0, 100, 1);
         volume.SetDrawValue(true);
         volume.SetDigits(0);
-        volume.SetTooltipText("Adjust playback volume with the arrows. Ctrl+Up and Ctrl+Down change it by five percent.");
         volume.OnValueChanged += (_, _) => { if (!updating) SetPlaybackVolume((int)Math.Round(volume.GetValue())); };
         content.Append(ModalDialog<bool>.Caption("Playback volume", volume));
         content.Append(volume);
@@ -106,15 +123,61 @@ internal sealed partial class MainWindow
         var next = Add(transport, "_Next", () => Transport(1));
         var stop = Add(transport, "_Stop", StopFM);
         var record = Add(actions, "_Record", () => { if (InternalPlayer is { IsPlaying: true } direct) SetStatus(direct.ToggleRecording(preferences.RecordingFolder, preferences.RecordingFormat, preferences.SkipSilenceDb)); });
+        async Task Schedule()
+        {
+            if (InternalPlayer is not { IsPlaying: true } player) return;
+            var dialog = new ModalDialog<RecordingWindow?>(panel, "Schedule recording");
+            var start = Gtk.Entry.New();
+            var end = Gtk.Entry.New();
+            start.Sensitive = !player.Recording;
+            start.ActivatesDefault = end.ActivatesDefault = true;
+            end.SetText("120");
+            dialog.HelpText = RecordingWindow.Help;
+            dialog.Content.Append(ModalDialog<bool>.Caption("_Start time (HH:mm), blank for now:", start));
+            dialog.Content.Append(start);
+            dialog.Content.Append(ModalDialog<bool>.Caption("_End time (HH:mm) or duration in minutes:", end));
+            dialog.Content.Append(end);
+            var error = Gtk.Label.New(RecordingWindow.Invalid);
+            error.Wrap = true;
+            error.Visible = false;
+            dialog.Content.Append(error);
+            dialog.AddButton("Sc_hedule", () =>
+            {
+                if (RecordingWindow.TryCreate(start.GetText(), end.GetText(), DateTimeOffset.Now, out var plan))
+                    dialog.Finish(plan);
+                else
+                {
+                    error.Visible = true;
+                    end.GrabFocus();
+                }
+            }, isDefault: true);
+            dialog.AddButton("_Cancel", () => dialog.Finish(null));
+            if (await dialog.ShowAsync(start.Sensitive ? start : end) is not { } selected) return;
+            SetStatus(InternalPlayer == player && player.IsPlaying
+                ? player.ScheduleRecording(selected, preferences.RecordingFolder, preferences.RecordingFormat, preferences.SkipSilenceDb)
+                : "Playback changed. Schedule cancelled.");
+            UpdatePlayerView();
+        }
+        void OpenSchedule() => _ = dialogOpen ? Schedule() : Modal(Schedule);
+        var schedule = Add(actions, "Schedule recording…", OpenSchedule);
         void Tune()
         {
-            if (playingFM is { } receiver && CanTuneFM(receiver))
-                _ = Modal(() => TuneFMAsync(panel, receiver));
+            if (receiverTuner != null)
+            {
+                panel.Close();
+                receiverTuner.Window.Present();
+                return;
+            }
+            if (playingFM is not { } receiver || !CanTuneFM(receiver)) return;
+            if (receiverBrowser != null)
+            {
+                panel.Close();
+                _ = TuneFMAsync(receiverBrowser.Window, receiver);
+            }
+            else _ = Modal(() => TuneFMAsync(panel, receiver));
         }
         var tune = Add(actions, "_Tune…", Tune);
-        tune.SetTooltipText("Ctrl+T. Tune this receiver.");
         var advance = Gtk.CheckButton.NewWithMnemonic("_Auto-advance files");
-        advance.SetTooltipText("Play the next file or episode when this one finishes.");
         advance.Active = preferences.AutoAdvance;
         advance.OnToggled += (_, _) =>
         {
@@ -122,7 +185,27 @@ internal sealed partial class MainWindow
             _ = receiverVolumeSave.ScheduleAsync();
         };
         actions.Append(advance);
-        Add(actions, "Close", panel.Close).SetTooltipText("Escape. Close Now Playing and keep listening.");
+        var close = Add(actions, "Close", panel.Close);
+        string FocusedHelp()
+        {
+            var player = InternalPlayer;
+            for (var focus = panel.GetFocus(); focus != null; focus = focus.GetParent())
+            {
+                if (focus == title) return ContextGuide.PlaybackStatus;
+                if (focus == position) return ContextGuide.PlaybackPosition(preferences.SkipBack, preferences.SkipForward);
+                if (focus == volume) return ContextGuide.PlaybackVolume;
+                if (focus == prev) return ContextGuide.PreviousItem;
+                if (focus == toggle) return ContextGuide.PlayPause(player?.IsPlaying == true);
+                if (focus == next) return ContextGuide.NextItem;
+                if (focus == stop) return ContextGuide.StopPlayback;
+                if (focus == record) return ContextGuide.Record(player?.Recording == true, player?.Scheduled == true);
+                if (focus == schedule) return ContextGuide.Schedule(player?.Recording == true);
+                if (focus == tune) return ContextGuide.TunePlaying;
+                if (focus == advance) return ContextGuide.AdvanceFiles;
+                if (focus == close) return ContextGuide.ClosePlayer;
+            }
+            return ContextGuide.NowPlaying;
+        }
         content.Append(transport);
         content.Append(actions);
         panel.SetChild(content);
@@ -130,7 +213,12 @@ internal sealed partial class MainWindow
         {
             if (modifiers == 0 && key == Gdk.Constants.KEY_F1)
             {
-                _ = Dialogs.TextAsync(panel, "Now Playing help", ContextGuide.NowPlaying, manual: OpenManual, isHelp: true);
+                _ = Dialogs.TextAsync(panel, "Now Playing help", FocusedHelp(), manual: OpenManual, isHelp: true);
+                return true;
+            }
+            if (modifiers == Gdk.ModifierType.ControlMask && key == Gdk.Constants.KEY_h && schedule.Sensitive)
+            {
+                OpenSchedule();
                 return true;
             }
             if (modifiers == Gdk.ModifierType.ControlMask && key == Gdk.Constants.KEY_t && tune.Visible)
@@ -168,7 +256,9 @@ internal sealed partial class MainWindow
         updatePlayer = () =>
         {
             bool playing = InternalPlayer?.IsPlaying == true;
-            if (title.GetText() != PlayerStatus) title.SetLabel(PlayerStatus);
+            var status = PlayerStatus;
+            if (InternalPlayer?.RecordingStatus is { Length: > 0 } info) status += "\n" + info;
+            if (title.GetText() != status) title.SetLabel(status);
             updating = true;
             volume.SetValue(preferences.ReceiverVolume);
             time.Visible = CanSeek;
@@ -182,8 +272,9 @@ internal sealed partial class MainWindow
             }
             updating = false;
             toggle.SetLabel(playing ? "_Pause" : "_Play");
-            record.SetLabel(InternalPlayer?.Recording == true ? "Stop _recording" : "_Record");
-            record.Sensitive = stop.Sensitive = playing;
+            record.SetLabel(InternalPlayer?.Recording == true ? "Stop _recording" :
+                InternalPlayer?.Scheduled == true ? "Cancel scheduled _recording" : "_Record");
+            schedule.Sensitive = record.Sensitive = stop.Sensitive = playing;
             tune.Visible = playing && playingFM != null && CanTuneFM(playingFM);
             advance.Visible = CanSeek;
             prev.Sensitive = playback.Move(-1) != null;

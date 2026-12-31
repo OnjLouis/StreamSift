@@ -25,7 +25,8 @@ public static class SharedFavouriteFolder
     public static SharedFavouriteResult Sync(string selectedFolder, SharedFavouriteGroup[] library,
         SharedFavouriteCheckpoint? previous, bool mergeConflicts = false)
     {
-        string folder = Path.Combine(selectedFolder, FolderName);
+        bool direct = FolderName.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(selectedFolder)), StringComparison.OrdinalIgnoreCase);
+        string folder = direct ? selectedFolder : Path.Combine(selectedFolder, FolderName);
         if (!Directory.Exists(selectedFolder)) throw new DirectoryNotFoundException("The shared folder is unavailable.");
         var local = Portable(library);
         string localHash = Digest(local);
@@ -35,6 +36,10 @@ public static class SharedFavouriteFolder
 
         if (parents.Except(ids).Any() || ids.Count != revisions.Length)
             throw new IOException("The shared folder is still downloading its favourites history.");
+        // Older versions could save a separate history one level below the chosen sync folder.
+        if (direct && previous != null && !ids.Contains(previous.Revision) &&
+            File.Exists(Path.Combine(folder, FolderName, previous.Revision.ToString("N") + ".json")))
+            previous = null;
         if (previous != null && !ids.Contains(previous.Revision))
             throw new IOException("The shared folder is missing the last synced revision.");
 

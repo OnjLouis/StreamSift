@@ -156,6 +156,8 @@ enum DesktopQueue {
     private var seeking: Int?
     private var paused = false
     private var recording = false
+    private var recordingPending = false
+    private var recordingStatus = ""
     private var streamTitle = ""
     private var fmSession: FMReceiverSession?
     private var pendingFM: FMReceiverSession?
@@ -1395,6 +1397,8 @@ enum DesktopQueue {
         streamTitle = ""
         paused = false
         recording = false
+        recordingPending = false
+        recordingStatus = ""
         elapsed = seconds
         defaults.set(DesktopQueue.encode(playingQueue), forKey: "LastAudioQueue")
         saveAudio(active: true)
@@ -1500,9 +1504,11 @@ enum DesktopQueue {
                 case 2: nextItem()
                 case 3: stopReceiver()
                 case 4: recordReceiver()
+                case 7: scheduleRecording()
                 case 5:
-                    if let panel = playerPanel, let session = fmSession, session.builtIn && session.media == nil {
-                        showFMTuning(session.receiver, parent: panel.window)
+                    if let fmTuning { fmTuning.bringForward() }
+                    else if let session = fmSession, session.builtIn && session.media == nil {
+                        showFMTuning(session.receiver, parent: fmPicker?.window ?? window)
                     }
                 case 6: defaults.set(!autoAdvance, forKey: "AutoAdvanceFiles")
                 default: break
@@ -1529,11 +1535,12 @@ enum DesktopQueue {
         }
         let state = active ? "Playing" : paused ? "Paused" : "Stopped"
         let title = playingItem.map { "\(state): \($0.name)" } ?? "No audio selected."
-        playerPanel?.update(title + (streamTitle.isEmpty ? "" : "\n" + streamTitle), active, recording,
+        let detail = active && !recordingStatus.isEmpty ? "\n" + recordingStatus : ""
+        playerPanel?.update(title + (streamTitle.isEmpty ? "" : "\n" + streamTitle) + detail, active, recording,
                             canGoBack: neighbour(-1) != nil, canGoForward: neighbour(1) != nil,
                             preferences, track: preferences.internalAudio && playingItem?.isTrack == true,
                             elapsed: seeking ?? elapsed, duration: playingItem?.episodeDurationSeconds,
-                            tunable: fmSession.map { canTuneFM($0.receiver) } ?? false, autoAdvance: autoAdvance)
+                            tunable: fmSession.map { canTuneFM($0.receiver) } ?? false, autoAdvance: autoAdvance, pending: recordingPending)
         var caption = "StreamSift"
         if active, let item = playingItem {
             caption += " - " + (streamTitle.isEmpty || streamTitle == item.name ? item.name : streamTitle + " - " + item.name)
@@ -1627,6 +1634,8 @@ enum DesktopQueue {
             checkAccess: { [weak self] in await self?.checkFMGuestAccess($0) == true },
             isFavourite: { [weak self] in self?.isFMFavourite($0) == true },
             saveFavourite: { [weak self] in self?.toggleFMFavourite($0) })
+        picker.openPlayer = { [weak self] in self?.openNowPlaying() }
+        picker.playerAvailable = { [weak self] in self?.fmSession?.builtIn == true && self?.fmPlaying == true }
         fmPicker = picker
         let discovered = (allStations + favourites).compactMap(FMReceiver.from).filter { $0.openWebRx == true } +
             [fmSession?.receiver, pendingFM?.receiver].compactMap { $0 }.filter { $0.openWebRx == true }
@@ -1697,12 +1706,12 @@ enum DesktopQueue {
         refreshNavigation()
     }
 
-    @objc private func receiverVolumeUp() { adjustReceiverVolume(5) }
-    @objc private func receiverVolumeDown() { adjustReceiverVolume(-5) }
+    @objc private func receiverVolumeUp() { adjustReceiverVolume(up: true) }
+    @objc private func receiverVolumeDown() { adjustReceiverVolume(up: false) }
 
-    private func adjustReceiverVolume(_ delta: Int) {
+    private func adjustReceiverVolume(up: Bool) {
         guard fmSession?.builtIn == true, fmPlaying else { return }
-        let level = min(100, max(0, preferences.receiverVolume + delta))
+        let level = DesktopPlayerPanel.steppedVolume(preferences.receiverVolume, up: up)
         guard level != preferences.receiverVolume else { return }
         setPlaybackVolume(level)
         let message = "Volume \(level)%"
@@ -1726,10 +1735,50 @@ enum DesktopQueue {
     }
 
     @objc private func recordReceiver() {
+        sendRecording("")
+    }
+
+    private func scheduleRecording() {
+        guard let panel = playerPanel, let session = fmSession, session.builtIn, fmPlaying else { return }
+        let alert = NSAlert()
+        alert.messageText = "Schedule Recording"
+        let start = NSTextField(string: "")
+        let end = NSTextField(string: "120")
+        start.isEnabled = !recording
+        let startText = "Start time (HH:mm), blank for now"
+        let endText = "End time (HH:mm) or duration in minutes"
+        start.setAccessibilityLabel(startText)
+        end.setAccessibilityLabel(endText)
+        let box = NSStackView(views: [NSTextField(labelWithString: startText), start,
+                                      NSTextField(labelWithString: endText), end])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.frame = NSRect(x: 0, y: 0, width: 320, height: 120)
+        for field in [start, end] { field.widthAnchor.constraint(equalToConstant: 310).isActive = true }
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Schedule")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = recording ? end : start
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window === alert.window, event.charactersIgnoringModifiers == functionOne,
+                  alert.window.attachedSheet == nil else { return event }
+            HelpPanel(title: "Schedule Recording Help", text: ContextGuide.recordingSchedule, isHelp: true)
+                .present(on: alert.window)
+            return nil
+        }
+        alert.beginSheetModal(for: panel.window) { [weak self] response in
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            guard let self, response == .alertFirstButtonReturn else { return }
+            guard fmSession === session, fmPlaying else { setStatus("Playback changed. Schedule cancelled."); return }
+            sendRecording(":" + Data((start.stringValue + "|" + end.stringValue).utf8).base64EncodedString())
+        }
+    }
+
+    private func sendRecording(_ schedule: String) {
         guard let session = fmSession, session.builtIn, fmPlaying else { return }
         Task {
             let folder = preferences.recordingFolder ?? Preferences.defaultFolder.path
-            let command = "record \(preferences.recordingFormat):\(preferences.skipSilenceDb) \(Data(folder.utf8).base64EncodedString())"
+            let command = "record \(preferences.recordingFormat):\(preferences.skipSilenceDb)\(schedule) \(Data(folder.utf8).base64EncodedString())"
             guard let message = await session.request(command), fmSession === session else { return }
             setStatus(message)
             fmPicker?.setStatus(message)
@@ -1757,6 +1806,7 @@ enum DesktopQueue {
             if !receiver.hasSessionTuning { self?.fmStep = value }
             else { self?.kiwiStep = value }
         }
+        if session.builtIn { tuning.openPlayer = { [weak self] in self?.openNowPlaying() } }
         fmTuning = tuning
         tuning.present(on: parent) { [weak self] in self?.fmTuning = nil }
     }
@@ -1845,12 +1895,14 @@ enum DesktopQueue {
                 guard !Task.isCancelled, fmSession === session else { return }
                 fmPlaying = reply == "yes"
                 if fmPlaying && session.builtIn, let state = await session.request("status"), fmSession === session {
-                    let parts = state.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-                    if parts.count == 3 {
+                    let parts = state.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
+                    if parts.count == 4 {
                         let before = elapsed
                         elapsed = playingItem?.isTrack == true ? (Int(parts[0]) ?? elapsed) : 0
                         recording = parts[1] == "1"
-                        streamTitle = String(parts[2])
+                        recordingPending = parts[1] == "2"
+                        recordingStatus = String(parts[2])
+                        streamTitle = String(parts[3])
                         if before / 10 != elapsed / 10 { saveAudio(active: true) }
                         updatePlayerPanel()
                     }

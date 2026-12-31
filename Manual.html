@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.6.1</p>
+<p id="current-version">Version 1.6.2</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,14 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.6.2</h3>
+<ul>
+<li>Schedule a recording in Now Playing with Control+H. Choose a start and end time or record for a number of minutes. WAV recordings continue in a new file before reaching the size limit.</li>
+<li>Open Now Playing from Radio Receivers or Tune. Press F1 for help with the focused control.</li>
+<li>Use Page Up and Page Down in the frequency field to tune ten steps at a time.</li>
+<li>Volume shortcuts now move in one-point steps below 20% for quieter listening.</li>
+<li>Choose the shared favourites folder itself or its parent to sync the same library.</li>
+</ul>
 <h3>1.6.1</h3>
 <ul>
 <li>Resume up to 100 unfinished files and podcast episodes. Finished episodes show Played and can be sorted first or last.</li>
@@ -257,7 +265,7 @@ dd { margin-bottom: .5rem; }
 <p>Choose <strong>Browse genres</strong> on the main screen or in Actions, or press Ctrl+G. Type part or all of a genre name in <strong>Filter genres</strong>. Down Arrow moves to the first match in the alphabetical list. Use the <strong>Search</strong> button beside the filter or press Enter to find verified live stations for the selected genre. Press Escape to close the picker. You can also type a genre such as <code>Afrobeats</code> or <code>Drum and Bass</code> in the main search box and press Enter.</p>
 <p>Press <kbd>Ctrl+M</kbd> or choose <strong>Radio Receivers on the main screen</strong> to browse public FM-DX and KiwiSDR receivers. The Windows 7 editions use their existing .NET 6 Desktop Runtime for FM. Filter by receiver name, city, country or two-letter country code. Press Enter to play a receiver. While that receiver is playing and allows tuning, Enter opens Tune. Ctrl+T and Shift+Enter also work. Press Ctrl+D to add or remove the selected receiver. Escape closes the picker. StreamSift keeps the filter and sort for the next time you open it during this session. Keep StreamSift open while listening in your media player.</p>
 <p>Use <strong>Filter and Sort</strong> to narrow the list by country or guest tuning access, or to sort by name, country, city or access. <strong>Check Tuning Access</strong> checks the matching receivers before you filter by access. <strong>Play Random</strong> uses the filtered list. Keep StreamSift open while an external player is listening.</p>
-<p>With the list focused, type the first few letters of a receiver name to move directly to it. Press F3 to return to the filter from anywhere in the picker. StreamSift buffers audio before handing the receiver to the player. The player can display the receiver name, station and available radio text. To tune the receiver from the main window, choose <strong>Actions &gt; Tune FM receiver</strong> after playback starts. Up and Down tune immediately. To enter a frequency directly, type it in MHz and press Enter. The previous value is selected whenever you tab to the frequency. Shift+Tab moves to the frequency step, which starts at 100 kHz (0.1 MHz). Press Alt+U to focus the read-only tuner status. It is the last stop in the Tab order. Press Escape or choose Close to return. Tuning is available when the server permits guest control and affects everyone listening to that receiver.</p>
+<p>With the list focused, type the first few letters of a receiver name to move directly to it. Press F3 to return to the filter from anywhere in the picker. StreamSift buffers audio before handing the receiver to the player. The player can display the receiver name, station and available radio text. To tune the receiver from the main window, choose <strong>Actions &gt; Tune FM receiver</strong> after playback starts. Up and Down tune one step immediately. Page Up and Page Down tune ten steps at once. To enter a frequency directly, type it in MHz and press Enter. The previous value is selected whenever you tab to the frequency. Shift+Tab moves to the frequency step, which starts at 100 kHz (0.1 MHz). Press Alt+U to focus the read-only tuner status. It is the last stop in the Tab order. Press Escape or choose Close to return. Tuning is available when the server permits guest control and affects everyone listening to that receiver.</p>
 <p>If the receiver offers audio mode control, press Tab from Frequency to <strong>Force mono</strong> and press Space, or use Alt+M. Forced mono can reduce noise on a weak FM signal. Clear the checkbox to return to automatic stereo. The checkbox shows the receiver's confirmed mode. Audio mode status tells you when the receiver is switching or does not confirm the request. This setting affects everyone listening to the receiver.</p>
 <p>If the site only exposes the stream after starting its web player, choose <strong>Actions &gt; Find with browser</strong> or press Ctrl+Shift+Enter. This optional search requires Google Chrome or Microsoft Edge. It uses a temporary, muted browser session and verifies whether the media it sees can be opened independently.</p>
 <p>Press Alt+Down Arrow in the search field to open recent searches. Choose an entry, then press Enter in the field to search. StreamSift keeps the last ten successful searches, most recent first. Choose File, Clear search history to remove them.</p>
@@ -303,6 +311,7 @@ dd { margin-bottom: .5rem; }
 </ul>
 <p>Press Enter to play. <kbd>Ctrl+E</kbd> sends a selection to the external player. MP3 and radio receivers work without an extra decoder. Other formats, including AAC, FLAC, Opus and supported unencrypted HLS streams, need FFmpeg installed. If a format cannot play, try the external player.</p>
 <p><kbd>Ctrl+Space</kbd> plays or pauses. <kbd>Ctrl+Up</kbd> and <kbd>Ctrl+Down</kbd> adjust the built-in player volume. Choose a sound card under Output device.</p>
+<p>Volume shortcuts, including global hotkeys, move one percentage point at a time below 20% and five points above it. From 20%, volume down goes to 19% and volume up goes to 25%.</p>
 <h3>Now Playing</h3>
 <p>While a file or podcast episode is selected in the built-in player, check <strong>Auto-advance files</strong> to play the next file when this one finishes. This option is off by default. StreamSift remembers your choice. Playback stops at the end of the queue or before a live station.</p>
 <p>Switch files or close StreamSift and come back later. StreamSift remembers your place in up to 100 unfinished files on this device. This works even when automatic playback at startup is off. When an episode finishes, its position clears and its name shows Played. In Filter and sort, choose Played first or Unplayed first.</p>
@@ -319,7 +328,11 @@ dd { margin-bottom: .5rem; }
 <p>Assign <strong>Show or hide StreamSift</strong> to bring the main window to the front from another app. When the main window is in front, the same shortcut minimises it without stopping playback. If the tray is enabled and available, the window goes to the tray.</p>
 <h2 id="recording">Recording</h2>
 <p>Play something in StreamSift’s built-in player. Press <kbd>Ctrl+R</kbd> to start recording and press it again to finish. Record only where permitted.</p>
-<p>You can retune a receiver during a recording. Pausing, changing sources, stopping playback or quitting finishes the file. Recording never restarts automatically.</p>
+<h3>Schedule a recording</h3>
+<p>In Now Playing, press <kbd>Ctrl+H</kbd> or choose Schedule Recording. For the last half hour of a programme ending at 18:00, enter 17:30 as the start and 18:00 as the end. Times use the local 24-hour clock. A time earlier than the start means the following day.</p>
+<p>To record for two hours from now, leave Start blank and enter 120 in End. This also works while recording. The timer counts elapsed minutes, including any silence you skip. An end time or duration replaces the previous schedule.</p>
+<p>Keep StreamSift open, the computer awake and the same item playing. You can retune a receiver. Pausing, switching sources, stopping playback or quitting cancels a pending schedule or finishes the current file. Use the Record shortcut to cancel a pending schedule or stop recording early. Playback continues when the timer ends.</p>
+<p>Long WAV recordings continue in a new file before each part reaches 2 GiB. Each part has its own start and end times. Leave enough free space for the whole recording.</p>
 <h3>Finding your recordings</h3>
 <p>Press <kbd>Ctrl+Shift+N</kbd> to open the recordings folder. The filename shows the local start time. When recording finishes, StreamSift adds the stop time, including the date if it changed.</p>
 <p>For example, <code>StreamSift 2026-12-30 14-31-27 to 16-33-22.flac</code> covers just over two hours. With Skip silence on, the file might contain only five minutes of sound.</p>
@@ -433,7 +446,7 @@ dd { margin-bottom: .5rem; }
 <p>To use a guest OpenWebRX or OpenWebRX+ receiver, paste the receiver's page address into the search field. Play the result and press <kbd>Ctrl+T</kbd> when the player starts. You can change frequency and demodulation within the receiver's active band for your listening session. Your player needs to support live FLAC over HTTP, as it does for KiwiSDR.</p>
 <p>Choose <strong>OpenWebRX</strong> in <strong>Filter and Sort Receivers</strong> to see listed OpenWebRX receivers along with any from your current search or Favourites. <strong>Open Receiverbook</strong> in the same dialog opens the public directory in your browser.</p>
 <p><strong>Signal strength</strong> is available in Tune when the receiver reports it. In <strong>More Tuning Options</strong>, <strong>Narrow bandwidth</strong> takes effect immediately. OpenWebRX uses its full filter while a decoder is active. OpenWebRX also offers squelch and any text decoders advertised by the active receiver and compatible with USB or LSB. Use <strong>Apply</strong> for squelch, decoder and tone changes. <strong>Read latest</strong> moves to the newest line. <strong>Pause updates</strong> freezes the display while audio continues.</p>
-<p>Use Up and Down to tune, or type a frequency and press Enter. If the receiver supports it, check <strong>Force mono</strong> to reduce noise on a weak signal. Press <kbd>Alt+U</kbd> to read the tuner status, or reach it at the end of the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
+<p>In the frequency field, use Up and Down to tune one step or Page Up and Page Down to tune ten steps. With a 100 kHz step, Page Up tunes 1 MHz higher. You can also type a frequency and press Enter. If the receiver supports it, check <strong>Force mono</strong> to reduce noise on a weak signal. Press <kbd>Alt+U</kbd> to read the tuner status, or reach it at the end of the Tab order. Escape closes Tune. These changes affect everyone listening to the shared receiver.</p>
 <h2 id="credits">Credits and support</h2>
 <p>Selected listings from <a href="https://github.com/niftyopen/OpenStations">OpenStations by niftyopen</a> are adapted for local search under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
 <p>Artwork by Alice Louis</p>

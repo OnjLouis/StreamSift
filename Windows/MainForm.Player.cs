@@ -38,6 +38,7 @@ internal sealed partial class MainForm
 
     private void TogglePlayer(Form caller)
     {
+        if (caller == openTuner && InternalPlayer != null) { OpenReceiverPlayer(caller); return; }
         if (playerView != null) { playerView.Close(); return; }
         ShowPlayer(caller);
     }
@@ -58,6 +59,7 @@ internal sealed partial class MainForm
     private void ShowPlayer(Form? caller)
     {
         playerView = new PlayerWindow(this);
+        if (!restoreLastResults) playerView.Opacity = 0;
         playerView.FormClosed += (_, _) => playerView = null;
         if (caller == null)
         {
@@ -124,9 +126,8 @@ internal sealed partial class MainForm
         private readonly MainForm main;
         internal MainForm PlayerOwner => main;
         private readonly TextBox title = new() { AccessibleName = "Playback status", ReadOnly = true, Multiline = true, Dock = DockStyle.Fill };
-        private readonly Button toggle, previous, next, record, stop, tune;
-        private readonly CheckBox advance = new() { Text = "&Auto-advance files", AutoSize = true,
-            AccessibleDescription = "Play the next file or episode when this one finishes." };
+        private readonly Button toggle, previous, next, record, schedule, stop, tune;
+        private readonly CheckBox advance = new() { Text = "&Auto-advance files", AutoSize = true };
         private readonly TrackBar volume = new() { AccessibleName = "Playback volume", Maximum = 100, TickStyle = TickStyle.None,
             SmallChange = 1, LargeChange = 5, Dock = DockStyle.Fill };
         private readonly TrackBar position = new() { AccessibleName = "Playback position in seconds", TickStyle = TickStyle.None, Dock = DockStyle.Fill };
@@ -173,9 +174,11 @@ internal sealed partial class MainForm
             timer.Tick += (_, _) => UpdateSpectrum();
             var transport = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-            Button Add(FlowLayoutPanel bar, string text, Action action)
+            Button Add(FlowLayoutPanel bar, string text, Action action, string? shortcut = null)
             {
-                var button = new Button { Text = text, AutoSize = true };
+                Button button = shortcut == null ? new Button() : new ShortcutButton { ShortcutText = shortcut };
+                button.Text = text;
+                button.AutoSize = true;
                 button.Click += (_, _) => { action(); if (!IsDisposed) RefreshPlayer(); };
                 bar.Controls.Add(button);
                 return button;
@@ -185,8 +188,8 @@ internal sealed partial class MainForm
             next = Add(transport, "&Next", () => main.Transport(1));
             stop = Add(transport, "&Stop", () => main.ReceiverControl(true));
             record = Add(actions, "&Record", () => main.ReceiverControl(false));
-            tune = Add(actions, "&Tune...", Tune);
-            tune.AccessibleDescription = "Ctrl+T. Tune this receiver.";
+            schedule = Add(actions, "Schedule recording...", Schedule, "Ctrl+H");
+            tune = Add(actions, "&Tune...", Tune, "Ctrl+T");
             advance.Checked = main.preferences.AutoAdvance;
             advance.CheckedChanged += (_, _) =>
             {
@@ -217,10 +220,59 @@ internal sealed partial class MainForm
             RefreshPlayer();
         }
 
-        private void Tune()
+        internal void Tune()
         {
+            if (main.openTuner is { Visible: true } tuner)
+            {
+                if (Owner == tuner) Close();
+                tuner.Activate();
+                return;
+            }
             if (main.playingReceiver is { } receiver && main.CanTuneReceiver(receiver))
                 _ = main.TuneFmReceiverAsync(this, receiver, message => main.SetStatus(message));
+        }
+
+        private void Schedule()
+        {
+            if (main.InternalPlayer is not { IsPlaying: true } player) return;
+            using var form = new Form { Text = "Schedule recording", StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ShowInTaskbar = false };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(12), AutoSize = true, ColumnCount = 1 };
+            form.Controls.Add(layout);
+            var start = new TextBox { AccessibleName = "Start time, blank for now", Dock = DockStyle.Fill, Enabled = !player.Recording };
+            var end = new TextBox { AccessibleName = "End time or duration in minutes", Dock = DockStyle.Fill, Text = "120" };
+            layout.Controls.Add(new Label { Text = "&Start time (HH:mm), blank for now:", AutoSize = true });
+            layout.Controls.Add(start);
+            layout.Controls.Add(new Label { Text = "&End time (HH:mm) or duration in minutes:", AutoSize = true });
+            layout.Controls.Add(end);
+            var buttons = new FlowLayoutPanel { AutoSize = true };
+            var ok = new ShortcutButton { Text = "Schedule", ShortcutText = "Enter", AutoSize = true };
+            var cancel = new ShortcutButton { Text = "Cancel", ShortcutText = "Esc", DialogResult = DialogResult.Cancel, AutoSize = true };
+            buttons.Controls.AddRange([ok, cancel]);
+            layout.Controls.Add(buttons);
+            form.AcceptButton = ok;
+            form.CancelButton = cancel;
+            form.HelpRequested += (_, e) =>
+            {
+                using var help = new TextDialog("Recording schedule", RecordingWindow.Help, main.OpenManual, isHelp: true);
+                help.ShowDialog(form);
+                e.Handled = true;
+            };
+            ok.Click += (_, _) =>
+            {
+                if (!RecordingWindow.TryCreate(start.Text, end.Text, DateTimeOffset.Now, out var plan))
+                {
+                    MessageBox.Show(form, RecordingWindow.Invalid, form.Text);
+                    return;
+                }
+                if (main.InternalPlayer != player || !player.IsPlaying) main.SetStatus("Playback changed. Schedule cancelled.");
+                else main.SetStatus(player.ScheduleRecording(plan, main.preferences.RecordingFolder,
+                    main.preferences.RecordingFormat, main.preferences.SkipSilenceDb));
+                main.RefreshRecording();
+                form.Close();
+            };
+            form.ShowDialog(this);
         }
 
         internal void RefreshPlayer()
@@ -229,15 +281,16 @@ internal sealed partial class MainForm
             var player = main.InternalPlayer;
             bool playing = player?.IsPlaying == true;
             string text = main.PlayerStatus;
+            if (player?.RecordingStatus is { Length: > 0 } status) text += Environment.NewLine + status;
             if (title.Text != text) title.Text = text;
             previous.Enabled = main.playback.Move(-1) != null;
             next.Enabled = main.playback.Move(1) != null;
             toggle.Text = playing ? "&Pause" : "&Play";
-            stop.Enabled = record.Enabled = playing;
+            schedule.Enabled = stop.Enabled = record.Enabled = playing;
             tune.Visible = playing && main.playingReceiver is { } receiver && main.CanTuneReceiver(receiver);
-            tune.Enabled = main.fmdxTune == null;
+            tune.Enabled = main.fmdxTune == null || main.openTuner is { Visible: true };
             advance.Visible = main.CanSeek;
-            record.Text = player?.Recording == true ? "Stop &recording" : "&Record";
+            record.Text = player?.Recording == true ? "Stop &recording" : player?.Scheduled == true ? "Cancel scheduled &recording" : "&Record";
             updating = true;
             volume.Value = main.preferences.ReceiverVolume;
             level.Text = $"Volume {volume.Value}%";
@@ -253,10 +306,29 @@ internal sealed partial class MainForm
             updating = false;
         }
 
+        internal string HelpFor(Control? focused)
+        {
+            var player = main.InternalPlayer;
+            if (focused == title) return ContextGuide.PlaybackStatus;
+            if (focused == position) return ContextGuide.PlaybackPosition(main.preferences.SkipBack, main.preferences.SkipForward);
+            if (focused == volume) return ContextGuide.PlaybackVolume;
+            if (focused == previous) return ContextGuide.PreviousItem;
+            if (focused == toggle) return ContextGuide.PlayPause(player?.IsPlaying == true);
+            if (focused == next) return ContextGuide.NextItem;
+            if (focused == stop) return ContextGuide.StopPlayback;
+            if (focused == record) return ContextGuide.Record(player?.Recording == true, player?.Scheduled == true);
+            if (focused == schedule) return ContextGuide.Schedule(player?.Recording == true);
+            if (focused == tune) return ContextGuide.TunePlaying;
+            if (focused == advance) return ContextGuide.AdvanceFiles;
+            if (focused == CancelButton) return ContextGuide.ClosePlayer;
+            return ContextGuide.NowPlaying;
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData is Keys.Escape or (Keys.Control | Keys.P)) { Close(); return true; }
             if (keyData == (Keys.Control | Keys.T) && tune.Visible && tune.Enabled) { Tune(); return true; }
+            if (keyData == (Keys.Control | Keys.H) && schedule.Enabled) { schedule.PerformClick(); return true; }
             if (keyData == (Keys.Alt | Keys.U)) { title.Focus(); title.SelectAll(); return true; }
             if (keyData == Keys.OemPeriod) keyData = Keys.Control | Keys.OemPeriod;
             if (volume.Focused && keyData is Keys.Up or Keys.Down)
@@ -282,7 +354,7 @@ internal sealed partial class MainForm
             }
             if (keyData == Keys.F1)
             {
-                using var help = new TextDialog("Now Playing help", ContextGuide.NowPlaying, main.OpenManual, isHelp: true);
+                using var help = new TextDialog("Now Playing help", HelpFor(ActiveControl), main.OpenManual, isHelp: true);
                 help.ShowDialog(this);
                 return true;
             }

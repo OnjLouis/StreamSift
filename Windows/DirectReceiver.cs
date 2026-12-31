@@ -109,6 +109,19 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
     private int disposed;
     private int rate, channels;
     private AudioRecording? recording;
+    private System.Threading.Timer? recordingTimer;
+    private RecordingWindow? window;
+    internal bool Scheduled { get { lock (gate) return window != null; } }
+    internal string RecordingStatus
+    {
+        get
+        {
+            lock (gate) return window is { } plan
+                ? (recording == null ? $"Scheduled from {plan.Start.LocalDateTime:ddd HH:mm}" : "Recording") +
+                    $" until {plan.End.LocalDateTime:ddd HH:mm}."
+                : RecordingError ?? "";
+        }
+    }
     private Task? worker;
     private int blocks;
     private readonly AudioSpectrum spectrum = new();
@@ -206,7 +219,7 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
                 stop.Token.ThrowIfCancellationRequested();
                 blocks++;
                 try { lock (gate) recording?.Write(data); }
-                catch (IOException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     StopRecording();
                     RecordingError = "Recording stopped. Check the available space in the recording folder.";
@@ -282,10 +295,11 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
 
     internal string ToggleRecording(string? directory = null, string format = "WAV", int skipSilenceDb = 0)
     {
-        if (Recording)
+        if (Recording || Scheduled)
         {
+            bool pending = !Recording;
             StopRecording();
-            return RecordingError ?? "Recording saved.";
+            return RecordingError ?? (pending ? "Scheduled recording cancelled." : "Recording saved.");
         }
         try { return $"Recording to {StartRecording(directory, format, skipSilenceDb)}"; }
         catch (InvalidDataException e) { return e.Message; }
@@ -310,10 +324,66 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
         }
     }
 
+    internal string ScheduleRecording(RecordingWindow plan, string? folder, string format, int threshold)
+    {
+        System.Threading.Timer? timer = null;
+        lock (gate)
+        {
+            if (!IsPlaying) return "Play audio in StreamSift first.";
+            if (plan.End <= DateTimeOffset.Now || plan.End <= plan.Start) return RecordingWindow.Invalid;
+            if (recording != null && plan.Start > DateTimeOffset.Now) return "Already recording. Leave the start blank.";
+            recordingTimer?.Dispose();
+            RecordingError = null;
+            window = plan;
+            timer = new System.Threading.Timer(Tick);
+            recordingTimer = timer;
+            Advance(timer);
+            return RecordingStatus;
+        }
+
+        void Tick(object? state)
+        {
+            lock (gate)
+            {
+                if (timer == null || recordingTimer != timer || !IsPlaying) return;
+                bool wasRecording = Recording;
+                Advance(timer);
+                if (Scheduled && wasRecording == Recording) return;
+            }
+            changed();
+        }
+
+        void Advance(System.Threading.Timer active)
+        {
+            var now = DateTimeOffset.Now;
+            if (now >= plan.End)
+            {
+                StopRecording();
+                return;
+            }
+            if (now >= plan.Start && recording == null)
+            {
+                try { StartRecording(folder, format, threshold); }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or
+                    ArgumentException or System.ComponentModel.Win32Exception or NotSupportedException)
+                {
+                    StopRecording();
+                    RecordingError = "Could not start the scheduled recording. Check recording settings and disk space.";
+                    return;
+                }
+            }
+            var wait = (recording == null ? plan.Start : plan.End) - DateTimeOffset.Now;
+            active.Change(Math.Clamp((long)Math.Ceiling(wait.TotalMilliseconds), 1, 10000), Timeout.Infinite);
+        }
+    }
+
     internal void StopRecording()
     {
         lock (gate)
         {
+            recordingTimer?.Dispose();
+            recordingTimer = null;
+            window = null;
             try { recording?.Dispose(); }
             catch (IOException) { RecordingError = "Could not finish writing the recording."; }
             finally { recording = null; }
@@ -355,6 +425,7 @@ internal sealed class WaveRecording : IDisposable
 {
     private readonly BinaryWriter writer;
     private const int HeaderLength = 44;
+    internal long Length => writer.BaseStream.Position;
     internal string Path { get; }
 
     internal WaveRecording(string file, int rate, int channels)

@@ -1420,6 +1420,13 @@ internal sealed partial class MainForm : AppearanceForm
             frequency.UpButton();
             if (frequency.Value != 92.925m || tuningStep != 25) return 1;
             var frequencyEdit = frequency.Controls.OfType<TextBox>().Single();
+            // PreProcessMessage adds modifier keys held on the host during the test.
+            var processFrequencyKey = frequencyEdit.GetType().GetMethod("ProcessCmdKey",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            bool PageTune(Keys key) => (bool)processFrequencyKey.Invoke(frequencyEdit, [new Message(), key])!;
+            if (!PageTune(Keys.PageUp) || frequency.Value != 93.175m ||
+                !PageTune(Keys.PageDown) || frequency.Value != 92.925m || frequency.Increment != 0.025m)
+                return 56;
             tuning.ActiveControl = step;
             frequencyEdit.SelectionStart = frequencyEdit.TextLength;
             frequencyEdit.SelectionLength = 0;
@@ -1431,11 +1438,17 @@ internal sealed partial class MainForm : AppearanceForm
             }
             frequencyEdit.SelectedText = 98.25m.ToString(System.Globalization.CultureInfo.CurrentCulture);
             if (frequency.Value != 98.25m) return 1;
-            if (!sentFrequencies.SequenceEqual(new[] { 93.0m, 92.9m, 92.925m }))
+            if (!sentFrequencies.SequenceEqual(new[] { 93.0m, 92.9m, 92.925m, 93.175m, 92.925m }))
             {
                 Console.Error.WriteLine("Each spin action must tune immediately. Typing or selecting a step must wait for an explicit tune.");
                 return 1;
             }
+            frequency.Value = frequency.Maximum - 0.01m;
+            if (!PageTune(Keys.PageUp) || frequency.Value != frequency.Maximum ||
+                !PageTune(Keys.PageUp) || sentFrequencies.Count != 6) return 57;
+            frequency.Value = frequency.Minimum + 0.01m;
+            if (!PageTune(Keys.PageDown) || frequency.Value != frequency.Minimum ||
+                !PageTune(Keys.PageDown) || sentFrequencies.Count != 7) return 58;
         }
         using (var stream = new MemoryStream())
         using (var kiwi = new KiwiAudio(new FmdxConnection(
@@ -1503,6 +1516,8 @@ internal sealed partial class MainForm : AppearanceForm
             _ => Task.FromResult("Tuned."), () => { }, checkUpdates: false))
         {
             bool orphaned = false;
+            bool switched = true;
+            var showPlayer = tuning.AddNowPlaying(() => OpenReceiverPlayer(tuning));
             using var deadline = new System.Windows.Forms.Timer { Interval = 500 };
             deadline.Tick += (_, _) =>
             {
@@ -1513,6 +1528,17 @@ internal sealed partial class MainForm : AppearanceForm
             tuning.Opacity = nested.Opacity = 0;
             tuning.Shown += (_, _) => tuning.BeginInvoke(() =>
             {
+                openTuner = tuning;
+                for (int attempt = 0; attempt < 4; attempt++)
+                {
+                    showPlayer.PerformClick();
+                    var current = playerView;
+                    showPlayer.PerformClick();
+                    switched &= current != null && current == playerView && current.Owner == tuning;
+                    current?.Tune();
+                    switched &= playerView == null && tuning.Visible;
+                }
+                openTuner = null;
                 nested.Shown += (_, _) => nested.BeginInvoke(() =>
                 {
                     deadline.Start();
@@ -1523,6 +1549,7 @@ internal sealed partial class MainForm : AppearanceForm
             });
             tuning.ShowDialog();
             if (orphaned) return 51;
+            if (!switched) return 53;
         }
         var browseFolder = Path.Combine(Path.GetTempPath(), "StreamSift-frequency-" + Guid.NewGuid().ToString("N"));
         try
@@ -1660,6 +1687,9 @@ internal sealed partial class MainForm : AppearanceForm
                 return 1;
             }
             var randomReceiver = receiverButtons.Controls.OfType<Button>().Single(button => button.Text == "Play ran&dom");
+            var playerAction = picker.AddNowPlaying(() => { });
+            if (playerAction.AccessibilityObject.KeyboardShortcut != "Ctrl+P" ||
+                !picker.HelpFor(playerAction).Contains("Ctrl+P", StringComparison.Ordinal)) return 52;
             var cancelAction = (Button)picker.CancelButton!;
             if (receiverButtons.GetNextControl(playReceiver, true) != randomReceiver ||
                 receiverButtons.Controls.OfType<Button>().Any(button => button != cancelAction && button.TabIndex >= cancelAction.TabIndex) ||
@@ -1820,6 +1850,20 @@ internal sealed partial class MainForm : AppearanceForm
             previewCommand.ShortcutKeyDisplayString == "Enter";
         using var playerFixture = new PlayerWindow(this);
         playerFixture.RefreshPlayer();
+        var playerActions = playerFixture.Controls.OfType<TableLayoutPanel>().Single()
+            .Controls.OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.OfType<Button>()).ToArray();
+        foreach (var (label, shortcut) in new[] { ("Schedule recording...", "Ctrl+H"), ("&Tune...", "Ctrl+T") })
+        {
+            var action = playerActions.Single(button => button.Text == label);
+            if (!string.IsNullOrEmpty(action.AccessibilityObject.Description) ||
+                action.AccessibilityObject.KeyboardShortcut != shortcut || !ContextGuide.NowPlaying.Contains(shortcut)) return 54;
+        }
+        var playerControls = playerFixture.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<FlowLayoutPanel>()
+            .SelectMany(row => row.Controls.Cast<Control>()).Concat(playerFixture.Controls.OfType<TableLayoutPanel>().Single()
+            .Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<TrackBar>()).ToArray();
+        var playerHelp = playerControls.Select(playerFixture.HelpFor).ToArray();
+        if (playerHelp.Length != 11 || playerHelp.Any(text => string.IsNullOrWhiteSpace(text) || text == ContextGuide.NowPlaying) ||
+            playerHelp.Distinct().Count() != playerHelp.Length) return 55;
         ok &= ((Button)playerFixture.CancelButton!).AccessibilityObject.KeyboardShortcut == "Esc" &&
             playerFixture.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<TableLayoutPanel>().Single()
                 .Controls.OfType<TrackBar>().Any(bar => bar.AccessibleName == "Playback volume" && bar.Maximum == 100);

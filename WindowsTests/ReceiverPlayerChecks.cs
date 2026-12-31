@@ -138,6 +138,20 @@ internal static class ReceiverPlayerChecks
         Directory.CreateDirectory(captures);
         var start = new DateTime(2026, 12, 30, 10, 36, 44, 696);
         var recordingTime = start;
+        var tonight = new DateTimeOffset(new DateTime(2026, 12, 31, 23, 45, 0, DateTimeKind.Local));
+        check(RecordingWindow.TryCreate("00:15", "00:45", tonight, out var later) &&
+            later.Start == tonight.AddMinutes(30) && later.End == tonight.AddHours(1), "Next-day recording window");
+        check(RecordingWindow.TryCreate("", "120", tonight, out var instant) && instant.Start == tonight &&
+            instant.End == tonight.AddHours(2), "Duration starts now");
+        check(!RecordingWindow.TryCreate("23:00", "23:00", tonight, out _) &&
+            !RecordingWindow.TryCreate("", "0", tonight, out _), "Reject ambiguous recording times");
+        var parts = Directory.CreateDirectory(Path.Combine(captures, "parts")).FullName;
+        using (var split = new AudioRecording(parts, 12000, 2, "WAV", () => start, waveLimit: 52))
+            foreach (byte n in new byte[] { 1, 2, 3, 4, 5 }) split.Write([n, 0, n, 0]);
+        var chunks = Directory.GetFiles(parts).OrderBy(f => f, StringComparer.Ordinal).Select(File.ReadAllBytes).ToArray();
+        check(chunks.Length == 3 && chunks.All(b => b.Length <= 52 && BitConverter.ToInt32(b, 40) == b.Length - 44)
+            && chunks.SelectMany(b => b.Skip(44)).Where((_, i) => i % 4 == 0).SequenceEqual(new byte[] { 1,2,3,4,5 }),
+            "WAV rotation preserves every frame and finalises all headers");
         foreach (var suffix in new[] { "", "_1", "_2" })
         {
             recordingTime = start;
@@ -326,6 +340,10 @@ internal static class ReceiverPlayerChecks
         check(latency.Target == 7, "Limit extra buffering after repeated starvation");
         for (int i = 1; i <= 10; i++) latency.Observe(false, now + 20000 + 16000 * i);
         check(latency.Target == 3, "Return to the short queue once stable");
+        foreach (var (from, down, up) in new[] { (0, 0, 1), (1, 0, 2), (10, 9, 11), (19, 18, 20),
+            (20, 19, 25), (22, 20, 27), (25, 20, 30), (99, 94, 100), (100, 95, 100) })
+            check(PlaybackVolume.Step(from, false) == down && PlaybackVolume.Step(from, true) == up,
+                $"Volume shortcut step at {from}%");
         int writes = 0, level = 0, failures = 0;
         var destination = Path.Combine(directory, "volume");
         var pending = new ReceiverVolumeSave(() =>
@@ -372,6 +390,16 @@ internal static class ReceiverPlayerChecks
         check(player.IsPlaying && sink.Last.AsSpan(0, 4).SequenceEqual(new byte[] { 0x34, 0x12, 0xcd, 0xab }),
             "Direct playback preserves the two SDR channels");
         var original = sink.Last;
+        var scheduled = Directory.CreateDirectory(Path.Combine(directory, "scheduled")).FullName;
+        var due = DateTimeOffset.Now.AddMilliseconds(200);
+        player.ScheduleRecording(new RecordingWindow(due, due.AddMilliseconds(350)), scheduled, "WAV", 0);
+        check(player.Scheduled && !player.Recording && !Directory.EnumerateFiles(scheduled).Any(), "No early recording");
+        while (!player.Recording) await Task.Delay(20, timeout.Token);
+        while (player.Recording) await Task.Delay(20, timeout.Token);
+        check(!player.Scheduled && Directory.GetFiles(scheduled).Length == 1 && player.IsPlaying, "Timer stops even during squelch");
+        player.ScheduleRecording(new RecordingWindow(DateTimeOffset.Now.AddHours(1), DateTimeOffset.Now.AddHours(2)), scheduled, "WAV", 0);
+        player.ToggleRecording();
+        check(!player.Scheduled && !player.Recording, "Record cancels a pending timer");
         player.ConfigureOutput(50, "");
         source.Blocks.Release();
         await sink.Writes.WaitAsync(timeout.Token);

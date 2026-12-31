@@ -272,6 +272,9 @@ struct FMReceiverPickerState {
 }
 
 @MainActor final class FMReceiverPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    var playerAvailable: () -> Bool = { false }
+    var openPlayer: (() -> Void)? { didSet { panel.openPlayer = openPlayer } }
+    var window: NSWindow { panel }
     private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
         styleMask: [.titled], backing: .buffered, defer: false)
     private let filter = NSSearchField()
@@ -388,7 +391,8 @@ struct FMReceiverPickerState {
         cancel.setAccessibilityHelp("Escape. Leave the receiver list without stopping playback.")
         status.setAccessibilityHelp("Read loading, playback and access messages.")
         receiverNotes.preferredMaxLayoutWidth = 420
-        let stack = NSStackView(views: [filter, options, bandOptions, tuningOptions, scroller, status, buttons, website, receiverNotes, cancel])
+        let footer = NSStackView(views: [panel.nowPlaying, cancel])
+        let stack = NSStackView(views: [filter, options, bandOptions, tuningOptions, scroller, status, buttons, website, receiverNotes, footer])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -404,7 +408,7 @@ struct FMReceiverPickerState {
             if self.play.isEnabled { order.append(self.play) }
             if self.random.isEnabled { order.append(self.random) }
             return order + [self.provider, self.country, self.band, self.hideShared, self.access, self.sort] +
-                [self.check, self.favourite, self.website].filter { $0.isEnabled } + [self.cancel]
+                [self.check, self.favourite, self.website, self.panel.nowPlaying].filter { $0.isEnabled && !$0.isHidden } + [self.cancel]
         }
         panel.enter = { [weak self] shifted in
             guard let self else { return false }
@@ -481,6 +485,7 @@ struct FMReceiverPickerState {
     func setStatus(_ message: String) { status.stringValue = message }
 
     func update() {
+        panel.nowPlaying.isHidden = !playerAvailable()
         let current = playing()
         if shownPlaying != current {
             let previous = shownPlaying
@@ -636,6 +641,14 @@ struct FMReceiverPickerState {
 }
 
 @MainActor private final class FMShortcutWindow: KeyboardWindow {
+    var openPlayer: (() -> Void)? { didSet { nowPlaying.isHidden = openPlayer == nil } }
+    lazy var nowPlaying: NSButton = {
+        let button = NSButton(title: "Now Playing", target: self, action: #selector(showPlayer))
+        button.isHidden = true
+        button.setAccessibilityHelp("Command+P. Open playback and recording controls.")
+        return button
+    }()
+    @objc private func showPlayer() { openPlayer?() }
     var enter: ((Bool) -> Bool)?
     var openWebsite: (() -> Void)?
     var tune: (() -> Void)?
@@ -655,11 +668,17 @@ struct FMReceiverPickerState {
         if event.type == .keyDown {
             let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
             switch Int(event.keyCode) {
+            case kVK_ANSI_P:
+                if flags == .command, !nowPlaying.isHidden { showPlayer(); return }
             case kVK_Return, kVK_ANSI_KeypadEnter:
+                if flags == [], focusedView === nowPlaying { showPlayer(); return }
                 if flags == .option, let openWebsite { openWebsite(); return }
                 if flags == [] || flags == .shift, enter?(flags == .shift) == true { return }
             case kVK_UpArrow, kVK_DownArrow:
                 if flags == [], spin?(Int(event.keyCode) == kVK_UpArrow ? 1 : -1) == true { return }
+            case kVK_PageUp, kVK_PageDown:
+                let pageSteps = 10
+                if flags == [], spin?(Int(event.keyCode) == kVK_PageUp ? pageSteps : -pageSteps) == true { return }
             case kVK_F3:
                 if flags == [], let filter { filter(); return }
             case kVK_ANSI_T:
@@ -672,6 +691,8 @@ struct FMReceiverPickerState {
 }
 
 @MainActor final class FMTuningSheet: NSObject, NSTextFieldDelegate {
+    var openPlayer: (() -> Void)? { didSet { panel.openPlayer = openPlayer } }
+    func bringForward() { (panel.attachedSheet ?? panel).makeKeyAndOrderFront(nil) }
     private let panel = FMShortcutWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 290),
         styleMask: [.titled], backing: .buffered, defer: false)
     private let step = NSPopUpButton()
@@ -722,7 +743,7 @@ struct FMReceiverPickerState {
         step.action = #selector(stepChanged)
         label("Frequency step", for: step, hint: "Choose how far an arrow key changes the frequency.")
         field.delegate = self
-        label("Frequency in megahertz", for: field, hint: "Up and Down tune immediately. Type MHz and press Return. Shift+Tab moves to the step.")
+        label("Frequency in megahertz", for: field, hint: "Up or Down tunes one step. Page Up or Page Down tunes ten steps. Type MHz and press Return. Shift+Tab moves to the step.")
         field.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         tune.title = "Tune"
         tune.target = self
@@ -763,6 +784,7 @@ struct FMReceiverPickerState {
         let buttons = NSStackView(views: [tune])
         if session.receiver.hasSessionTuning { options.addArrangedSubview(listening) }
         else { buttons.addArrangedSubview(listening); options.isHidden = true }
+        buttons.addArrangedSubview(panel.nowPlaying)
         buttons.addArrangedSubview(close)
         let stack = NSStackView(views: [step, row, mode, mono, options, notice, buttons, audioStatusView, feedbackView])
         stack.orientation = .vertical
@@ -780,6 +802,7 @@ struct FMReceiverPickerState {
                 if self.directory.isHidden { order += [self.tune, self.listening] }
                 else { order += [self.directory, self.listening, self.tune] }
             }
+            if !self.panel.nowPlaying.isHidden { order.append(self.panel.nowPlaying) }
             order.append(self.close)
             if !self.audioStatusView.isHidden { order.append(self.audioStatus) }
             order.append(self.feedback)
@@ -1090,6 +1113,17 @@ extension FMTuningSheet {
         let frequency = "Frequency: 91.5 MHz."
         sheet.showFeedback(frequency, announce: false)
 
+        let originalSpin = sheet.panel.spin
+        var jumps: [Int] = []
+        sheet.panel.spin = { jumps.append($0); return true }
+        for code in [kVK_PageUp, kVK_PageDown, kVK_UpArrow, kVK_DownArrow] {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .function,
+                timestamp: 0, windowNumber: sheet.panel.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
+            sheet.panel.sendEvent(event)
+        }
+        sheet.panel.spin = originalSpin
+        guard jumps == [10, -10, 1, -1] else { throw UpdateFailure.invalid("Page and arrow tuning steps") }
         func pressTab(reverse: Bool = false) {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: reverse ? .shift : [],
                 timestamp: 0, windowNumber: sheet.panel.windowNumber, context: nil, characters: "\t",

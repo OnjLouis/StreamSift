@@ -1,5 +1,17 @@
 namespace StreamSift;
 
+internal static class PlaybackVolume
+{
+    private const int FineLimit = 20;
+    private const int NormalStep = 5;
+
+    internal static int Step(int level, bool up)
+    {
+        if (up) return Math.Min(100, level + (level < FineLimit ? 1 : NormalStep));
+        return level <= FineLimit ? Math.Max(0, level - 1) : Math.Max(FineLimit, level - NormalStep);
+    }
+}
+
 // Run on the UI context so a delayed save always includes the latest preferences.
 internal sealed class ReceiverVolumeSave(Action save, Action failed)
 {
