@@ -2,6 +2,7 @@ namespace StreamSift.Mobile;
 
 internal static class CastStation
 {
+    internal const int BufferTimeoutMilliseconds = 60_000;
     private const int MaxEntries = 128;
     private static readonly Dictionary<string, (string Mime, long Expires)> Formats = new();
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);

@@ -123,7 +123,7 @@ internal sealed partial class AndroidPlayback
             var info = new MediaInfo.Builder(row.Url.AbsoluteUri).SetContentType(mime)!
                 .SetStreamType(MediaInfo.StreamTypeLive)!.SetMetadata(metadata)!.Build()!;
             castPaused = false;
-            castDeadline = Android.OS.SystemClock.ElapsedRealtime() + 18000;
+            castDeadline = Android.OS.SystemClock.ElapsedRealtime() + CastStation.BufferTimeoutMilliseconds;
             SetState(TransportState.Buffering);
             client.Load(new MediaLoadRequestData.Builder().SetMediaInfo(info)!.Build()!);
             castPoll = CheckCast;
@@ -151,7 +151,7 @@ internal sealed partial class AndroidPlayback
                 }
                 else if (castDeadline == 0 && !castPaused)
                 {
-                    castDeadline = Android.OS.SystemClock.ElapsedRealtime() + 18000;
+                    castDeadline = Android.OS.SystemClock.ElapsedRealtime() + CastStation.BufferTimeoutMilliseconds;
                     SetState(TransportState.Buffering);
                 }
             }
@@ -210,7 +210,7 @@ internal sealed partial class AndroidPlayback
             player.Failed?.Invoke("Could not connect to the Cast device.");
         public void OnSessionSuspended(Object session, int reason)
         {
-            if (session.Equals(player.castSession)) player.castDeadline = Android.OS.SystemClock.ElapsedRealtime() + 18000;
+            if (session.Equals(player.castSession)) player.castDeadline = Android.OS.SystemClock.ElapsedRealtime() + CastStation.BufferTimeoutMilliseconds;
         }
         public void OnSessionResumeFailed(Object session, int error) => OnSessionEnded(session, error);
         public void OnSessionResumed(Object session, bool suspended) { }
