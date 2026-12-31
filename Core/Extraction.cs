@@ -42,6 +42,8 @@ internal static class Extraction
     internal static Link? PublicPlayerSource(Uri page)
     {
         if (TuneIn.Source(page) is Link tuneIn) return tuneIn;
+        if (IHeart.LiveStationId(page) is string iheart)
+            return new Link(IHeart.StationRecord(iheart), page, LinkKind.DedicatedPlayer);
         if (page.IsDefaultPort && page.IdnHost is "krcl.org" or "www.krcl.org" &&
             page.AbsolutePath.TrimEnd('/') is "" or "/listen-live")
             return new Link(new Uri("https://stream.xmission.com/krcl-high"), page, LinkKind.Audio,
@@ -85,6 +87,10 @@ internal static class Extraction
             else if (page.Scheme == "https" && page.IsDefaultPort && page.IdnHost == TritonHost &&
                      page.AbsolutePath == TritonProvisioning)
                 TritonMounts(trim);
+            else if (IHeart.IsStationRecord(page))
+                foreach (var (url, name) in IHeart.Streams(trim))
+                    Add(url, url.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ? LinkKind.Playlist : LinkKind.Audio,
+                        StationName(name) ?? source.Name, true, nameOrigin: NameOrigin.Directory, keepAddress: true);
             else if (trim.StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase) ||
                 HasExtension(page, ".m3u", ".m3u8") && !trim.StartsWith('<'))
                 M3u(trim);
@@ -213,6 +219,13 @@ internal static class Extraction
                 if (ProviderIdentifier(station))
                     Add($"https://{TritonHost}{TritonProvisioning}?version=1.9&station={station}",
                         LinkKind.DedicatedPlayer, source.Name ?? station);
+                return;
+            }
+            if (IHeart.LiveStationId(page) != null || IHeart.IsStationSite(page))
+            {
+                // The rest of these pages is news and promotion that embeds other stations.
+                foreach (var id in IHeart.PageStations(page, body, document.QuerySelectorAll("a[href]").Select(a => a.GetAttribute("href"))))
+                    Add(IHeart.StationRecord(id).AbsoluteUri, LinkKind.DedicatedPlayer, title);
                 return;
             }
             if (IsGlobalPlayer(page))
