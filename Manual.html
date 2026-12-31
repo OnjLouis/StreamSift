@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.6.2</p>
+<p id="current-version">Version 1.6.3</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,8 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.6.3</h3>
+<p>Choose Auto in Recording to save FM-DX audio without re-encoding it.</p>
 <h3>1.6.2</h3>
 <ul>
 <li>Schedule a recording in Now Playing with Control+H. Choose a start and end time or record for a number of minutes. WAV recordings continue in a new file before reaching the size limit.</li>
@@ -332,6 +334,7 @@ dd { margin-bottom: .5rem; }
 <p>In Now Playing, press <kbd>Ctrl+H</kbd> or choose Schedule Recording. For the last half hour of a programme ending at 18:00, enter 17:30 as the start and 18:00 as the end. Times use the local 24-hour clock. A time earlier than the start means the following day.</p>
 <p>To record for two hours from now, leave Start blank and enter 120 in End. This also works while recording. The timer counts elapsed minutes, including any silence you skip. An end time or duration replaces the previous schedule.</p>
 <p>Keep StreamSift open, the computer awake and the same item playing. You can retune a receiver. Pausing, switching sources, stopping playback or quitting cancels a pending schedule or finishes the current file. Use the Record shortcut to cancel a pending schedule or stop recording early. Playback continues when the timer ends.</p>
+<p><strong>Auto</strong> copies complete MP3 frames from FM-DX receivers. For other receivers, stations and files, Auto saves WAV at the playback decoder's sample rate and channel count. If you skip silence, Auto always uses WAV. Auto works without a separate recording encoder.</p>
 <p>Long WAV recordings continue in a new file before each part reaches 2 GiB. Each part has its own start and end times. Leave enough free space for the whole recording.</p>
 <h3>Finding your recordings</h3>
 <p>Press <kbd>Ctrl+Shift+N</kbd> to open the recordings folder. The filename shows the local start time. When recording finishes, StreamSift adds the stop time, including the date if it changed.</p>

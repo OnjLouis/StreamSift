@@ -561,7 +561,7 @@ final class StreamTable: NSTableView {
         general.edgeInsets = NSEdgeInsets(top: 15, left: 15, bottom: 15, right: 15)
         recordingFormat.addItems(withTitles: Preferences.recordingFormats)
         recordingFormat.selectItem(withTitle: current.recordingFormat)
-        label("Recording format", for: recordingFormat, hint: "WAV and FLAC keep the original quality. MP3 and Opus save space.")
+        label("Recording format", for: recordingFormat, hint: "Auto copies FM-DX MP3 directly. Other sources and recordings that skip silence use WAV.")
         recordingFolder.stringValue = current.recordingFolder ?? Preferences.defaultFolder.path
         recordingFolder.isEditable = false
         recordingFolder.isSelectable = true
@@ -573,7 +573,7 @@ final class StreamTable: NSTableView {
         label("Use Default Recording Folder", for: resetRecording, hint: "Save new recordings in the StreamSift folder inside Music.")
         let recordingRow = NSStackView(views: [NSTextField(labelWithString: "Folder:"), recordingFolder])
         let formatRow = NSStackView(views: [NSTextField(labelWithString: "Format:"), recordingFormat])
-        let note = NSTextField(wrappingLabelWithString: "Changes apply to your next recording. WAV works on its own. FLAC, MP3 and Opus need FFmpeg.")
+        let note = NSTextField(wrappingLabelWithString: "Auto and WAV work on their own. FLAC, MP3 and Opus need FFmpeg.")
         silence.addItems(withTitles: Preferences.silenceLevels.map { $0 == 0 ? "Off" : "\($0) dBFS" })
         silence.selectItem(at: Preferences.silenceLevels.firstIndex(of: current.skipSilenceDb) ?? 0)
         label("Skip silence", for: silence, hint: "Off records continuously. Try minus 60 dBFS with squelch. A level closer to zero cuts more sound, including quiet speech. Playback volume has no effect.")

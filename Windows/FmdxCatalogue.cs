@@ -194,6 +194,7 @@ internal static class FmdxAudio
 
 internal abstract class ReceiverAudioStream : IDisposable
 {
+    internal virtual bool SuppliesMp3 => false;
     private byte[]? preroll;
     private int prerollOffset;
     protected virtual int PrerollBytes => 2 * 1024;
@@ -227,6 +228,8 @@ internal abstract class ReceiverAudioStream : IDisposable
 
 internal sealed class FmdxAudioStream(WebSocket socket, FmdxConnection? connection = null) : ReceiverAudioStream
 {
+    internal override bool SuppliesMp3 => true;
+
     protected override async ValueTask<int> ReadAudioAsync(Memory<byte> buffer, CancellationToken token)
     {
         while (true)

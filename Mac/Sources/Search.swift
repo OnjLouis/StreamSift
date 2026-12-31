@@ -371,7 +371,7 @@ struct Preferences: Equatable {
     static let skipIntervals = [5, 10, 15, 30, 60]
     var skipBack = 15
     var skipForward = 30
-    static let recordingFormats = ["WAV", "FLAC", "MP3", "Opus"]
+    static let recordingFormats = ["WAV", "FLAC", "MP3", "Opus", "Auto"]
     var recordingFormat = "WAV"
     static let silenceLevels = [0, -70, -60, -50, -40, -30]
     var skipSilenceDb = 0

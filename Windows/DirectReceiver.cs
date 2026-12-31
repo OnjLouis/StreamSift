@@ -160,7 +160,7 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
             using var read = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             var raw = source as IReceiverPcm;
             read.CancelAfter(TimeSpan.FromSeconds(12));
-            using var mp3 = raw == null ? new NLayer.MpegFile(new ReceiverStream(source, read.Token)) : null;
+            using var mp3 = raw == null ? new NLayer.MpegFile(new ReceiverStream(source, read.Token, this)) : null;
             rate = raw?.Rate ?? mp3!.SampleRate;
             channels = raw?.Channels ?? mp3!.Channels;
             if (rate is < 8000 or > 48000 || channels is not (1 or 2)) throw new InvalidDataException();
@@ -318,7 +318,8 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
             directory ??= AudioRecording.DefaultFolder;
             if (!Path.IsPathFullyQualified(directory)) throw new IOException("Invalid recording folder.");
             Directory.CreateDirectory(directory);
-            recording = new AudioRecording(directory, rate, channels, format, skipSilenceDb: skipSilenceDb);
+            recording = new AudioRecording(directory, rate, channels, format, skipSilenceDb: skipSilenceDb,
+                fmMp3: source.SuppliesMp3);
             RecordingError = null;
             return recording.Path;
         }
@@ -399,13 +400,25 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
         else _ = worker.ContinueWith(_ => stop.Dispose(), TaskScheduler.Default);
     }
 
-    private sealed class ReceiverStream(ReceiverAudioStream audio, CancellationToken token) : Stream
+    private void CaptureSource(ReadOnlySpan<byte> data)
+    {
+        try { lock (gate) recording?.WriteSource(data); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StopRecording();
+            RecordingError = "Recording stopped. Check the available space in the recording folder.";
+            changed();
+        }
+    }
+
+    private sealed class ReceiverStream(ReceiverAudioStream audio, CancellationToken token, DirectReceiver owner) : Stream
     {
         private long position;
         public override int Read(byte[] buffer, int offset, int count)
         {
             if (count == 0) return 0;
             int read = audio.ReadAsync(buffer.AsMemory(offset, count), token).AsTask().GetAwaiter().GetResult();
+            if (audio.SuppliesMp3) owner.CaptureSource(buffer.AsSpan(offset, read));
             position += read;
             return read;
         }

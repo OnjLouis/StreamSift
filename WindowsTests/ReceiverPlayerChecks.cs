@@ -24,6 +24,7 @@ internal static class ReceiverPlayerChecks
 
     private sealed class SilentFm : ReceiverAudioStream
     {
+        internal override bool SuppliesMp3 => true;
         // MPEG-1 layer III, 128 kbps at 48 kHz, with empty granules.
         private readonly byte[] frame = new byte[384];
         private int position;
@@ -136,6 +137,17 @@ internal static class ReceiverPlayerChecks
         check(reloaded.RecordingFolder == captures && reloaded.RecordingFolder != reloaded.PlaylistFolder &&
             new Preferences().SkipSilenceDb == 0 && reloaded.SkipSilenceDb == -60 && reloaded.RecordingFormat == "FLAC", "Recordings have their own persistent directory and format.");
         Directory.CreateDirectory(captures);
+        var originalMp3 = new AudioRecording(captures, 48000, 2, "Auto", fmMp3: true);
+        var packet = new byte[384];
+        packet[0] = 0xff; packet[1] = 0xfb; packet[2] = 0x94;
+        var expected = packet.Concat(packet).ToArray();
+        using (originalMp3)
+        {
+            var burst = packet.Skip(88).Concat(expected).Concat(packet.Take(90)).ToArray();
+            foreach (var chunk in burst.Chunk(17)) originalMp3.WriteSource(chunk);
+        }
+        check(File.ReadAllBytes(originalMp3.Path).SequenceEqual(expected),
+            "Auto skips partial MP3 frames at the start and end of a recording");
         var start = new DateTime(2026, 12, 30, 10, 36, 44, 696);
         var recordingTime = start;
         var tonight = new DateTimeOffset(new DateTime(2026, 12, 31, 23, 45, 0, DateTimeKind.Local));
@@ -197,7 +209,7 @@ internal static class ReceiverPlayerChecks
             File.ReadAllBytes(Capture(-60)).Length == 44 + 152 * 960, "Off records continuously and lower thresholds retain quiet audio.");
         if (AudioRecording.EncoderPath is { } encoderPath)
         {
-            foreach (string format in AudioRecording.Formats)
+            foreach (string format in AudioRecording.Formats.Where(f => f != "Auto"))
             {
                 var recording = new AudioRecording(captures, 12000, 2, format);
                 using (recording)
@@ -368,11 +380,25 @@ internal static class ReceiverPlayerChecks
         check(writes == 3 && Preferences.Load(destination).ReceiverVolume == level,
             "Quitting during volume adjustment flushes once");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var fmSink = new Sink();
         using (var fm = new DirectReceiver(new SilentFm(), () => { }, (rate, channels, _) =>
-            rate == 48000 && channels == 2 ? new Sink() : throw new InvalidDataException()))
+            rate == 48000 && channels == 2 ? fmSink : throw new InvalidDataException()))
         {
             await fm.StartAsync(timeout.Token);
             check(fm.IsPlaying, "FM-DX plays non-seekable MP3 audio");
+            var folder = Path.Combine(directory, "native-fm");
+            fm.StartRecording(folder, "Auto");
+            int target = fmSink.Writes.CurrentCount + 50;
+            while (fmSink.Writes.CurrentCount < target) await Task.Delay(1, timeout.Token);
+            fm.StopRecording();
+            var encoded = File.ReadAllBytes(Directory.GetFiles(folder, "* to *.mp3").Single());
+            var frame = new byte[384];
+            frame[0] = 0xff; frame[1] = 0xfb; frame[2] = 0x94;
+            check(encoded.Length > 0 && encoded.Chunk(frame.Length).All(block => block.SequenceEqual(frame)),
+                "Auto preserves complete FM-DX frames without re-encoding");
+            fm.StartRecording(folder, "Auto", -60);
+            fm.StopRecording();
+            check(Directory.GetFiles(folder, "* to *.wav").Length == 1, "Silence trimming needs decoded samples");
         }
         var source = new Source();
         var sink = new Sink();
@@ -407,7 +433,7 @@ internal static class ReceiverPlayerChecks
             BitConverter.ToInt16(sink.Last, 2) == unchecked((short)0xabcd) / 2, "Volume applies to both channels");
         player.ConfigureOutput(0, "second");
         var recordings = Directory.CreateDirectory(Path.Combine(directory, "source-level")).FullName;
-        player.StartRecording(recordings);
+        player.StartRecording(recordings, "Auto");
         source.Blocks.Release();
         await other.Writes.WaitAsync(timeout.Token);
         check(other.Last.All(b => b == 0), "Switch output and mute without disconnecting");

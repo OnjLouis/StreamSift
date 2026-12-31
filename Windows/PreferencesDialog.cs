@@ -200,7 +200,7 @@ internal sealed class PreferencesDialog : AppearanceForm
         recording.Controls.Add(new Label { Text = "&Skip silence:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
         recording.Controls.Add(silence, 1, 4);
         recording.Controls.Add(new Label { AutoSize = true, MaximumSize = new(390, 0),
-            Text = "Changes apply to your next recording. WAV works on its own. FLAC, MP3 and Opus need FFmpeg." }, 1, 5);
+            Text = "Auto and WAV work on their own. FLAC, MP3 and Opus need FFmpeg." }, 1, 5);
         recordingTab.Controls.Add(recording);
         tabs.TabPages.AddRange([generalTab, playlistsTab, recordingTab, updateTab, keysTab]);
 
@@ -308,7 +308,7 @@ internal sealed class PreferencesDialog : AppearanceForm
             player.Focused ? "Choose which player opens the result when you press Enter. Windows Media Player (Legacy) uses the classic Windows player when installed. Automatic uses your default playlist app when available. Use Choose Player to find an application manually." :
             choosePlayer.Focused ? "Alt+Y. Choose a player for StreamSift only." :
             silence.Focused ? "Alt+S. " + AudioRecording.SilenceHelp :
-            recordingFormat.Focused ? "WAV and FLAC keep the original quality. MP3 and Opus save space. Only WAV works without FFmpeg." :
+            recordingFormat.Focused ? "Auto copies FM-DX MP3 directly. Other sources and recordings that skip silence use WAV." :
             recordingFolder.Focused ? "Where the next recording will be saved. This is separate from playlists and favourites." :
             chooseRecording.Focused ? "Alt+C. Choose a folder for new recordings." :
             defaultRecording.Focused ? "Alt+D. Save new recordings in the StreamSift folder inside Music." :

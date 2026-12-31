@@ -41,7 +41,7 @@ internal sealed class AudioRecording : IDisposable
     internal static readonly int[] SilenceLevels = [0, -70, -60, -50, -40, -30];
     internal static readonly string[] SilenceChoices = ["Off", "−70 dBFS", "−60 dBFS", "−50 dBFS", "−40 dBFS", "−30 dBFS"];
     internal const string SilenceHelp = "Off records continuously. Try minus 60 dBFS with squelch. A level closer to zero cuts more sound, including quiet speech. Playback volume has no effect.";
-    internal static readonly string[] Formats = ["WAV", "FLAC", "MP3", "Opus"];
+    internal static readonly string[] Formats = ["WAV", "FLAC", "MP3", "Opus", "Auto"];
     internal static string DefaultFolder => IOPath.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Music", "StreamSift");
     internal static string? EncoderPath => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(IOPath.PathSeparator)
@@ -57,6 +57,7 @@ internal sealed class AudioRecording : IDisposable
     private readonly long waveLimit;
     private bool finished;
     private WaveRecording? wave;
+    private readonly Mp3Capture? original;
     private readonly Process? encoder;
     private readonly Channel<byte[]>? pending;
     private readonly Task? pump;
@@ -69,7 +70,7 @@ internal sealed class AudioRecording : IDisposable
     private int queued, cursor, tail;
 
     internal AudioRecording(string directory, int rate, int channels, string format, Func<DateTime>? clock = null,
-        int skipSilenceDb = 0, long waveLimit = int.MaxValue)
+        int skipSilenceDb = 0, long waveLimit = int.MaxValue, bool fmMp3 = false)
     {
         this.rate = rate;
         this.channels = channels;
@@ -80,10 +81,17 @@ internal sealed class AudioRecording : IDisposable
         this.clock = clock ?? (() => DateTime.Now);
         startedAt = this.clock();
         stem = IOPath.Combine(directory, FormattableString.Invariant($"StreamSift {startedAt:yyyy-MM-dd HH-mm-ss}"));
+        bool copyFrames = format == "Auto" && fmMp3 && threshold == 0;
+        if (format == "Auto") format = copyFrames ? "MP3" : "WAV";
         var extension = format.ToLowerInvariant();
         Path = $"{stem}.{extension}";
         for (int suffix = 1; File.Exists(Path) || Directory.Exists(Path); suffix++)
             Path = $"{stem}_{suffix}.{extension}";
+        if (copyFrames)
+        {
+            original = new Mp3Capture(Path, rate);
+            return;
+        }
         if (format == "WAV")
         {
             wave = new WaveRecording(Path, rate, channels);
@@ -119,8 +127,11 @@ internal sealed class AudioRecording : IDisposable
                 await input.WriteAsync(block).ConfigureAwait(false);
     }
 
+    internal void WriteSource(ReadOnlySpan<byte> bytes) => original?.Write(bytes);
+
     internal void Write(byte[] data)
     {
+        if (original != null) return;
         if (threshold != 0)
         {
             bool audible = false;
@@ -184,7 +195,8 @@ internal sealed class AudioRecording : IDisposable
 
     private void FinishPart(DateTime stop)
     {
-        if (wave != null) wave.Dispose();
+        if (original != null) original.Dispose();
+        else if (wave != null) wave.Dispose();
         else FinishEncoder();
 
         string end = startedAt.Date == stop.Date
@@ -204,6 +216,63 @@ internal sealed class AudioRecording : IDisposable
             catch (IOException) when (File.Exists(destination) || Directory.Exists(destination)) { }
             // Some shares allow writing but deny renames. Keep the completed start-only file.
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        }
+    }
+
+    // A recording can begin part way through a frame and a socket read can split its header.
+    private sealed class Mp3Capture(string path, int rate) : IDisposable
+    {
+        private static readonly int[] Mpeg1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+        private static readonly int[] Mpeg2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+        private static readonly int[] Rates = [44100, 48000, 32000];
+        private readonly FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        private readonly byte[] buffer = new byte[4096];
+        private int used;
+        private bool aligned;
+
+        private int FrameSize(ReadOnlySpan<byte> header)
+        {
+            if (header[0] != 0xff || (header[1] & 0xe6) != 0xe2) return 0;
+            int version = (header[1] >> 3) & 3;
+            int index = (header[2] >> 2) & 3;
+            if (version == 1 || index == 3 || Rates[index] / (version == 3 ? 1 : version == 2 ? 2 : 4) != rate) return 0;
+            int kbps = (version == 3 ? Mpeg1 : Mpeg2)[header[2] >> 4];
+            return kbps == 0 ? 0 : (version == 3 ? 144000 : 72000) * kbps / rate + ((header[2] >> 1) & 1);
+        }
+
+        internal void Write(ReadOnlySpan<byte> bytes)
+        {
+            while (!bytes.IsEmpty)
+            {
+                int take = Math.Min(buffer.Length - used, bytes.Length);
+                bytes[..take].CopyTo(buffer.AsSpan(used));
+                bytes = bytes[take..];
+                used += take;
+                var remaining = buffer.AsSpan(0, used);
+                while (remaining.Length >= 4)
+                {
+                    int size = FrameSize(remaining);
+                    if (size != 0 && remaining.Length < size + (aligned ? 0 : 4)) break;
+                    if (size == 0 || !aligned && FrameSize(remaining[size..]) == 0)
+                    {
+                        aligned = false;
+                        remaining = remaining[1..];
+                        continue;
+                    }
+                    stream.Write(remaining[..size]);
+                    aligned = true;
+                    remaining = remaining[size..];
+                }
+                remaining.CopyTo(buffer);
+                used = remaining.Length;
+            }
+        }
+
+        public void Dispose()
+        {
+            bool empty = stream.Position == 0;
+            stream.Dispose();
+            if (empty) throw new IOException("No complete audio frames received.");
         }
     }
 

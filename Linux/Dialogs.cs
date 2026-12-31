@@ -435,7 +435,7 @@ internal static class Dialogs
         recording.ColumnSpacing = grid.ColumnSpacing;
         var format = Gtk.DropDown.NewFromStrings(AudioRecording.Formats);
         format.Selected = (uint)Math.Max(0, Array.IndexOf(AudioRecording.Formats, current.RecordingFormat));
-        format.SetTooltipText("WAV and FLAC keep the original quality. MP3 and Opus save space.");
+        format.SetTooltipText("Auto copies FM-DX MP3 directly. Other sources and recordings that skip silence use WAV.");
         var recordings = Gtk.Entry.New();
         recordings.Editable = false;
         recordings.Hexpand = true;
@@ -457,7 +457,7 @@ internal static class Dialogs
         recording.Attach(recordings, 1, 1, 1, 1);
         recording.Attach(chooseRecording, 1, 2, 1, 1);
         recording.Attach(resetRecording, 1, 3, 1, 1);
-        var note = Gtk.Label.New("Changes apply to your next recording. WAV works on its own. FLAC, MP3 and Opus need FFmpeg.");
+        var note = Gtk.Label.New("Auto and WAV work on their own. FLAC, MP3 and Opus need FFmpeg.");
         note.Wrap = true;
         var silence = Gtk.DropDown.NewFromStrings(AudioRecording.SilenceChoices);
         silence.Selected = (uint)Math.Max(0, Array.IndexOf(AudioRecording.SilenceLevels, current.SkipSilenceDb));
