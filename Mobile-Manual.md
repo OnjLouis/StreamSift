@@ -22,7 +22,7 @@ You can also search a direct audio link, a media directory, a podcast feed or a 
 
 Use **Filter and Sort** to choose a format or change the order. A new sort brings the first result into view. Podcast episodes show their duration and publication date when the feed provides them. You can sort by either value, or choose **Played first** or **Unplayed first**. Finished episodes get a checkmark and are announced as **Played**. Open **Episode Details** from a result's actions to read a longer episode comment.
 
-**Play Random** picks from the results you're viewing. **Recent Searches** lets you repeat a successful search. Pull down from the top of the results, or choose **Refresh Results** in Filter and Sort, to refresh the current search or podcast feed. Refresh keeps the existing list visible while it runs. **Clear Results** removes the displayed and saved list.
+**Play Random** picks from the results you're viewing. **Recent Searches** lets you repeat a successful search. Pull down from the top of the results, or choose **Refresh Results** in Filter and Sort, to refresh the current search or podcast feed. Refresh keeps the existing list visible while it runs. **Clear Results** removes the displayed and saved list, even when a folder contains only subfolders.
 
 ## Radio Receivers and podcast subscriptions
 
@@ -49,6 +49,12 @@ Open a podcast feed and choose **Subscribe** at the top of its filter and sort p
 In **Now Playing**, use **Remove from Favourites** to remove a saved item. **Play Random** uses the active playback queue, which StreamSift can restore after relaunch.
 
 Choose **UberSDR** or **PhantomSDR** in the receiver type filter, or search the receiver list by name. Tune uses the receiver’s frequency range and available modes. UberSDR needs guest access and PhantomSDR needs its Kiwi bridge enabled. If a receiver is busy or unavailable, try another one.
+
+When playing a podcast on iPhone, iPad or Android, open **Now Playing** to see the episode artwork. StreamSift uses the show's cover if the episode has no suitable image.
+
+## Move through long lists
+
+Drag the scroll bar to move quickly through long results, radio receivers or frequency listings. With VoiceOver, find **Scroll position** and swipe up or down to move ten percentage points at a time. In Genres, use the alphabetical index to jump to a letter.
 
 ## Browse folders
 
@@ -110,7 +116,9 @@ On Apple Watch and Apple TV, enter a public HTTPS address ending in .opml in Sea
 
 Reimporting a StreamSift export adds only addresses missing from all your groups to **Saved in StreamSift**. Named playlist imports keep their own membership. An address can appear in more than one group, with duplicates skipped within each group.
 
-To share favourites between devices, go to **Settings → Playlists and Favourites → Choose Playlists and Favourites Folder** and select the same synced folder on each device. After an edit, choose **Sync Favourites Now** on that device. Once the file provider has transferred the changes, do the same on the other device. The first sync combines the libraries. Later syncs ask before merging edits made on both devices. Automatic backups and playlist import folders are described under each device below.
+To share favourites between devices, go to **Settings → Playlists and Favourites → Choose Playlists and Favourites Folder** and select the same synced folder on each device. If you see **StreamSift Shared Favourites** inside it, choose the parent folder to keep imports and backups together. Selecting **StreamSift Shared Favourites** itself also works for favourites sync.
+
+After an edit, choose **Sync Favourites Now** on that device. Once the file provider has transferred the changes, do the same on the other device. The first sync combines the libraries. Later syncs ask before merging edits made on both devices. Automatic backups and playlist import folders are described under each device below.
 
 ## Settings and appearance
 
@@ -165,6 +173,8 @@ Open **StreamSift** on the CarPlay display. Choose **Resume** to return to the l
 ### Apple Watch
 
 When a public folder includes subfolders, open one to browse its contents. Choose **Up one level** to return to the previous listing.
+
+In the Watch app on your iPhone, choose a face and a compatible complication slot, then select **StreamSift**. Tap the radio symbol or the StreamSift label on your watch face to open the app. Circular, corner, inline and rectangular slots are supported.
 
 After installing StreamSift on your Watch, open the app on the paired iPhone to sync favourites. On the Watch, open a playlist or choose **Find Stations** or **Genres**. Search by typing or dictating. Audio plays directly from the Watch on the output selected by watchOS, including the built-in speaker on supported models.
 
