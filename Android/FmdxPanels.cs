@@ -420,6 +420,26 @@ public sealed partial class MainActivity
         Reload();
     }
 
+    private bool RedirectTuner(Dialog dialog, FmdxReceiver opened, View anchor)
+    {
+        if (!dialog.IsShowing) return true;
+        var current = FmdxReceiver.FromStation(playback.Current);
+        if (current == null || GuestAccess(current) == FmdxGuestAccess.Denied)
+        {
+            dialog.Dismiss();
+            return true;
+        }
+        if (opened.HasSessionTuning == current.HasSessionTuning &&
+            (!current.HasSessionTuning || opened.Address == current.Address)) return false;
+
+        // Wait for the replacement audio session before opening its controls.
+        if (!CanTune(current) || (current.HasSessionTuning && playback.ConnectedReceiver(current) == null))
+            return false;
+        dialog.Dismiss();
+        ShowTuneReceiver(current, anchor);
+        return true;
+    }
+
     private void ShowTuneReceiver(FmdxReceiver receiver, View tuneButton)
     {
         if (!CanTune(receiver)) return;
@@ -519,10 +539,7 @@ public sealed partial class MainActivity
         bool ReturnIfUnavailable()
         {
             if (!showing || nowPlayingOpen) return false;
-            if (FmdxReceiver.FromStation(playback.Current) is { } current && GuestAccess(current) != FmdxGuestAccess.Denied)
-                return false;
-            dialog.Dismiss();
-            return true;
+            return RedirectTuner(dialog, receiver, tuneButton);
         }
         nowPlaying.Click += (_, _) =>
         {
@@ -632,7 +649,7 @@ public sealed partial class MainActivity
                 activeReceiver = current;
                 heading.Text = current == null ? "Tune FM Receiver" : "Tune " + current.Name;
             }
-            if (current == null || !CanTune(current))
+            if (current == null || current.HasSessionTuning || !CanTune(current))
             {
                 if (tuning != null) StopTuning();
                 Report(current != null && GuestAccess(current) == FmdxGuestAccess.Denied ? "This receiver does not allow guest tuning." :

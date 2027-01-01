@@ -13,7 +13,8 @@ public sealed partial class MainActivity
 {
     private ImageView? panelCover;
     private TextView? panelStatus;
-    private Button? panelPrevious, panelPlay, panelNext;
+    private Button? panelPrevious, panelNext;
+    private ImageButton? panelPlay;
     private Button? panelFavourite;
     private LinearLayout? seekControls;
     private SeekBar? position;
@@ -484,7 +485,7 @@ public sealed partial class MainActivity
         if (panelStatus != null) return;
         var content = PanelContent();
         panelPrevious = Button("Previous", playback.Previous);
-        panelPlay = Button("Play", playback.Toggle);
+        panelPlay = PlaybackButton();
         panelNext = Button("Next", playback.Next);
         content.AddView(Bar(panelPrevious, panelPlay, panelNext));
         panelStatus = Text("");
@@ -574,7 +575,8 @@ public sealed partial class MainActivity
             panelSpeed = panelCommentButton = null;
             panelComment = null;
             panelCommentTrack = null;
-            panelPrevious = panelPlay = panelNext = null;
+            panelPrevious = panelNext = null;
+            panelPlay = null;
             seekControls = null;
             position = null;
             trackingPosition = false;
@@ -603,7 +605,7 @@ public sealed partial class MainActivity
         if (panelStatus.Text != description) panelStatus.Text = description;
         panelPrevious.Enabled = playback.CanPrevious;
         panelPlay.Enabled = playback.Current != null;
-        panelPlay.Text = playback.Active ? "Pause" : "Play";
+        UpdatePlaybackButton(panelPlay);
         panelNext.Enabled = playback.CanNext;
         UpdateNowPlayingFavourite();
         UpdateTrackOptions();

@@ -35,7 +35,8 @@ public sealed partial class MainActivity : Activity
     private Button cancel = null!, filter = null!;
     private ImageButton recent = null!, genres = null!, radioReceivers = null!, settings = null!, clearSearch = null!;
     private LinearLayout resultActions = null!;
-    private Button previous = null!, playPause = null!, next = null!, nowPlaying = null!;
+    private Button previous = null!, next = null!, nowPlaying = null!;
+    private ImageButton playPause = null!;
     private ListView list = null!;
     private SwipeRefreshLayout refreshLayout = null!;
     private string? lastSearchInput;
@@ -321,9 +322,7 @@ public sealed partial class MainActivity : Activity
         searchBar.AddView(cancel);
         controlsColumn.AddView(searchBar);
         previous = Button("Previous", playback.Previous);
-        playPause = Button("Play", playback.Toggle);
-        playPause.BackgroundTintList = GetColorStateList(Resource.Color.transport_fill);
-        playPause.SetTextColor(GetColorStateList(Resource.Color.transport_text));
+        playPause = PlaybackButton();
         next = Button("Next", playback.Next);
         var playerBar = Column();
         playerBar.SetBackgroundColor(new Android.Graphics.Color(GetColor(Resource.Color.player_surface)));
@@ -760,7 +759,7 @@ public sealed partial class MainActivity : Activity
         previous.Enabled = playback.CanPrevious;
         next.Enabled = playback.CanNext;
         playPause.Enabled = playback.Current != null;
-        playPause.Text = playback.Active ? "Pause" : "Play";
+        UpdatePlaybackButton(playPause);
         string? title = playback.DisplayTitle;
         nowPlaying.Text = title == null ? "Now Playing" : $"{playback.State}: {title}";
         nowPlaying.ContentDescription = title == null ? "Now Playing, nothing playing" : nowPlaying.Text;
@@ -841,6 +840,29 @@ public sealed partial class MainActivity : Activity
         return button;
     }
 
+    private ImageButton PlaybackButton()
+    {
+        var button = new ImageButton(this, null, Android.Resource.Attribute.ButtonStyle)
+        {
+            BackgroundTintList = GetColorStateList(Resource.Color.transport_fill),
+            ImageTintList = GetColorStateList(Resource.Color.transport_text),
+            Focusable = true
+        };
+        button.SetMinimumHeight(Dp(48));
+        button.Click += (_, _) => playback.Toggle();
+        UpdatePlaybackButton(button);
+        return button;
+    }
+
+    private void UpdatePlaybackButton(ImageButton button)
+    {
+        bool canPause = playback.Active;
+        string action = canPause ? "Pause" : "Play";
+        if (button.ContentDescription == action) return;
+        button.SetImageResource(canPause ? Android.Resource.Drawable.IcMediaPause : Android.Resource.Drawable.IcMediaPlay);
+        button.ContentDescription = button.TooltipText = action;
+    }
+
     private Button Button(string label, System.Action press)
     {
         var button = new Button(this) { Text = label };
@@ -854,9 +876,9 @@ public sealed partial class MainActivity : Activity
 
     private LinearLayout Column() => new(this) { Orientation = Orientation.Vertical };
 
-    private LinearLayout Bar(params Button[] buttons) => Bar(false, buttons);
+    private LinearLayout Bar(params View[] buttons) => Bar(false, buttons);
 
-    private LinearLayout Bar(bool equalHeights, params Button[] buttons)
+    private LinearLayout Bar(bool equalHeights, params View[] buttons)
     {
         var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal, BaselineAligned = !equalHeights };
         var height = equalHeights ? LayoutParams.MatchParent : LayoutParams.WrapContent;

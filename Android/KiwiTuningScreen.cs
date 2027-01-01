@@ -293,11 +293,26 @@ public sealed partial class MainActivity
         };
         CommitWhenSettled(frequency, commitFrequency, value => movingFrequency = value, () => movingFrequency);
         CommitWhenSettled(mode, commitMode, value => movingMode = value, () => movingMode);
-        now.Click += (_, _) => ShowNowPlaying(now);
-        playback.Changed += tuning.Refresh;
+        bool nowPlayingOpen = false;
+        now.Click += (_, _) =>
+        {
+            nowPlayingOpen = true;
+            ShowNowPlaying(now, () =>
+            {
+                nowPlayingOpen = false;
+                return RedirectTuner(dialog, receiver, anchor);
+            });
+        };
+        void PlaybackChanged()
+        {
+            if (nowPlayingOpen || !RedirectTuner(dialog, receiver, anchor)) tuning.Refresh();
+        }
+        playback.Changed += PlaybackChanged;
+        FmAccessChanged += PlaybackChanged;
         dialog.DismissEvent += (_, _) =>
         {
-            playback.Changed -= tuning.Refresh;
+            playback.Changed -= PlaybackChanged;
+            FmAccessChanged -= PlaybackChanged;
             main.RemoveCallbacks(commitFrequency);
             main.RemoveCallbacks(commitMode);
             tuning.Detach();
