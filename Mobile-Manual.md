@@ -28,6 +28,10 @@ Use **Filter and Sort** to choose a format or change the order. A new sort bring
 
 Open **Radio Receivers** on the main toolbar or search for **fmdx.org**. Use **Filter and Sort Receivers** to filter by receiver type, country or guest tuning access and to change the order. **Play Random** uses the filtered list. Search by name or location, or paste a supported receiver address directly, including one on your own network.
 
+Show offline receivers includes listings that have stopped reporting to the directory. StreamSift normally hides them after two checks more than a day after their last report. If the status service is unavailable, the normal listings remain available. Your favourites are unaffected.
+
+FM-DX can show RadioText in Now Playing. Open Info for transmitter details when the receiver supplies them. Transmitter matches are estimates.
+
 Filter receivers by Airband, PMR446 or GMRS to find advertised coverage. A matching receiver may cover only part of the band or have a different profile active. Reception depends on the antenna and location. Hide shared tuners excludes FM-DX and OpenWebRX, where a change can affect other listeners.
 
 On OpenWebRX, a profile sets the band you can tune. You can change it in **More Tuning Options** under **Receiver profile**, or directly in the Frequency Directory.
