@@ -331,6 +331,10 @@ public sealed partial class MainActivity
         shared.SetMinHeight(Dp(48));
         shared.CheckedChange += (_, _) => { fmView = fmView with { HideShared = shared.Checked }; changed(); };
         body.AddView(shared);
+        var offline = new CheckBox(this) { Text = "Show offline receivers", Checked = fmView.ShowOffline };
+        offline.SetMinHeight(Dp(48));
+        offline.CheckedChange += (_, _) => { fmView = fmView with { ShowOffline = offline.Checked }; changed(); };
+        body.AddView(offline);
         AddHeading(body, "Advertised band");
         AddOptions(FmReceiverView.Bands, Math.Max(0, Array.IndexOf(FmReceiverView.Bands, fmView.Band)),
             selected => fmView = fmView with { Band = selected == 0 ? null : FmReceiverView.Bands[selected] });

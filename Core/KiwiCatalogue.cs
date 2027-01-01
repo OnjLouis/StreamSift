@@ -131,6 +131,40 @@ internal sealed class KiwiCatalogue
 public sealed class ReceiverCatalogue
 {
     // Verified from each host's public status.json. A profile need not be active when a guest connects.
+    internal static async Task<HashSet<string>> AvailabilityAsync(HttpClient client, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://onj.me/streamsift/availability.txt");
+            request.Headers.CacheControl = new() { NoCache = true };
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(150000).WaitAsync(deadline.Token).ConfigureAwait(false);
+            return VerifyAvailability(await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false), DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or
+            OperationCanceledException or FormatException or System.Security.Cryptography.CryptographicException or NotSupportedException)
+        {
+            return new();
+        }
+    }
+
+    internal static HashSet<string> VerifyAvailability(byte[] file, DateTimeOffset now)
+    {
+        if (file.Length < 90 || file.Length > 150000 || file[88] != 10) return new();
+        Span<byte> signature = stackalloc byte[64];
+        if (!Convert.TryFromBase64String(System.Text.Encoding.ASCII.GetString(file, 0, 88), signature, out var count) || count != 64) return new();
+        using var verifier = System.Security.Cryptography.ECDsa.Create();
+        verifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaNQ96Miia5tln8k1rPT5SYHKG0Fz4MFA/IAcEyqumnVdffXQohPzn4ncGGZgMv92r5y5QtA8NT/5ENUsthIwxw=="), out _);
+        if (!verifier.VerifyData(file.AsSpan(89), signature, System.Security.Cryptography.HashAlgorithmName.SHA256)) return new();
+        var lines = System.Text.Encoding.ASCII.GetString(file, 89, file.Length - 89).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length is 0 or > 513 || lines[0].Split(' ') is not ["StreamSift-Availability-1", var stamp] ||
+            !long.TryParse(stamp, out var seconds) || now.ToUnixTimeSeconds() - seconds is < -60 or > 2100) return new();
+        return lines.Skip(1).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     internal static readonly FmdxReceiver[] OpenWebReceivers =
     [
         new("G0XBU", "Manchester", "GB", "United Kingdom", new Uri("http://g0xbuwebsdr.ddns.net:8073/"), OpenWebRx: true, AdvertisedBands: "Airband, PMR446"),
@@ -151,6 +185,7 @@ public sealed class ReceiverCatalogue
 
     public async Task<(FmdxReceiver[] Rows, string Status)> GetAsync(HttpClient client, CancellationToken token)
     {
+        var availability = AvailabilityAsync(client, token);
         var fm = Load(fmdx.GetAsync(client, token));
         var sdr = Load(kiwi.GetAsync(client, token));
         var uber = Load(SdrDirectory.UberDirectory.GetAsync(client, token));
@@ -159,7 +194,10 @@ public sealed class ReceiverCatalogue
         var groups = await Task.WhenAll(fm, sdr, uber, phantom, web888).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string[] providers = ["FM-DX", "KiwiSDR", SdrDirectory.Uber, SdrDirectory.Phantom, SdrDirectory.Web888];
-        var rows = OpenWebReceivers.Concat(groups.SelectMany(group => group ?? [])).DistinctBy(row => row.Address).ToArray();
+        var offline = await availability.ConfigureAwait(false);
+        var rows = OpenWebReceivers.Concat(groups.SelectMany(group => group ?? [])).DistinctBy(row => row.Address)
+            .Select(row => !row.Local && (row.OpenWebRx || row.Network is "PhantomSDR" or "FlyDog") &&
+                offline.Contains($"{row.Address.IdnHost}:{row.Address.Port}") ? row with { Offline = true } : row).ToArray();
         var counts = rows.GroupBy(row => row.Provider).Select(group => $"{group.Count()} {group.Key}");
         var unavailable = providers.Where((_, index) => groups[index] == null).Select(name => name + " unavailable");
         string status = $"{rows.Length} receivers. " + string.Join(", ", counts.Concat(unavailable)) + ".";

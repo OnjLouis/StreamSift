@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace StreamSift;
 
 public sealed record FmdxReceiver(string Name, string City, string Country, string CountryName, Uri Address,
-    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null, string? Network = null, string? AdvertisedBands = null)
+    KiwiBand? Kiwi = null, bool Local = false, bool OpenWebRx = false, string? Notes = null, string? Network = null, string? AdvertisedBands = null, bool Offline = false)
 {
     public const string MediaFormat = "FM receiver";
     internal const string KiwiMediaFormat = "KiwiSDR receiver";

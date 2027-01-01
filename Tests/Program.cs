@@ -998,6 +998,21 @@ Require(global.Stations is [{ Name: "Global fixture" }] &&
         "https://open.example/fixture-live"}),
     "Follow only the advertised Global Player live route and probe only its public streams.");
 
+const string popupHome = "https://radio-fixture.example/";
+const string popupSource = "https://audio.example/WQTXFM.mp3";
+handler.Text(popupHome, """
+    <title>Stacks fixture</title><script>
+    var popupPlayerURL = '/player/?playerID=1959';
+    SCPlayer.popupPlayerURL = '/player/?playerID=1959';
+    SCPlayer.popupPlayerURL = 'https://outside.example/player/?playerID=13';
+    </script>
+    """);
+handler.Text(popupHome + "player/?playerID=1959", "<script>PlayerData.streamObj.mp3 = 'https://audio.example/WQTXFM.mp3';</script>");
+handler.Audio(popupSource, mp3);
+var soCastPopup = await engine.FindAsync(new Uri(popupHome), CancellationToken.None);
+Require(soCastPopup.Stations.Any(row => row.Url.AbsoluteUri == popupSource) &&
+        !handler.Seen.Any(url => url.StartsWith("https://outside.example/player/")), "Follow a same-origin SoCast popup player.");
+
 const string secureHome = "https://country-fixture.example/";
 const string securePlayer = "https://streamdb9web.securenetsystems.net/cirruscontent/TESTFM";
 const string secureStable = "https://ice42.securenetsystems.net/TESTFM";

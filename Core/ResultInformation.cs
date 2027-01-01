@@ -15,6 +15,9 @@ public static class ResultInformation
             new("Type", kind),
             new("Format", row.Format)
         };
+#if NET7_0_OR_GREATER
+        if (FmdxTuner.RecentReport(row.Url) is { } report) fields.Add(new("Transmitter", report));
+#endif
         if (!string.IsNullOrWhiteSpace(row.ReceiverNotes)) fields.Add(new("Receiver notes", row.ReceiverNotes));
         if (row.Bitrate is int bitrate) fields.Add(new("Bitrate", $"{bitrate} kbps"));
         if (row.Listeners is int listeners) fields.Add(new("Listeners", listeners.ToString()));

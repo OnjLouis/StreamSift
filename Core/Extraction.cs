@@ -14,6 +14,7 @@ internal static class Extraction
     private static readonly Regex AssignedUrls = new("""\b(?:[a-z0-9_-]{0,40}(?:stream|audio)_?(?:url|uri|src)|stream|audio|mount|hls(?:_?url)?)["']?\s*[:=]\s*["']([^"'<>]{1,2048})["']""", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(300));
     private static readonly Regex AssignedPlaylists = new("""\b(?:download[_-]?)?playlist(?:[_-]?download)?(?:[_-]?(?:url|uri|src|href))?["']?\s*[:=]\s*["']([^"'<>]{1,2048})["']""", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(300));
     private static readonly Regex ScriptLiterals = new("""<script\b[^>]{0,100}\bsrc\s*=\s*["']([^"'\s?<>]{1,1024}\.js)(?:[?"'])""", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
+    private static readonly Regex PopupPlayer = new("""\bpopupPlayerURL\s*=\s*["'](/player/\?playerID=[0-9]{1,12})["']""", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
     private static readonly Regex WindowLiterals = new("""\bwindow\.open\(\s*["']([^"'\s?<>]{1,1024})(?:[?"'])""", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250));
     private static readonly Regex CommentLines = new("""^[ \t]*//[^\r\n]*""", RegexOptions.Multiline, TimeSpan.FromMilliseconds(250));
     private static readonly Regex HlsAttributes = new("""(?:^|,)([A-Z0-9-]+)=("[^"]*"|[^,]*)""", RegexOptions.None, TimeSpan.FromMilliseconds(200));
@@ -540,6 +541,11 @@ internal static class Extraction
             {
                 if (PublicNetwork.TryUrl(WebUtility.HtmlDecode(match.Groups[1].Value), playlistBase, out var playlist) && Playlist(playlist))
                     Add(playlist.AbsoluteUri, LinkKind.Playlist, name);
+            }
+            foreach (Match match in PopupPlayer.Matches(value))
+            {
+                if (PublicNetwork.TryUrl(match.Groups[1].Value, page, out var popup) && popup != page)
+                    Add(popup.AbsoluteUri, LinkKind.DedicatedPlayer, name);
             }
             foreach (Match match in ScriptLiterals.Matches(value)) AddPlayerLiteral(match, LinkKind.Script);
             foreach (Match match in WindowLiterals.Matches(value)) AddPlayerLiteral(match, LinkKind.Player);
