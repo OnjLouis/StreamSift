@@ -72,7 +72,9 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                 IsTrack: media.Track) { LocalOnly = media.Local }, deadline.Token);
         bool builtIn = args[0] == "--fm-direct" || media != null;
         if (!builtIn) await buffered.PrimeAsync(deadline.Token);
-        using IReceiverPlayback relay = builtIn ? new DirectReceiver(buffered, () => { }) { StartPosition = Math.Clamp(media?.Position ?? 0, 0, 604800) } :
+        using IReceiverPlayback relay = builtIn ? new DirectReceiver(buffered, () => { }) { SourceName = receiver.Name,
+            FmAddress = media == null && !receiver.HasSessionTuning ? receiver.Address : null,
+            StartPosition = Math.Clamp(media?.Position ?? 0, 0, 604800) } :
             new FmdxRelay(token => FmdxAudio.OpenAsync(receiver, token), () => { }, receiver.Name,
                 receiver.HasSessionTuning ? null : token => FmdxTuner.TitleAsync(fmClient, receiver, token),
                 buffered, kiwi: receiver.HasSessionTuning);

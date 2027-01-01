@@ -213,6 +213,13 @@ internal sealed partial class MainForm
 
     private async void OpenReceiver(Form owner, FmdxReceiver receiver, Action<string> report, bool externalOnly, Station[]? queue = null)
     {
+        if (receiver.IsDab)
+        {
+            if (!externalOnly && (preferences.InternalAudio || preferences.BuiltInReceivers))
+                _ = StartMediaAsync(receiver.ToStation(), 0, queue ?? (owner as ResultDialog)?.ReceiverQueue);
+            else Play([receiver.ToStation()], externalOnly: true);
+            return;
+        }
         mediaOpening?.Cancel();
         bool builtIn = !externalOnly && (preferences.BuiltInReceivers || preferences.InternalAudio);
         var external = builtIn ? null : StreamPreview.FindPlayer(preferences.MediaPlayer, preferences.CustomPlayerPath);
@@ -245,7 +252,8 @@ internal sealed partial class MainForm
                     RefreshFmTuning();
                     if ((direct.EndReason ?? direct.RecordingError ?? direct.OutputError) is { } error) SetStatus(error);
                 });
-                direct = new DirectReceiver(primed, () => changes.Report(true));
+                direct = new DirectReceiver(primed, () => changes.Report(true))
+                { SourceName = receiver.Name, FmAddress = receiver.HasSessionTuning ? null : receiver.Address };
                 primed = null;
                 direct.ConfigureOutput(preferences.ReceiverVolume, preferences.ReceiverDevice);
                 await direct.StartAsync(request.Token);

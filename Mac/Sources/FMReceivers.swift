@@ -42,10 +42,11 @@ struct FMReceiver: Codable, Equatable, Sendable {
 
     var addressIdentity: URL { Self.canonicalAddress(address) ?? address }
     var hasSessionTuning: Bool { kiwi != nil || openWebRx == true }
-    var provider: String { openWebRx == true ? "OpenWebRX" : kiwi == nil ? "FM-DX" : network ?? "KiwiSDR" }
+    var isDAB: Bool { network == "DAB" || network == "DAB+" }
+    var provider: String { if isDAB { return network ?? "DAB" }; return openWebRx == true ? "OpenWebRX" : kiwi == nil ? "FM-DX" : network ?? "KiwiSDR" }
 
     var station: Station {
-        Station(name: name, url: address.absoluteString, format: hasSessionTuning ? (provider == "FlyDog" ? "KiwiSDR" : provider) + " receiver" : (local ? "Local FM receiver" : Self.mediaFormat),
+        Station(name: name, url: address.absoluteString, format: isDAB ? "MP3" : hasSessionTuning ? (provider == "FlyDog" ? "KiwiSDR" : provider) + " receiver" : (local ? "Local FM receiver" : Self.mediaFormat),
                 bitrate: nil, foundOn: address.absoluteString, localOnly: local ? true : nil, receiverNotes: notes)
     }
 
@@ -952,6 +953,7 @@ struct FMReceiverPickerState {
         }
         let modeOnly = modeChanged && value == frequency
         frequency = value
+        field.currentEditor()?.selectAll(nil)
         send(announce: !modeOnly, modeOnly: modeOnly)
     }
 
@@ -959,6 +961,7 @@ struct FMReceiverPickerState {
         renderedFrequency = NSDecimalNumber(decimal: frequency).stringValue
         field.stringValue = renderedFrequency
         field.currentEditor()?.string = renderedFrequency
+        field.currentEditor()?.selectAll(nil)
     }
 
     private static func readState(_ reply: String?) -> (frequency: Decimal, station: String, hasMode: Bool, mono: Bool?)? {

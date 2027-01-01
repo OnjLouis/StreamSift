@@ -140,6 +140,13 @@ internal static class FmdxTuner
         return parts.Count > 0 ? string.Join(", ", parts) : null;
     }
 
+    private sealed record Reading(Uri Address, decimal Frequency, long Time);
+    private static volatile Reading? latest;
+
+    internal static decimal RecentFrequency(Uri address) =>
+        latest is { } reading && reading.Address == address && Environment.TickCount64 - reading.Time < 15000
+            ? reading.Frequency : 0;
+
     private static async Task<JsonDocument> ReadStateAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(receiver.Address, "api"));
@@ -148,6 +155,13 @@ internal static class FmdxTuner
         using var response = await (scoped ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         var data = await FmdxCatalogue.ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
         var json = JsonDocument.Parse(data);
+        try
+        {
+            var frequency = ReadFrequency(json.RootElement);
+            if (frequency is >= MinimumFm and <= MaximumFm)
+                latest = new(receiver.Address, frequency, Environment.TickCount64);
+        }
+        catch (InvalidDataException) { }
         if (Transmitter(json.RootElement) is { } report)
         {
             if (reports.Count >= 128) reports.Clear();

@@ -1443,12 +1443,24 @@ internal sealed partial class MainForm : AppearanceForm
                 Console.Error.WriteLine("Each spin action must tune immediately. Typing or selecting a step must wait for an explicit tune.");
                 return 1;
             }
+            frequencyEdit.SelectionStart = frequencyEdit.TextLength;
+            frequencyEdit.SelectionLength = 0;
             frequency.Value = frequency.Maximum - 0.01m;
             if (!PageTune(Keys.PageUp) || frequency.Value != frequency.Maximum ||
                 !PageTune(Keys.PageUp) || sentFrequencies.Count != 6) return 57;
+            if (frequencyEdit.SelectionLength != frequencyEdit.TextLength) return 59;
             frequency.Value = frequency.Minimum + 0.01m;
             if (!PageTune(Keys.PageDown) || frequency.Value != frequency.Minimum ||
                 !PageTune(Keys.PageDown) || sentFrequencies.Count != 7) return 58;
+            frequencyEdit.SelectedText = "98";
+            // A hidden form cannot PerformClick, so invoke the same click handler directly.
+            typeof(Button).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(tuning.AcceptButton, [EventArgs.Empty]);
+            if (sentFrequencies.Last() != 98m) return 62;
+            if (frequencyEdit.SelectionLength != frequencyEdit.TextLength) return 60;
+            frequency.UpButton();
+            frequencyEdit.SelectedText = "101";
+            if (frequency.Value != 101m) return 61;
         }
         using (var stream = new MemoryStream())
         using (var kiwi = new KiwiAudio(new FmdxConnection(

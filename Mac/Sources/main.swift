@@ -1556,8 +1556,8 @@ enum DesktopQueue {
 
     @objc private func previewStream() { play(selectedStations) }
 
-    private func play(_ selection: [Station], random: Bool = false, external: Bool = false) {
-        guard let first = selection.first, window.attachedSheet == nil else { return }
+    private func play(_ selection: [Station], random: Bool = false, external: Bool = false, fromReceiverPicker: Bool = false) {
+        guard let first = selection.first, window.attachedSheet == nil || fromReceiverPicker else { return }
         if selection.count == 1, first.format == "Playlist" {
             startSearch(mode: .passive, newInput: first.url)
             return
@@ -1670,13 +1670,14 @@ enum DesktopQueue {
     }
 
     private func currentFMGuestAccess(_ receiver: FMReceiver) -> FMGuestAccess {
+        if receiver.isDAB { return .denied }
         if receiver.hasSessionTuning { return .allowed }
         guard let cached = fmGuestAccess[receiver.addressIdentity], cached.until > Date() else { return .unknown }
         return cached.value
     }
 
     private func checkFMGuestAccess(_ receiver: FMReceiver) async -> Bool {
-        if receiver.hasSessionTuning { return false }
+        if receiver.isDAB || receiver.hasSessionTuning { return false }
         let address = receiver.addressIdentity
         if let cached = fmGuestAccess[address], cached.until > Date() { return false }
         guard fmGuestChecks.insert(address).inserted else { return false }
@@ -1812,6 +1813,14 @@ enum DesktopQueue {
     }
 
     private func startFMPlayback(_ receiver: FMReceiver, external: Bool = false, keepQueue: Bool = false) {
+        if receiver.isDAB {
+            if !external && (preferences.internalAudio || preferences.builtInReceivers) {
+                startMedia(receiver.station, seconds: 0, queue: keepQueue ? playingQueue : (fmPicker?.playbackQueue ?? stations))
+            } else {
+                play([receiver.station], external: true, fromReceiverPicker: true)
+            }
+            return
+        }
         cancelSeek()
         let internalPlayer = !external && preferences.builtInReceivers
         let workspace = NSWorkspace.shared

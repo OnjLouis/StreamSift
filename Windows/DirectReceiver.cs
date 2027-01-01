@@ -127,6 +127,10 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
     private readonly AudioSpectrum spectrum = new();
     internal byte[] Spectrum() => IsPlaying ? spectrum.Read(rate) : [];
     internal int Position => Volatile.Read(ref blocks) / 50;
+    internal string SourceName { get; init; } = "";
+    internal Uri? FmAddress { get; init; }
+    private decimal RecordingFrequency => source is ISessionReceiverTuning session ? session.Frequency :
+        FmAddress == null ? 0 : FmdxTuner.RecentFrequency(FmAddress);
     internal int StartPosition { get; init; }
     internal bool Completed { get; private set; }
     private readonly ScheduleTitle schedule = new();
@@ -218,7 +222,14 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
             {
                 stop.Token.ThrowIfCancellationRequested();
                 blocks++;
-                try { lock (gate) recording?.Write(data); }
+                try
+                {
+                    lock (gate)
+                    {
+                        recording?.ObserveFrequency(RecordingFrequency);
+                        recording?.Write(data);
+                    }
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     StopRecording();
@@ -319,7 +330,7 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
             if (!Path.IsPathFullyQualified(directory)) throw new IOException("Invalid recording folder.");
             Directory.CreateDirectory(directory);
             recording = new AudioRecording(directory, rate, channels, format, skipSilenceDb: skipSilenceDb,
-                fmMp3: source.SuppliesMp3);
+                fmMp3: source.SuppliesMp3, sourceName: SourceName, frequency: RecordingFrequency);
             RecordingError = null;
             return recording.Path;
         }

@@ -137,6 +137,18 @@ internal static class ReceiverPlayerChecks
         check(reloaded.RecordingFolder == captures && reloaded.RecordingFolder != reloaded.PlaylistFolder &&
             new Preferences().SkipSilenceDb == 0 && reloaded.SkipSilenceDb == -60 && reloaded.RecordingFormat == "FLAC", "Recordings have their own persistent directory and format.");
         Directory.CreateDirectory(captures);
+        var named = new AudioRecording(captures, 12000, 2, "WAV", sourceName: "Radio: One/Live", frequency: 98.8m);
+        using (named)
+        {
+            named.Write(new byte[960]);
+            named.ObserveFrequency(105.4m);
+            named.ObserveFrequency(98.8m);
+        }
+        check(Path.GetDirectoryName(named.Path) == captures && Path.GetFileName(named.Path).Contains("98.8 MHz - Radio One Live - retuned.wav"),
+            "Recording names identify the starting station, stay in the recording folder and remember retuning.");
+        var plain = new AudioRecording(captures, 12000, 2, "WAV", sourceName: "https://example.org/secret?token=test");
+        using (plain) plain.Write(new byte[960]);
+        check(!plain.Path.Contains("secret") && File.Exists(plain.Path), "Recording names omit station addresses.");
         var originalMp3 = new AudioRecording(captures, 48000, 2, "Auto", fmMp3: true);
         var packet = new byte[384];
         packet[0] = 0xff; packet[1] = 0xfb; packet[2] = 0x94;

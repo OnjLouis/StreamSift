@@ -684,6 +684,7 @@ internal sealed partial class ResultDialog : AppearanceForm
                         {
                             frequency.Value = displayedFrequency;
                             renderedText = frequency.Text;
+                            if (frequency.ContainsFocus) frequency.Select(0, frequency.Text.Length);
                         }
                         var station = stationName != null ? $" Station: {stationName}." : "";
                         var number = displayedFrequency.ToString("0.###");
@@ -707,6 +708,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         {
             if (!TryFrequency(out var target)) return;
             if (dialog.primary.Focused) frequency.Focus();
+            frequency.Select(0, frequency.Text.Length);
             await TuneAsync(target, announceSuccess: true);
         };
         if (directory != null && kiwi != null && mode != null)
@@ -792,6 +794,7 @@ internal sealed partial class ResultDialog : AppearanceForm
             try { change(); }
             finally { Increment = single; }
             decimal current = Value;
+            Select(0, Text.Length);
             if (current != previous) Stepped?.Invoke(current);
         }
     }

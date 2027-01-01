@@ -53,6 +53,35 @@ internal sealed class AudioRecording : IDisposable
     private readonly Func<DateTime> clock;
     private DateTime startedAt;
     private string stem;
+    private readonly string sourceName;
+    private decimal startFrequency, lastFrequency;
+    private bool retuned;
+
+    internal void ObserveFrequency(decimal frequency)
+    {
+        if (frequency <= 0) return;
+        if (startFrequency == 0) startFrequency = frequency;
+        lastFrequency = frequency;
+        retuned |= frequency != startFrequency;
+    }
+
+    private static string SafeName(string name)
+    {
+        if (name.Contains("://") || name.Contains('?') && name.Contains('=')) return "";
+        var result = new System.Text.StringBuilder();
+        foreach (var c in name.EnumerateRunes())
+        {
+            if (result.Length + c.Utf16SequenceLength > 56) break;
+            if (System.Text.Rune.IsControl(c) || System.Text.Rune.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ||
+                c.IsAscii && "<>:\"/\\|?*".Contains((char)c.Value))
+            {
+                if (result.Length > 0 && result[^1] != ' ') result.Append(' ');
+                continue;
+            }
+            if (c.Value != ' ' || result.Length == 0 || result[^1] != ' ') result.Append(c.ToString());
+        }
+        return result.ToString().Trim(' ', '.');
+    }
     private readonly int rate, channels;
     private readonly long waveLimit;
     private bool finished;
@@ -70,11 +99,14 @@ internal sealed class AudioRecording : IDisposable
     private int queued, cursor, tail;
 
     internal AudioRecording(string directory, int rate, int channels, string format, Func<DateTime>? clock = null,
-        int skipSilenceDb = 0, long waveLimit = int.MaxValue, bool fmMp3 = false)
+        int skipSilenceDb = 0, long waveLimit = int.MaxValue, bool fmMp3 = false,
+        string sourceName = "", decimal frequency = 0)
     {
         this.rate = rate;
         this.channels = channels;
         this.waveLimit = waveLimit;
+        this.sourceName = SafeName(sourceName);
+        ObserveFrequency(frequency);
         if (skipSilenceDb != 0 && SilenceLevels.Contains(skipSilenceDb))
             threshold = (int)Math.Ceiling(32768 * Math.Pow(10, skipSilenceDb / 20.0));
         if (!Formats.Contains(format)) throw new InvalidDataException("Choose a supported recording format.");
@@ -172,6 +204,8 @@ internal sealed class AudioRecording : IDisposable
                 finished = true;
                 FinishPart(boundary);
                 startedAt = boundary;
+                startFrequency = lastFrequency;
+                retuned = false;
                 stem = IOPath.Combine(IOPath.GetDirectoryName(Path)!, FormattableString.Invariant($"StreamSift {startedAt:yyyy-MM-dd HH-mm-ss}"));
                 Path = stem + ".wav";
                 for (int suffix = 1; File.Exists(Path) || Directory.Exists(Path); suffix++)
@@ -202,11 +236,14 @@ internal sealed class AudioRecording : IDisposable
         string end = startedAt.Date == stop.Date
             ? FormattableString.Invariant($"{stop:HH-mm-ss}")
             : FormattableString.Invariant($"{stop:yyyy-MM-dd HH-mm-ss}");
+        string label = startFrequency > 0 ? FormattableString.Invariant($" - {startFrequency:0.######} MHz") : "";
+        if (sourceName.Length > 0) label += " - " + sourceName;
+        if (retuned) label += " - retuned";
         var extension = IOPath.GetExtension(Path);
         for (int suffix = 0; ; suffix++)
         {
             string number = suffix == 0 ? "" : $"_{suffix}";
-            string destination = $"{stem} to {end}{number}{extension}";
+            string destination = $"{stem} to {end}{label}{number}{extension}";
             try
             {
                 File.Move(Path, destination);

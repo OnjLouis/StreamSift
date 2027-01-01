@@ -75,6 +75,24 @@ internal static class FmdxChecks
 
     internal static async Task Run(Action<bool, string> check, string testDirectory)
     {
+        var listing = Convert.FromBase64String("ZittSmE4Vm1OOUR5OS9JS2JaQjFpaitERkp5ZmFORGJEYnM5SzZJWDFHSVF0cUxSdUNOdWJEV2kvTkNuOXl4c0ExMG5YYWlmVENzcExPTXFtMnpsL2c9PQpTdHJlYW1TaWZ0LVJlY2VpdmVycy0xIDE3OTg4NDM5NDgKT3BlbldlYlJYCU9sZGhhbSBBbWF0ZXVyIFJhZGlvIENsdWIJT2xkaGFtCUdCCVVuaXRlZCBLaW5nZG9tCWh0dHBzOi8vc2RyLmc4Y2FwLnVrLwlBaXJiYW5kLCBQTVI0NDYsIEZNLCBIRiwgVkhGLCBVSEYJU2hhcmVkIHByb2ZpbGVzIGluY2x1ZGUgRk0gYnJvYWRjYXN0IGFuZCBhbWF0ZXVyIGJhbmRzLgkwCTAKT3BlbldlYlJYCVJBREFSQyBXZWJTRFIgTm9kZSBaZXJvCUJpbmZpZWxkCUdCCVVuaXRlZCBLaW5nZG9tCWh0dHBzOi8vc2RyLnJhZGFyYy5vcmcvCTZtLCA0bSwgMm0sIDcwY20JUmVhZGluZyBhbmQgRGlzdHJpY3QgQW1hdGV1ciBSYWRpbyBDbHViLgkwCTAK");
+        var issued = DateTimeOffset.FromUnixTimeSeconds(1798843948);
+        var additions = ReceiverCatalogue.VerifyDirectory(listing, issued);
+        check(additions.Length == 2 && additions.All(row => row.OpenWebRx), "Read verified supplemental receivers");
+        check(ReceiverCatalogue.VerifyDirectory(listing, issued.AddDays(4)).Length == 0 &&
+            ReceiverCatalogue.VerifyDirectory(listing, issued.AddMinutes(-10)).Length == 0, "Reject old or future receiver lists");
+        listing[^2] ^= 1;
+        check(ReceiverCatalogue.VerifyDirectory(listing, issued).Length == 0, "Reject invalid directory signature");
+        string Entry(string type, string url) => $"{type}\tTest\tLondon\tGB\tUnited Kingdom\t{url}\t12C\tTest ensemble\t1000\t30000000";
+        var dab = ReceiverCatalogue.DirectoryRow(Entry("DAB+", "https://example.org/radio.mp3"));
+        check(dab is { Provider: "DAB+" } && dab.ToStation().Format == "MP3" &&
+            FmdxReceiver.FromStation(dab.ToStation()) == null && !new FmdxGuestChecks().CanTune(dab),
+            "Digital services play directly without FM tuning");
+        check(ReceiverCatalogue.DirectoryRow(Entry("DAB", "https://127.0.0.1/radio.mp3")) == null &&
+            ReceiverCatalogue.DirectoryRow(Entry("FM-DX", "http://100.64.1.2/")) == null &&
+            ReceiverCatalogue.DirectoryRow(Entry("unknown", "https://example.org/")) == null &&
+            ReceiverCatalogue.DirectoryRow(Entry("KiwiSDR", "https://example.org/"))?.Kiwi != null,
+            "Allow only known protocols and public addresses");
         var signedStatus = Encoding.ASCII.GetBytes("P64LA81MO1Q9pvh5EcSzMRUDt1lvGLopIEMrMK4OGw6w6FfWgi6Vgzc2Do2bQeTwS3Xy7AjwmO2O8Q7z6TBeiw==\nStreamSift-Availability-1 1798834517\nmellesdr.rqhk191saz25euus.myfritz.net:80\nnovasdr.rigiremote.ch:80\n");
         var at = DateTimeOffset.FromUnixTimeSeconds(1798834517);
         check(ReceiverCatalogue.VerifyAvailability(signedStatus, at).Count == 2, "Accept signed receiver status");
@@ -702,7 +720,8 @@ internal static class FmdxChecks
                 check(change.RootElement.GetProperty("type").GetString() == "selectprofile" &&
                     change.RootElement.GetProperty("params").GetProperty("profile").GetString() == "rx|air",
                     "Only the explicit selection sends a shared profile change");
-                await SendAsync("""{"type":"config","value":{"sdr_id":"rx","profile_id":"air","center_freq":123000000,"samp_rate":2000000,"start_mod":"am","start_offset_freq":450000}}""");
+                await SendAsync("""{"type":"config","value":{"center_freq":123000000,"samp_rate":2000000,"start_mod":"am","start_offset_freq":450000}}""");
+                await SendAsync("""{"type":"config","value":{"profile_id":"air"}}""");
                 await socket.SendAsync(packet.AsMemory(), WebSocketMessageType.Binary, true, token);
                 check((await ReceiveAsync()).Contains("\"offset_freq\":450000"), "Set the new profile's private dial");
                 await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", token);

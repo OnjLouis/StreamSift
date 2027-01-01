@@ -398,6 +398,13 @@ internal sealed partial class MainWindow
 
     private async Task PlayFMAsync(FmdxReceiver receiver, Action<string> report, bool externalOnly = false, Station[]? queue = null)
     {
+        if (receiver.IsDab)
+        {
+            if (!externalOnly && (preferences.InternalAudio || preferences.BuiltInReceivers))
+                await StartMediaAsync(receiver.ToStation(), 0, queue);
+            else Play([receiver.ToStation()], externalOnly: true);
+            return;
+        }
         mediaOpening?.Cancel();
         bool builtIn = !externalOnly && (preferences.BuiltInReceivers || preferences.InternalAudio);
         var external = builtIn ? null : Players.Find(preferences.MediaPlayer, preferences.CustomPlayerPath);
@@ -426,7 +433,8 @@ internal sealed partial class MainWindow
                     NotifyFmPlayback();
                     if ((direct.EndReason ?? direct.RecordingError ?? direct.OutputError) is { } error) SetStatus(error);
                 });
-                direct = new DirectReceiver(audio, () => updates.Report(true));
+                direct = new DirectReceiver(audio, () => updates.Report(true))
+                { SourceName = receiver.Name, FmAddress = receiver.HasSessionTuning ? null : receiver.Address };
                 audio = null;
                 direct.ConfigureOutput(preferences.ReceiverVolume, preferences.ReceiverDevice);
                 await direct.StartAsync(request.Token);
@@ -837,6 +845,7 @@ internal sealed partial class MainWindow
         {
             renderedFrequency = frequency.ToString("0.######");
             field.SetText(renderedFrequency);
+            if (field.IsFocus()) field.SelectRegion(0, -1);
         }
         void ReportAudioMode(string message, bool announce = false)
         {
@@ -931,6 +940,7 @@ internal sealed partial class MainWindow
             if (valid)
             {
                 renderedFrequency = field.GetText();
+                field.SelectRegion(0, -1);
                 _ = SetFrequency(next);
             }
             else feedback.SetText(kiwi == null ? "Enter a valid frequency from 64 to 108 MHz." : $"Enter a frequency from {kiwi.Band}.");
@@ -1025,7 +1035,6 @@ internal sealed partial class MainWindow
             {
                 _ = SetFrequency(next);
                 ShowFrequency();
-                field.SelectRegion(0, -1);
             }
             return true;
         };

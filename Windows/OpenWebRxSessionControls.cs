@@ -21,6 +21,7 @@ internal sealed class OpenWebRxSessionControls
 {
     private volatile ReceiverProfile[] profiles = [];
     private volatile string? activeProfile;
+    private string? activeSdr;
     internal IReadOnlyList<ReceiverProfile> Profiles => profiles;
     internal string? ActiveProfile => activeProfile;
     internal const string ProfileWarning = "Changing this profile can switch bands for everyone using the same tuner.";
@@ -56,8 +57,16 @@ internal sealed class OpenWebRxSessionControls
                     Field(item, "name") is { } name) choices.Add(new(id, name));
             profiles = choices.DistinctBy(item => item.Id).ToArray();
         }
-        else if (type == "config" && Field(value, "sdr_id") is { } sdr && Field(value, "profile_id") is { } profile)
-            activeProfile = sdr + "|" + profile;
+        else if (type == "config")
+        {
+            if (Field(value, "sdr_id") is { } sdr && sdr != activeSdr)
+            {
+                activeSdr = sdr;
+                activeProfile = null;
+            }
+            if (activeSdr != null && Field(value, "profile_id") is { } profile)
+                activeProfile = activeSdr + "|" + profile;
+        }
         else if (type == "modes" && value.ValueKind == JsonValueKind.Array)
         {
             drmAvailable = value.EnumerateArray().Take(128).Any(IsDrmMode);

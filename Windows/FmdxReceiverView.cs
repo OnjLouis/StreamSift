@@ -80,6 +80,7 @@ internal sealed class FmdxGuestChecks
 
     internal FmdxGuestAccess Access(FmdxReceiver receiver)
     {
+        if (receiver.IsDab) return FmdxGuestAccess.Denied;
         if (receiver.HasSessionTuning) return FmdxGuestAccess.Allowed;
         IsCached(receiver, out var access);
         return access;
@@ -89,7 +90,7 @@ internal sealed class FmdxGuestChecks
 
     internal async Task CheckAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token, Action changed)
     {
-        if (receiver.HasSessionTuning || IsCached(receiver, out _) || !checking.Add(receiver.Address)) return;
+        if (receiver.IsDab || receiver.HasSessionTuning || IsCached(receiver, out _) || !checking.Add(receiver.Address)) return;
         try
         {
             var result = await FmdxTuner.ReadGuestAccessAsync(client, receiver, token);
@@ -103,7 +104,7 @@ internal sealed class FmdxGuestChecks
     internal async Task<int> CheckAsync(HttpClient client, IEnumerable<FmdxReceiver> receivers,
         CancellationToken token, Action changed)
     {
-        var pending = receivers.Where(row => !row.HasSessionTuning && !IsCached(row, out _) && !checking.Contains(row.Address)).Take(BatchSize).ToArray();
+        var pending = receivers.Where(row => !row.IsDab && !row.HasSessionTuning && !IsCached(row, out _) && !checking.Contains(row.Address)).Take(BatchSize).ToArray();
         foreach (var chunk in pending.Chunk(Concurrency))
         {
             if (token.IsCancellationRequested) break;

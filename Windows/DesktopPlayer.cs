@@ -238,7 +238,7 @@ internal sealed partial class MainWindow
                 RefreshPlayerCommands();
                 if ((candidate.EndReason ?? candidate.RecordingError ?? candidate.OutputError) is { } error) SetStatus(error);
             });
-            candidate = new DirectReceiver(audio, () => changed.Report(true)) { StartPosition = position };
+            candidate = new DirectReceiver(audio, () => changed.Report(true)) { StartPosition = position, SourceName = item.Name };
             candidate.ConfigureOutput(preferences.ReceiverVolume, preferences.ReceiverDevice);
             await candidate.StartAsync(request.Token);
             if (closing || mediaOpening != request || !candidate.IsPlaying || request.IsCancellationRequested) return;

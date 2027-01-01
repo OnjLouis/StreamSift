@@ -9,6 +9,11 @@ public static class LocalMedia
     public const string ReceiverFormat = "Local FM receiver";
     private const int MaximumPageBytes = 512 * 1024;
 
+    public static bool IsDabService(Station item) =>
+        item is { LocalOnly: true, Format: "DAB", IsVideo: false, IsTrack: false, IsHls: false } &&
+        TryInput(item.Url.AbsoluteUri, out var address) && SameOrigin(item.FoundOn, address) &&
+        address.AbsolutePath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase);
+
     public static bool TryInput(string text, out Uri address)
     {
         address = null!;
@@ -102,7 +107,11 @@ public static class LocalMedia
                     !TryInput(target.AbsoluteUri, out target) || !seen.Add(target) ||
                     FileIndex.AudioFormat(target.AbsolutePath) is not { } format) continue;
                 string file = Uri.UnescapeDataString(target.Segments[^1]);
-                rows.Add(FileIndex.Track(target, input, file, format, null, null) with { LocalOnly = true });
+                if (link.GetAttribute("data-streamsift-live") == "dab" &&
+                    target.AbsolutePath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+                    rows.Add(new Station(Extraction.Label(link.TextContent) ?? file, target, "DAB", null, input, false) { LocalOnly = true });
+                else
+                    rows.Add(FileIndex.Track(target, input, file, format, null, null) with { LocalOnly = true });
                 if (rows.Count == 250) break;
             }
             return Result(rows, rows.Count == 0 ? "No same-server audio files were listed on the local page." : null);
