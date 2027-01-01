@@ -13,6 +13,7 @@ internal sealed class AndroidMediaInput : IDisposable
     });
     private static readonly TimeSpan NetworkLimit = TimeSpan.FromSeconds(8);
     private readonly HttpResponseMessage response;
+    private HttpClient? localRadio;
     private readonly Stream stream;
     private long? remaining;
 
@@ -45,6 +46,25 @@ internal sealed class AndroidMediaInput : IDisposable
             new RangeHeaderValue(offset, length.HasValue ? offset + (length.Value - 1) : null);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(NetworkLimit);
+        if (privateRelay == address && address.AbsolutePath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) &&
+            LocalMedia.TryInput(address.AbsoluteUri, out _))
+        {
+            if (offset != 0) throw new IOException("Live DAB radio cannot seek.");
+            using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
+            startup.CancelAfter(TimeSpan.FromSeconds(22));
+            var radio = PublicNetwork.CreateLocalClient(address);
+            HttpResponseMessage? live = null;
+            try
+            {
+                live = await radio.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, startup.Token).ConfigureAwait(false);
+                live.EnsureSuccessStatusCode();
+                if (!PublicLiveRadio.IsAudio(live.Content.Headers.ContentType?.MediaType))
+                    throw new IOException("Expected live DAB audio.");
+                var body = await live.Content.ReadAsStreamAsync(startup.Token).ConfigureAwait(false);
+                return new AndroidMediaInput(live, body, address, null, null) { localRadio = radio };
+            }
+            catch { live?.Dispose(); radio.Dispose(); throw; }
+        }
         var response = privateRelay == address && address.Host == "127.0.0.1"
             ? await OpenPrivateRelayAsync(address, icy, deadline.Token).ConfigureAwait(false)
             : allowHttpRadio
@@ -130,5 +150,5 @@ internal sealed class AndroidMediaInput : IDisposable
         return count;
     }
 
-    public void Dispose() => response.Dispose();
+    public void Dispose() { response.Dispose(); localRadio?.Dispose(); }
 }

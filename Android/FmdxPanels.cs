@@ -36,13 +36,13 @@ public sealed partial class MainActivity
     private const int FrequencyWheelSettleMilliseconds = 120;
 
     private FmdxGuestAccess GuestAccess(FmdxReceiver receiver) =>
-        receiver.HasSessionTuning ? FmdxGuestAccess.Allowed :
+        receiver.IsDab ? FmdxGuestAccess.Denied : receiver.HasSessionTuning ? FmdxGuestAccess.Allowed :
         fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow
             ? cached.Access : FmdxGuestAccess.Unknown;
 
     private async Task CheckGuestAccess(FmdxReceiver receiver, CancellationToken token)
     {
-        if (receiver.HasSessionTuning || (fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow) ||
+        if (receiver.IsDab || receiver.HasSessionTuning || (fmAccess.TryGetValue(receiver.Address, out var cached) && cached.Expires > DateTimeOffset.UtcNow) ||
             !fmChecks.Add(receiver.Address)) return;
         try
         {
@@ -92,7 +92,7 @@ public sealed partial class MainActivity
     }
 
     private static bool CanPlayAudio(Station row) => !row.IsVideo &&
-        (row.LocalOnly ? FmdxReceiver.FromStation(row) != null :
+        (row.LocalOnly ? LocalMedia.IsDabService(row) || FmdxReceiver.FromStation(row) != null :
             row.Url.Scheme == Uri.UriSchemeHttps || PublicLiveRadio.CanUseHttp(row));
 
     private Dialog OpenFmPage(string title, View body, View returnFocus, out TextView heading, params View[] actions)

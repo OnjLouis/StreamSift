@@ -59,6 +59,7 @@ internal sealed class LiveRadioPlayer : Java.Lang.Object, IPlayerListener
             address = fmRelay.Address;
             sourceFactory.PrivateRelay = address;
         }
+        else sourceFactory.PrivateRelay = LocalMedia.IsDabService(station) ? address : null;
         sourceFactory.AllowHttpRadio = PublicLiveRadio.CanUseHttp(station);
         var item = new MediaItem.Builder().SetUri(address.AbsoluteUri)!;
         hls = station.IsHls;

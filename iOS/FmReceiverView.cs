@@ -41,7 +41,7 @@ internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess?
     }
 
     internal static readonly (string? Value, string Label)[] ProviderChoices =
-        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("KiwiSDR", "KiwiSDR"), ("FlyDog", "FlyDog"), ("UberSDR", "UberSDR"), ("PhantomSDR", "PhantomSDR"), ("Web-888", "Web-888"), (OpenWebRxPage.Provider, OpenWebRxPage.Provider)];
+        [(null, "All receiver types"), ("FM-DX", "FM-DX"), ("DAB", "DAB"), ("DAB+", "DAB+"), ("KiwiSDR", "KiwiSDR"), ("FlyDog", "FlyDog"), ("UberSDR", "UberSDR"), ("PhantomSDR", "PhantomSDR"), ("Web-888", "Web-888"), (OpenWebRxPage.Provider, OpenWebRxPage.Provider)];
 
     internal string? ActiveDescription(IEnumerable<FmdxReceiver> catalogue)
     {

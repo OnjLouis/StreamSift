@@ -153,17 +153,74 @@ public sealed class ReceiverCatalogue
 
     internal static HashSet<string> VerifyAvailability(byte[] file, DateTimeOffset now)
     {
-        if (file.Length < 90 || file.Length > 150000 || file[88] != 10) return new();
-        Span<byte> signature = stackalloc byte[64];
-        if (!Convert.TryFromBase64String(System.Text.Encoding.ASCII.GetString(file, 0, 88), signature, out var count) || count != 64) return new();
-        using var verifier = System.Security.Cryptography.ECDsa.Create();
-        verifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaNQ96Miia5tln8k1rPT5SYHKG0Fz4MFA/IAcEyqumnVdffXQohPzn4ncGGZgMv92r5y5QtA8NT/5ENUsthIwxw=="), out _);
-        if (!verifier.VerifyData(file.AsSpan(89), signature, System.Security.Cryptography.HashAlgorithmName.SHA256)) return new();
+        if (file.Length > 150000 || !Signed(file)) return new();
         var lines = System.Text.Encoding.ASCII.GetString(file, 89, file.Length - 89).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         if (lines.Length is 0 or > 513 || lines[0].Split(' ') is not ["StreamSift-Availability-1", var stamp] ||
             !long.TryParse(stamp, out var seconds) || now.ToUnixTimeSeconds() - seconds is < -60 or > 2100) return new();
         return lines.Skip(1).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    private static bool Signed(byte[] file)
+    {
+        if (file.Length < 90 || file[88] != 10) return false;
+        Span<byte> signature = stackalloc byte[64];
+        if (!Convert.TryFromBase64String(System.Text.Encoding.ASCII.GetString(file, 0, 88), signature, out var count) || count != 64) return false;
+        using var verifier = System.Security.Cryptography.ECDsa.Create();
+        verifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaNQ96Miia5tln8k1rPT5SYHKG0Fz4MFA/IAcEyqumnVdffXQohPzn4ncGGZgMv92r5y5QtA8NT/5ENUsthIwxw=="), out _);
+        if (!verifier.VerifyData(file.AsSpan(89), signature, System.Security.Cryptography.HashAlgorithmName.SHA256)) return false;
+        return true;
+    }
+
+    private const int DirectoryLimit = 512_089;
+    private static async Task<FmdxReceiver[]> DirectoryAsync(HttpClient client, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            using var response = await client.GetAsync("https://onj.me/streamsift/receivers.txt",
+                HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(DirectoryLimit).WaitAsync(deadline.Token).ConfigureAwait(false);
+            return VerifyDirectory(await response.Content.ReadAsByteArrayAsync(deadline.Token).ConfigureAwait(false), DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is HttpRequestException or IOException or
+            OperationCanceledException or FormatException or System.Security.Cryptography.CryptographicException or NotSupportedException)
+        {
+            return [];
+        }
+    }
+
+    internal static FmdxReceiver[] VerifyDirectory(byte[] file, DateTimeOffset now)
+    {
+        if (file.Length > DirectoryLimit || !Signed(file)) return [];
+        var lines = System.Text.Encoding.UTF8.GetString(file, 89, file.Length - 89).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length is 0 or > 1025 || lines[0].Split(' ') is not ["StreamSift-Receivers-1", var stamp] ||
+            !long.TryParse(stamp, out long seconds) || now.ToUnixTimeSeconds() - seconds is < -300 or > 259200) return [];
+        return lines.Skip(1).Select(DirectoryRow).OfType<FmdxReceiver>().DistinctBy(row => row.Address).ToArray();
+    }
+
+    internal static FmdxReceiver? DirectoryRow(string line)
+    {
+        if (line.Split('\t') is not [var type, var name, var city, var country, var region, var url,
+            var bands, var notes, var low, var high] || string.IsNullOrWhiteSpace(name) || name.Length > 180 ||
+            city.Length > 100 || country.Length != 2 || region.Length > 80 || notes.Length > 500 || bands.Length > 100 ||
+            line.Any(c => c != '\t' && char.IsControl(c)) || url.Length > 1024 || url.Contains('#') || url.Contains('?') ||
+            !PublicNetwork.TryUrl(url, null, out var address) || address.Port == 0) return null;
+        var row = new FmdxReceiver(name, city, country, region, address,
+            Notes: notes.Length == 0 ? null : notes, AdvertisedBands: bands.Length == 0 ? null : bands);
+        if (type is "DAB" or "DAB+")
+            return address.Scheme == "https" && address.AbsolutePath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)
+                ? row with { Network = type } : null;
+        if (address.AbsolutePath != "/") return null;
+        if (type == "OpenWebRX") return row with { OpenWebRx = true };
+        if (type == "FM-DX") return row;
+        if (type is not ("KiwiSDR" or "Web-888" or "UberSDR" or "PhantomSDR") ||
+            !int.TryParse(low, out var start) || !int.TryParse(high, out var end) ||
+            KiwiBand.FromHertz(start, end, 0) is not { } band) return null;
+        return row with { Kiwi = band, Network = type == "KiwiSDR" ? null : type };
+    }
+
 
     internal static readonly FmdxReceiver[] OpenWebReceivers =
     [
@@ -186,6 +243,7 @@ public sealed class ReceiverCatalogue
     public async Task<(FmdxReceiver[] Rows, string Status)> GetAsync(HttpClient client, CancellationToken token)
     {
         var availability = AvailabilityAsync(client, token);
+        var directory = DirectoryAsync(client, token);
         var fm = Load(fmdx.GetAsync(client, token));
         var sdr = Load(kiwi.GetAsync(client, token));
         var uber = Load(SdrDirectory.UberDirectory.GetAsync(client, token));
@@ -195,8 +253,10 @@ public sealed class ReceiverCatalogue
         token.ThrowIfCancellationRequested();
         string[] providers = ["FM-DX", "KiwiSDR", SdrDirectory.Uber, SdrDirectory.Phantom, SdrDirectory.Web888];
         var offline = await availability.ConfigureAwait(false);
-        var rows = OpenWebReceivers.Concat(groups.SelectMany(group => group ?? [])).DistinctBy(row => row.Address)
-            .Select(row => !row.Local && (row.OpenWebRx || row.Network is "PhantomSDR" or "FlyDog") &&
+        var extra = await directory.ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        var rows = extra.Concat(OpenWebReceivers).Concat(groups.SelectMany(group => group ?? [])).DistinctBy(row => row.Address)
+            .Select(row => !row.Local && (row.OpenWebRx || row.Network is "PhantomSDR" or "FlyDog" || row.IsDab) &&
                 offline.Contains($"{row.Address.IdnHost}:{row.Address.Port}") ? row with { Offline = true } : row).ToArray();
         var counts = rows.GroupBy(row => row.Provider).Select(group => $"{group.Count()} {group.Key}");
         var unavailable = providers.Where((_, index) => groups[index] == null).Select(name => name + " unavailable");

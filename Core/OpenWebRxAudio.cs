@@ -139,7 +139,14 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
             pendingProfile = request;
             string command = $$$"""{"type":"selectprofile","params":{"profile":"{{{JsonEncodedText.Encode(id)}}}"}}""";
             await SendAsync(command, timeout.Token).ConfigureAwait(false);
-            await request.Confirmation.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            // Some servers send only changed fields, with the dial settings in a separate frame.
+            bool complete = await request.Confirmation.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            if (!complete) await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+            if (Controls.ActiveProfile != id) throw new InvalidDataException("The receiver selected a different band.");
+            var (startHz, selected) = ProfileDefault();
+            frequency = startHz;
+            mode = selected;
+            Controls.Applied(new());
         }
         finally
         {
@@ -305,18 +312,8 @@ internal sealed class OpenWebRxAudio(FmdxConnection connection) : ReceiverAudioS
                 Modes.Contains(parsed)) configuredMode = parsed;
         }
 
-        if (nextCenter is > 0 and <= int.MaxValue - 15_000_000 && nextSpan is >= 8000 and <= 30_000_000 &&
-            String(data, "sdr_id") != null && String(data, "profile_id") != null &&
-            pendingProfile is { } request && Controls.ActiveProfile == request.Id &&
-            !request.Confirmation.Task.IsCompleted)
-        {
-            // Only apply the new dial after the receiver confirms the requested profile.
-            var (startHz, selected) = ProfileDefault();
-            frequency = startHz;
-            mode = selected;
-            Controls.Applied(new());
-            request.Confirmation.TrySetResult(true);
-        }
+        if (pendingProfile is { } request && Controls.ActiveProfile == request.Id)
+            request.Confirmation.TrySetResult(nextCenter > 0 && nextSpan > 0);
 
         static int Number(JsonElement item, string key) =>
             item.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.Number &&

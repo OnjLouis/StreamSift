@@ -11,9 +11,10 @@ public sealed record FmdxReceiver(string Name, string City, string Country, stri
     public const string MediaFormat = "FM receiver";
     internal const string KiwiMediaFormat = "KiwiSDR receiver";
     public bool HasSessionTuning => OpenWebRx || Kiwi != null;
-    public string Provider => OpenWebRx ? OpenWebRxPage.Provider : Kiwi == null ? "FM-DX" : Network ?? "KiwiSDR";
+    public bool IsDab => Network is "DAB" or "DAB+";
+    public string Provider => IsDab ? Network! : OpenWebRx ? OpenWebRxPage.Provider : Kiwi == null ? "FM-DX" : Network ?? "KiwiSDR";
 
-    public Station ToStation() => new(Name, Address, OpenWebRx ? OpenWebRxPage.MediaFormat :
+    public Station ToStation() => new(Name, Address, IsDab ? "MP3" : OpenWebRx ? OpenWebRxPage.MediaFormat :
         Local && Kiwi == null ? LocalMedia.ReceiverFormat : Kiwi == null ? MediaFormat : Network == "FlyDog" ? KiwiMediaFormat : Provider + " receiver",
         null, Address, false) { LocalOnly = Local, ReceiverNotes = Notes };
 
