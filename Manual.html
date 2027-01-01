@@ -13,7 +13,7 @@ dd { margin-bottom: .5rem; }
 <body>
 <main>
 <h1>StreamSift for Windows</h1>
-<p id="current-version">Version 1.6.3</p>
+<p id="current-version">Version 1.6.4</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -32,6 +32,9 @@ dd { margin-bottom: .5rem; }
 </ul>
 </nav>
 <h2 id="changes">Version history</h2>
+<h3>1.6.4</h3>
+<p>FM-DX shows RadioText alongside the station name when available. You can also open station websites that use a SoCast pop-up player, such as Stacks 92.1. In the Frequency Directory, Ctrl+D adds or removes a favourite and Alt+F switches Favourites only on or off.</p>
+<p>Show offline receivers includes listings that have stopped reporting to the directory. StreamSift normally hides them after two checks more than a day after their last report. If the status service is unavailable, the normal listings remain available. Your favourites are unaffected.</p>
 <h3>1.6.3</h3>
 <p>Choose Auto in Recording to save FM-DX audio without re-encoding it.</p>
 <h3>1.6.2</h3>
@@ -421,6 +424,7 @@ dd { margin-bottom: .5rem; }
 <h2 id="fm-receivers">Radio receivers</h2>
 <p>OpenWebRX squelch controls which radio signals you hear. StreamSift restores your threshold when you resume or reopen the same receiver on the same band. Changing receivers or bands resets squelch to open. Set it to the lowest value to hear weak signals again.</p>
 <p>Web-888 joins the receiver list. Like KiwiSDR, it uses an individual listening channel. Some operators limit access or the number of listeners.</p>
+<p>Show offline receivers includes listings that have stopped reporting to the directory. StreamSift normally hides them after two checks more than a day after their last report. If the status service is unavailable, the normal listings remain available. Your favourites are unaffected.</p>
 <p>Filter receivers by Airband, PMR446 or GMRS to find advertised coverage. A matching receiver may cover only part of the band or have a different profile active. Reception depends on the antenna and location. Hide shared tuners excludes FM-DX and OpenWebRX, where a change can affect other listeners.</p>
 <p>On OpenWebRX, a profile sets the band you can tune. You can change it in <strong>More tuning options</strong> or directly in the Frequency Directory.</p>
 <p>Personal SDRs share the last successfully chosen frequency and mode on this device. Try tuning a Kiwi to 7.1 MHz LSB, then opening a Web-888. If it supports those settings, it starts there too. Unsupported settings leave the saved choice intact. FM-DX is shared, so connecting never retunes it.</p>
@@ -428,7 +432,7 @@ dd { margin-bottom: .5rem; }
 <p>The directory shows frequencies within the receiver’s <strong>active band</strong>. For example, an OpenWebRX receiver listed under Airband might open on shortwave. Searching for 121.5 MHz there will find nothing until you switch to a profile that covers 121.5 MHz.</p>
 <p>If the receiver offers several profiles, choose <strong>Change band</strong> (<kbd>Alt+G</kbd>) in the directory. Choose the profile you want and confirm the change. A profile change can affect everyone using that tuner. The directory updates in place and keeps your search and filters.</p>
 <p>If the list is still empty, check the active range, clear the search and try All types. Turn off Scheduled now, Favourites only and Receiver country only. A listing describes a possible signal. What you hear depends on location, time and reception.</p>
-<p>Alt+D moves to the selected frequency’s details. Shift+Tab returns to the list. Ctrl+D adds or removes the frequency and mode in Favourites.</p>
+<p>Alt+D moves to the selected frequency’s details. Shift+Tab returns to the list. Alt+F toggles Favourites only. Ctrl+D adds or removes the frequency and mode in Favourites.</p>
 <p>Press <kbd>F5</kbd> in the directory to check for new listings. StreamSift downloads the directory only when a newer version is available. Allow 12 seconds between checks. Refreshing keeps your filters and does not retune the receiver.</p>
 <p>Press <kbd>Alt+R</kbd> in Tune to open the Frequency Directory. <kbd>F3</kbd> selects the search text and <kbd>Alt+L</kbd> moves to the list. <kbd>F1</kbd> explains the focused control. Search for a name, country, language, mode or frequency in kHz or MHz. Combine words or enter a range such as 7-8. Try <strong>7880 Germany</strong> to find the Pinneberg weather fax. The listing sets 7.8781 MHz USB so you can hear the tones.</p>
 <p>The directory remembers type, sort order, Scheduled now and Favourites only. The search text stays when you reopen the directory during this session. Compatible players can display a scheduled name for the current dial, mode and UTC time. This is a timetable match, not confirmation of reception.</p>

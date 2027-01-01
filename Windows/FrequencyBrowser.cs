@@ -7,7 +7,7 @@ internal sealed class FrequencyBrowser : AppearanceForm
     private static string lastQuery = "";
     private readonly TextBox search = new() { AccessibleName = "Search frequencies (F3)", Dock = DockStyle.Top };
     private readonly TextBox info = new() { Dock = DockStyle.Top, AccessibleName = "Frequency details", Multiline = true, Height = 64, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
-    private readonly ShortcutButton favourite = new() { Text = "Add to &Favourites", ShortcutText = "Ctrl+D", AutoSize = true };
+    private readonly ShortcutButton favourite = new() { Text = "Add to Favourites", ShortcutText = "Ctrl+D", AutoSize = true };
     private readonly TypeAheadListBox list = new() { Dock = DockStyle.Fill, AccessibleName = "Frequency list", HorizontalScrollbar = true, IntegralHeight = false };
     private readonly Dictionary<Control, string> help = new();
     private readonly Action manual;
@@ -34,7 +34,7 @@ internal sealed class FrequencyBrowser : AppearanceForm
         if (keyData != Keys.F1) return base.ProcessCmdKey(ref msg, keyData);
         string explanation = help.FirstOrDefault(item => item.Key.ContainsFocus).Value ?? FrequencyDirectory.Hint;
         using var dialog = new TextDialog("Frequency Directory help", explanation +
-            "\r\n\r\nF3 returns to Search. F5 checks for updated listings. Alt+L moves to the frequency list. Alt+D reads details. Ctrl+D adds or removes a favourite. Escape returns to Tune.", manual, isHelp: true);
+            "\r\n\r\nF3 returns to Search. F5 checks for updated listings. Alt+L moves to the frequency list. Alt+D reads details. Alt+F toggles Favourites only. Ctrl+D adds or removes a favourite. Escape returns to Tune.", manual, isHelp: true);
         dialog.ShowDialog(this);
         return true;
     }
@@ -47,6 +47,7 @@ internal sealed class FrequencyBrowser : AppearanceForm
         manual = openManual;
         if (checkUpdates) FrequencyDirectory.CheckForUpdates();
         Text = "Frequency Directory";
+        ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(470, 380);
@@ -59,7 +60,7 @@ internal sealed class FrequencyBrowser : AppearanceForm
         var type = Choice("Type", FrequencyDirectory.Categories);
         var sort = Choice("Sort by", FrequencyDirectory.Orders);
         var now = new CheckBox { Text = "Scheduled &now", AutoSize = true };
-        var stars = new CheckBox { Text = "Favourites onl&y", AutoSize = true };
+        var stars = new CheckBox { Text = "&Favourites only", AutoSize = true };
         settingsFolder ??= Preferences.UserDirectory;
         (type.SelectedIndex, sort.SelectedIndex, now.Checked, stars.Checked) = FrequencyDirectory.ReadFilters(settingsFolder);
         search.Text = lastQuery;
@@ -92,14 +93,14 @@ internal sealed class FrequencyBrowser : AppearanceForm
         help[type] = "Alt+T. Choose a signal type such as Weather fax, Time signals or Amateur. All types removes this filter.";
         help[sort] = "Alt+S. Order the matches by frequency, station, country or mode.";
         help[now] = "Alt+N. Limit the list to transmissions scheduled at the current UTC time. Reception is not guaranteed. Unscheduled signals are hidden.";
-        help[stars] = "Alt+Y. Show only frequency and mode pairs you saved on this device. Clear this box to return to all matching listings.";
+        help[stars] = "Alt+F. Show only frequency and mode pairs you saved on this device. Clear this box to return to all matching listings.";
         help[local] = "Alt+R. Show only signals transmitted from the receiver’s country, including relays. This choice follows you between receivers. Clear it to search worldwide.";
         help[compact] = "Alt+C. Combine matching listings on the same frequency and mode. Tab from the list to read the individual stations and times. Clear this to browse each listing separately.";
         help[preview] = "Alt+B. When checked, moving through the list tunes after a short pause. This choice applies to all personal receivers and is remembered when you restart. Leave unchecked to browse quietly and press Enter to tune.";
         help[list] = "Type the first few letters of a listing or use Up and Down to browse. Press Enter to tune the selected frequency and mode and keep browsing. Only settings supported by this receiver are listed. Tab to read the details.";
         help[info] = "Alt+D. Review the schedule, other frequencies, and listening notes. Shift+Tab returns to the list. A weather fax dial can differ from the published frequency.";
         help[play] = "Enter. Send the selected dial frequency and mode together. The directory stays open.";
-        help[favourite] = "Ctrl+D or Alt+F. Save or remove this frequency and mode on this device. This does not change your saved receivers.";
+        help[favourite] = "Ctrl+D. Save or remove this frequency and mode on this device. This does not change your saved receivers.";
         help[close] = "Escape. Close the directory and return to the tuning controls. The receiver stays tuned.";
         AcceptButton = play;
         CancelButton = close;
@@ -115,7 +116,7 @@ internal sealed class FrequencyBrowser : AppearanceForm
             var row = list.SelectedItem as FrequencyEntry;
             play.Enabled = favourite.Enabled = row != null;
             info.Text = row?.Details ?? "";
-            favourite.Text = row != null && FrequencyDirectory.IsFavourite(row) ? "Remove from &Favourites" : "Add to &Favourites";
+            favourite.Text = row != null && FrequencyDirectory.IsFavourite(row) ? "Remove from Favourites" : "Add to Favourites";
             if (!filtering && row != null && preview.Checked && list.Focused) delay.Start();
         }
         int initial = -1;

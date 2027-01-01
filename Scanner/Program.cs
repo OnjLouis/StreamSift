@@ -17,10 +17,11 @@ static ResultRow ScannerRow(Station row) => new(row.Name, row.Url.AbsoluteUri, r
     row.IsPodcastEpisode, row.DatePublished?.UtcDateTime.ToString("O"), row.DatePublishedLabel,
     row.EpisodeDurationSeconds, row.EpisodeDurationLabel, row.PodcastComment, row.LocalOnly, row.PodcastEpisodeKey);
 
-static string FmStateReply(FmdxLiveState state, bool supportsMono = true)
+static string FmStateReply(FmdxLiveState state, bool supportsMono, Uri address)
 {
     string mode = supportsMono ? state.ForcedMono switch { true => "1", false => "0", _ => "?" } : "";
-    return FormattableString.Invariant($"frequency {state.Frequency:0.###}\t{state.StationName}\t{mode}");
+    var details = FmdxTuner.RecentReport(address) is { } report ? $" Transmitter: {report}" : "";
+    return FormattableString.Invariant($"frequency {state.Frequency:0.###}\t{state.StationName}{details}\t{mode}");
 }
 
 if (args is ["--refresh-radio"])
@@ -254,12 +255,12 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                 {
                     bool supportsMono = await FmdxTuner.VerifyGuestControlsAsync(fmClient, receiver, tuningDeadline.Token);
                     var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
-                    Console.WriteLine(state is { } current ? FmStateReply(current, supportsMono) : "error Frequency unavailable.");
+                    Console.WriteLine(state is { } current ? FmStateReply(current, supportsMono, receiver.Address) : "error Frequency unavailable.");
                 }
                 else if (command == "frequency")
                 {
                     var state = await FmdxTuner.ReadLiveStateAsync(fmClient, receiver, tuningDeadline.Token);
-                    Console.WriteLine(state is { } reported ? FmStateReply(reported) : "error Frequency unavailable.");
+                    Console.WriteLine(state is { } reported ? FmStateReply(reported, true, receiver.Address) : "error Frequency unavailable.");
                 }
                 else if (command is "mono 0" or "mono 1")
                 {

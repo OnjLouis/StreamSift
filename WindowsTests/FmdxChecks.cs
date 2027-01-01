@@ -45,7 +45,11 @@ internal static class FmdxChecks
             .OfType<FlowLayoutPanel>().SelectMany(row => row.Controls.Cast<Control>()).ToArray();
         using (var first = Open())
         {
+            check(!first.ShowInTaskbar, "Frequency Directory shares the tuner's taskbar and Alt+Tab entry.");
             var controls = Fields(first);
+            check(controls.Single(c => Control.IsMnemonic('f', c.Text)) is CheckBox { Text: "&Favourites only" }
+                && controls.Any(c => c is ShortcutButton { ShortcutText: "Ctrl+D" }),
+                "Alt+F filters favourites and Ctrl+D changes the selected frequency's favourite status.");
             var list = first.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<ListBox>().Single();
             check(list is TypeAheadListBox, "Frequencies accept multi-letter navigation.");
             var jump = (TypeAheadListBox)list;
@@ -71,6 +75,18 @@ internal static class FmdxChecks
 
     internal static async Task Run(Action<bool, string> check, string testDirectory)
     {
+        var signedStatus = Encoding.ASCII.GetBytes("P64LA81MO1Q9pvh5EcSzMRUDt1lvGLopIEMrMK4OGw6w6FfWgi6Vgzc2Do2bQeTwS3Xy7AjwmO2O8Q7z6TBeiw==\nStreamSift-Availability-1 1798834517\nmellesdr.rqhk191saz25euus.myfritz.net:80\nnovasdr.rigiremote.ch:80\n");
+        var at = DateTimeOffset.FromUnixTimeSeconds(1798834517);
+        check(ReceiverCatalogue.VerifyAvailability(signedStatus, at).Count == 2, "Accept signed receiver status");
+        check(ReceiverCatalogue.VerifyAvailability(signedStatus, at.AddHours(1)).Count == 0, "Ignore stale receiver status");
+        signedStatus[^2] ^= 1;
+        check(ReceiverCatalogue.VerifyAvailability(signedStatus, at).Count == 0, "Ignore altered receiver status");
+        using (var rds = System.Text.Json.JsonDocument.Parse("""{"ps":"WSTB-FM","rt_flag":1,"rt0":"Old","rt1":"The Alternation!","txInfo":{"tx":"WSTB","city":"Streetsboro","dist":25,"azi":66,"erp":"0.68","pol":"M"}}"""))
+        {
+            check(FmdxTuner.RadioTitle(rds.RootElement) == "WSTB-FM — The Alternation!", "Use active RDS RadioText");
+            check(FmdxTuner.Transmitter(rds.RootElement)?.Contains("25 km") == true, "Transmitter details");
+        }
+
         Exception? uiError = null;
         var ui = new Thread(() =>
         {
@@ -541,7 +557,7 @@ internal static class FmdxChecks
         check(tuning.Controls.Options is { NarrowFilter: false, SquelchDbm: -100, Decoder: null, ToneHz: 1200 },
             "Restoring standard bandwidth preserves the applied listening settings.");
         byte[] quiet = new byte[8192];
-        check(await tuning.ReadPcmAsync(quiet, token) == quiet.Length && quiet.AsSpan(4096).IndexOfAnyExcept((byte)0) < 0,
+        check(await tuning.ReadPcmAsync(quiet, token) == quiet.Length && quiet.Skip(4096).All(sample => sample == 0),
             "OpenWebRX keeps the audio clock running while squelch leaves only control messages.");
         byte[] resumed = new byte[8192];
         long lastBlock = Environment.TickCount64;
@@ -551,8 +567,8 @@ internal static class FmdxChecks
             long now = Environment.TickCount64;
             check(size == resumed.Length && now - lastBlock < 12000, "Squelch never starves the player watchdog.");
             lastBlock = now;
-        } while (longPause && resumed.AsSpan().IndexOfAnyExcept((byte)0) < 0);
-        check(resumed.AsSpan().IndexOfAnyExcept((byte)0) >= 0, "Audio resumes when the squelch opens.");
+        } while (longPause && resumed.All(sample => sample == 0));
+        check(resumed.Any(sample => sample != 0), "Audio resumes when the squelch opens.");
         TuningMemory.Save(100.1m, KiwiMode.USB);
         var reconnection = ServeAsync(reopen: true);
         using var again = await OpenWebRxAudio.OpenAsync(receiver!, token);

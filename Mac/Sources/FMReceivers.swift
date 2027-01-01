@@ -25,6 +25,7 @@ struct FMReceiver: Codable, Equatable, Sendable {
     var openWebRx: Bool? = nil
     var network: String? = nil
     var notes: String? = nil
+    var offline: Bool? = nil
     var advertisedBands: String? = nil
     var coverage: String {
         if let advertisedBands { return advertisedBands }
@@ -268,6 +269,7 @@ struct FMReceiverPickerState {
     var selection: URL?
     var provider: String?
     var band = 0
+    var showOffline = false
     var hideShared = false
 }
 
@@ -284,6 +286,7 @@ struct FMReceiverPickerState {
     private let random = NSButton()
     private let country = NSPopUpButton(frame: .zero, pullsDown: false)
     private let band = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let showOffline = NSButton(checkboxWithTitle: "Show offline receivers", target: nil, action: nil)
     private let hideShared = NSButton(checkboxWithTitle: "Hide shared tuners", target: nil, action: nil)
     private let provider = NSPopUpButton(frame: .zero, pullsDown: false)
     private let access = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -372,11 +375,14 @@ struct FMReceiverPickerState {
         }
         let scroller = scroll(list)
         let options = NSStackView(views: [provider, country])
+        showOffline.target = self
+        showOffline.action = #selector(reload)
+        showOffline.setAccessibilityHelp("Include receivers that have stopped reporting to the directory.")
         hideShared.target = self
         hideShared.action = #selector(reload)
         hideShared.setAccessibilityHelp("Hide FM-DX and OpenWebRX. Tuning or profile changes can affect other listeners.")
         band.setAccessibilityHelp("Filter by advertised coverage. A different profile may be active.")
-        let bandOptions = NSStackView(views: [band, hideShared])
+        let bandOptions = NSStackView(views: [band, hideShared, showOffline])
         let tuningOptions = NSStackView(views: [access, sort])
         let buttons = NSStackView(views: [play, random, check, favourite])
         receiverNotes.isSelectable = true
@@ -407,7 +413,7 @@ struct FMReceiverPickerState {
             var order: [NSView] = [self.filter, self.list]
             if self.play.isEnabled { order.append(self.play) }
             if self.random.isEnabled { order.append(self.random) }
-            return order + [self.provider, self.country, self.band, self.hideShared, self.access, self.sort] +
+            return order + [self.provider, self.country, self.band, self.hideShared, self.showOffline, self.access, self.sort] +
                 [self.check, self.favourite, self.website, self.panel.nowPlaying].filter { $0.isEnabled && !$0.isHidden } + [self.cancel]
         }
         panel.enter = { [weak self] shifted in
@@ -440,7 +446,7 @@ struct FMReceiverPickerState {
                                      access: access.indexOfSelectedItem, sort: sort.indexOfSelectedItem,
                                      selection: selected?.address,
                                      provider: provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil,
-                                     band: band.indexOfSelectedItem, hideShared: hideShared.state == .on)
+                                     band: band.indexOfSelectedItem, showOffline: showOffline.state == .on, hideShared: hideShared.state == .on)
     }
 
     func present(on parent: NSWindow, restoring: FMReceiverPickerState, pending: @escaping () -> URL?,
@@ -450,6 +456,7 @@ struct FMReceiverPickerState {
         access.selectItem(at: restoring.access)
         sort.selectItem(at: restoring.sort)
         band.selectItem(at: restoring.band)
+        showOffline.state = restoring.showOffline ? .on : .off
         hideShared.state = restoring.hideShared ? .on : .off
         panel.initialFirstResponder = filter
         parent.beginSheet(panel) { [self] _ in
@@ -521,6 +528,7 @@ struct FMReceiverPickerState {
         let type = provider.indexOfSelectedItem > 0 ? provider.titleOfSelectedItem : nil
         let requested = band.indexOfSelectedItem > 0 ? band.titleOfSelectedItem : nil
         return catalogue.filter { (code == nil || $0.country == code) &&
+            (showOffline.state == .on || $0.offline != true) &&
             (hideShared.state != .on || $0.kiwi != nil) &&
             (requested == nil || $0.coverage.contains(requested ?? "")) &&
             (type == nil || $0.provider == type) && $0.matches(filter.stringValue) }

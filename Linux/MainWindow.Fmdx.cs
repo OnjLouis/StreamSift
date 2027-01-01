@@ -198,8 +198,11 @@ internal sealed partial class MainWindow
         }
         void Update()
         {
-            notes.Visible = Selected()?.Notes != null;
-            notes.SetLabel(Selected()?.Notes is { } text ? "Receiver notes: " + text : "");
+            var selection = Selected();
+            var report = selection == null ? null : FmdxTuner.RecentReport(selection.Address);
+            notes.Visible = selection?.Notes != null || report != null;
+            notes.SetLabel((report != null ? $"Transmitter: {report}. " : "") +
+                (selection?.Notes is { } text ? "Receiver notes: " + text : ""));
             play.Sensitive = Selected() != null;
             play.Label = Selected() is { } item && CanTuneFM(item) ? "_Tune" : "_Play";
             play.SetTooltipText(play.Label == "_Tune" ? "Enter. Tune the playing receiver." : "Enter. Play the selected receiver.");
@@ -351,6 +354,10 @@ internal sealed partial class MainWindow
         hideShared.Active = fmView.HideShared;
         hideShared.SetTooltipText("Hide FM-DX and OpenWebRX, where changing tuning or profiles can affect others.");
         dialog.Content.Append(hideShared);
+        var showOffline = Gtk.CheckButton.NewWithMnemonic("Show off_line receivers");
+        showOffline.Active = fmView.ShowOffline;
+        showOffline.SetTooltipText("Include receivers that have stopped reporting to the directory.");
+        dialog.Content.Append(showOffline);
         dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("_Country:", country));
         dialog.Content.Append(country);
         dialog.Content.Append(ModalDialog<FmReceiverView?>.Caption("_Guest tuning:", access));
@@ -366,7 +373,7 @@ internal sealed partial class MainWindow
         FmReceiverView Read() => new(country.Selected == 0 ? null : countries[country.Selected - 1].Code,
             accessValues[access.Selected], (FmReceiverOrder)order.Selected,
             provider.Selected == 0 ? null : providers[provider.Selected - 1],
-            hideShared.Active, bands.Selected == 0 ? null : FmReceiverView.Bands[bands.Selected]);
+            hideShared.Active, bands.Selected == 0 ? null : FmReceiverView.Bands[bands.Selected], showOffline.Active);
         using var lifetime = new CancellationTokenSource();
         bool checking = false;
         Gtk.Button check = null!;

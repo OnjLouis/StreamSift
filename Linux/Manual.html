@@ -15,7 +15,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <body>
 <main>
 <h1>StreamSift for Linux</h1>
-<p id="current-version">Version 1.6.3</p>
+<p id="current-version">Version 1.6.4</p>
 <nav aria-label="Contents">
 <ul>
 <li><a href="#changes">Version history</a></li>
@@ -37,6 +37,9 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 </nav>
 
 <h2 id="changes">Version history</h2>
+<h3>1.6.4</h3>
+<p>FM-DX shows RadioText alongside the station name when available. You can also open station websites that use a SoCast pop-up player, such as Stacks 92.1.</p>
+<p>Show offline receivers includes listings that have stopped reporting to the directory. StreamSift normally hides them after two checks more than a day after their last report. If the status service is unavailable, the normal listings remain available. Your favourites are unaffected.</p>
 <h3>1.6.3</h3>
 <p>Choose Auto in Recording to save FM-DX audio without re-encoding it.</p>
 <h3>1.6.2</h3>
@@ -312,6 +315,7 @@ th, td { text-align: left; padding: .2rem .8rem .2rem 0; vertical-align: top; }
 <h2 id="fm-receivers">Radio receivers</h2>
 <p>OpenWebRX squelch controls which radio signals you hear. StreamSift restores your threshold when you resume or reopen the same receiver on the same band. Changing receivers or bands resets squelch to open. Set it to the lowest value to hear weak signals again.</p>
 <p>Web-888 joins the receiver list. Like KiwiSDR, it uses an individual listening channel. Some operators limit access or the number of listeners.</p>
+<p>Show offline receivers includes listings that have stopped reporting to the directory. StreamSift normally hides them after two checks more than a day after their last report. If the status service is unavailable, the normal listings remain available. Your favourites are unaffected.</p>
 <p>Filter receivers by Airband, PMR446 or GMRS to find advertised coverage. A matching receiver may cover only part of the band or have a different profile active. Reception depends on the antenna and location. Hide shared tuners excludes FM-DX and OpenWebRX, where a change can affect other listeners.</p>
 <p>On OpenWebRX, a profile sets the band you can tune. You can change it in <strong>Listening Options</strong> or directly in the Frequency Directory.</p>
 <p>Personal SDRs share the last successfully chosen frequency and mode on this device. Try tuning a Kiwi to 7.1 MHz LSB, then opening a Web-888. If it supports those settings, it starts there too. Unsupported settings leave the saved choice intact. FM-DX is shared, so connecting never retunes it.</p>

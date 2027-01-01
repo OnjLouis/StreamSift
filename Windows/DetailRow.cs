@@ -46,6 +46,7 @@ internal sealed record DetailRow(DetailKind Kind, string Label, string Value, Ur
         if (station.ScanTitle is string title) rows.Add(new(DetailKind.ScanTitle, "Playing", title));
         if (station.DatePublishedLabel is string published) rows.Add(new(DetailKind.DatePublished, "Date published", published));
         if (station.EpisodeDurationLabel is string duration) rows.Add(new(DetailKind.Duration, "Duration", duration));
+        if (FmdxTuner.RecentReport(station.Url) is { } report) rows.Add(new(DetailKind.Comment, "Transmitter", report));
         if (station.ReceiverNotes is string notes) rows.Add(new(DetailKind.Comment, "Receiver notes", notes));
         if (station.PodcastComment is string comment) rows.Add(new(DetailKind.Comment, "Comment", comment));
         if (station.DateModifiedLabel is string modified) rows.Add(new(DetailKind.DateModified, "Date modified", modified));

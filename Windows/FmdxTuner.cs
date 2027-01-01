@@ -29,9 +29,7 @@ internal static class FmdxTuner
             var state = json.RootElement;
             decimal frequency = ReadFrequency(state);
             if (frequency is < MinimumFm or > MaximumFm) return null;
-            string? station = state.TryGetProperty("ps", out var ps) && ps.ValueKind == JsonValueKind.String
-                ? new string(ps.GetString()!.Where(character => !char.IsControl(character)).Take(64).ToArray()).Trim()
-                : null;
+            string? station = RadioTitle(state);
             decimal? signal = state.TryGetProperty("sig", out var level) &&
                 level.ValueKind is JsonValueKind.Number or JsonValueKind.String &&
                 decimal.TryParse(level.ToString(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
@@ -93,16 +91,53 @@ internal static class FmdxTuner
     internal static async Task<string?> TitleAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)
     {
         using var json = await ReadStateAsync(client, receiver, token).ConfigureAwait(false);
-        var state = json.RootElement;
-        if (state.ValueKind != JsonValueKind.Object) return null;
-        string station = ReadText("ps");
-        string radioText = ReadText("rt");
+        return RadioTitle(json.RootElement);
+    }
+
+    internal static string? RadioTitle(JsonElement state)
+    {
+        string station = Field(state, "ps");
+        string radioText = Field(state, "rt");
+        if (radioText.Length == 0)
+        {
+            string flag = Field(state, "rt_flag").ToLowerInvariant();
+            string first = Field(state, "rt0"), second = Field(state, "rt1");
+            radioText = flag switch
+            {
+                "1" or "true" => second,
+                "0" or "false" => first,
+                _ => first.Length > 0 ? first : second
+            };
+        }
         if (radioText.Length == 0) return station.Length == 0 ? null : station;
         return station.Length == 0 || radioText.StartsWith(station, StringComparison.OrdinalIgnoreCase)
             ? radioText : $"{station} — {radioText}";
+    }
 
-        string ReadText(string key) => state.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String
-            ? field.GetString()!.Trim() : "";
+    private static string Field(JsonElement data, string key)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(key, out var field) ||
+            field.ValueKind is JsonValueKind.Null or JsonValueKind.Array or JsonValueKind.Object) return "";
+        return new string(field.ToString().Take(256).Where(c => !char.IsControl(c)).ToArray()).Trim();
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, (DateTimeOffset Time, string Text)> reports = new();
+
+    internal static string? RecentReport(Uri address) =>
+        reports.TryGetValue(address, out var report) && DateTimeOffset.UtcNow - report.Time < TimeSpan.FromSeconds(30)
+            ? report.Text : null;
+
+    internal static string? Transmitter(JsonElement state)
+    {
+        if (state.ValueKind != JsonValueKind.Object || !state.TryGetProperty("txInfo", out var tx)) return null;
+        var parts = new List<string>();
+        foreach (var (key, unit) in new[] { ("tx", ""), ("city", ""), ("itu", ""), ("dist", " km"),
+            ("azi", "°"), ("erp", " kW"), ("pol", " polarisation") })
+        {
+            var value = Field(tx, key);
+            if (value.Length > 0) parts.Add(value + unit);
+        }
+        return parts.Count > 0 ? string.Join(", ", parts) : null;
     }
 
     private static async Task<JsonDocument> ReadStateAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)
@@ -112,7 +147,14 @@ internal static class FmdxTuner
         using var scoped = receiver.Local ? PublicNetwork.CreateLocalClient(receiver.Address) : null;
         using var response = await (scoped ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         var data = await FmdxCatalogue.ReadDocumentAsync(response, "application/json", token).ConfigureAwait(false);
-        return JsonDocument.Parse(data);
+        var json = JsonDocument.Parse(data);
+        if (Transmitter(json.RootElement) is { } report)
+        {
+            if (reports.Count >= 128) reports.Clear();
+            reports[receiver.Address] = (DateTimeOffset.UtcNow, report);
+        }
+        else reports.TryRemove(receiver.Address, out _);
+        return json;
     }
 
     internal static async Task<bool> VerifyGuestControlsAsync(HttpClient client, FmdxReceiver receiver, CancellationToken token)

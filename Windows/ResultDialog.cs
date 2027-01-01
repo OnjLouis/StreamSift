@@ -279,8 +279,10 @@ internal sealed partial class ResultDialog : AppearanceForm
         {
             var selected = list.SelectedItem as FmdxReceiver;
             string description = selected?.Notes ?? "No notes supplied.";
+            if (selected != null && FmdxTuner.RecentReport(selected.Address) is { } report)
+                description = $"Transmitter: {report}. {description}";
             if (notes.Text != description) notes.Text = description;
-            notes.TabStop = selected?.Notes != null;
+            notes.TabStop = description != "No notes supplied.";
             dialog.primary.Text = selected != null && canTune(selected) ? "Tune receiver" : "Play receiver";
             dialog.primary.Enabled = !tuning && selected != null;
             if (website != null) website.Enabled = selected != null;
@@ -392,6 +394,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         FmdxGuestAccess?[] accessValues = [null, FmdxGuestAccess.Allowed, FmdxGuestAccess.Denied, FmdxGuestAccess.Unknown];
         var provider = Choice("Receiver type", ["All types", .. providers], Array.IndexOf(providers, view.Provider) + 1);
         var bands = Choice("Band", FmReceiverView.Bands, Math.Max(0, Array.IndexOf(FmReceiverView.Bands, view.Band)));
+        var showOffline = new CheckBox { Text = "Show off&line receivers", AutoSize = true, Checked = view.ShowOffline };
         var hideShared = new CheckBox { Text = "&Hide shared tuners", AutoSize = true, Checked = view.HideShared };
         var country = Choice("Country", ["All countries", .. countries.Select(item => item.Name)],
             Array.FindIndex(countries, item => item.Code == view.Country) + 1);
@@ -413,6 +416,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         var dialog = new ResultDialog("Filter and Sort Receivers", "Apply", openManual, 400,
             ("Receiver t&ype:", provider, "Shows all receivers or only the selected receiver platform."),
             ("&Band:", bands, "Filters by advertised coverage. A different profile may be active."),
+            ("", showOffline, "Include receivers that have stopped reporting to the directory."),
             ("", hideShared, "Hide FM-DX and OpenWebRX, where changing the tuning or profile can affect others."),
             ("&Country:", country, "Limits receivers to the selected country."),
             ("&Guest tuning:", access, "Filters by the last tuning access check."),
@@ -423,7 +427,7 @@ internal sealed partial class ResultDialog : AppearanceForm
         FmReceiverView Read() => new(country.SelectedIndex == 0 ? null : countries[country.SelectedIndex - 1].Code,
             accessValues[access.SelectedIndex], (FmReceiverOrder)sort.SelectedIndex,
             provider.SelectedIndex == 0 ? null : providers[provider.SelectedIndex - 1],
-            hideShared.Checked, bands.SelectedIndex <= 0 ? null : FmReceiverView.Bands[bands.SelectedIndex]);
+            hideShared.Checked, bands.SelectedIndex <= 0 ? null : FmReceiverView.Bands[bands.SelectedIndex], showOffline.Checked);
         read = Read;
         var lifetime = new CancellationTokenSource();
         dialog.FormClosed += (_, _) => lifetime.Cancel();

@@ -13,7 +13,7 @@ internal sealed record FmPickerState(string Query, FmReceiverView View, Uri? Sel
     }
 }
 
-internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order, string? Provider = null, bool HideShared = false, string? Band = null)
+internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess? Access, FmReceiverOrder Order, string? Provider = null, bool HideShared = false, string? Band = null, bool ShowOffline = false)
 {
     internal static readonly string[] Bands = ["All bands", "Airband", "PMR446", "GMRS"];
     private static readonly StringComparer NameComparer = StringComparer.CurrentCultureIgnoreCase;
@@ -24,7 +24,8 @@ internal readonly record struct FmReceiverView(string? Country, FmdxGuestAccess?
         string? provider = Provider;
         bool hideShared = HideShared;
         string? band = Band;
-        return catalogue.Where(row => (country == null || row.Country == country) &&
+        bool includeOffline = ShowOffline;
+        return catalogue.Where(row => (includeOffline || !row.Offline) && (country == null || row.Country == country) &&
             (provider == null || row.Provider == provider) && (!hideShared || !row.SharedTuner) &&
             (band == null || row.Coverage.Contains(band, StringComparison.Ordinal)) && row.Matches(query));
     }
