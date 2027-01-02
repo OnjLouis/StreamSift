@@ -210,6 +210,9 @@ private actor ScheduleUpdates {
     private func download(_ suffix: String, maximum: Int) async throws -> Data {
         let url = URL(string: "https://onj.me/streamsift/frequencies." + suffix)!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            request.setValue("StreamSift/\(version) (macOS)", forHTTPHeaderField: "User-Agent")
+        }
         request.httpShouldHandleCookies = false
         let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == url,

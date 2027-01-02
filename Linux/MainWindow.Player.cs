@@ -246,7 +246,7 @@ internal sealed partial class MainWindow
                     Gdk.Constants.KEY_Page_Up => Playhead + 60,
                     Gdk.Constants.KEY_Page_Down => Playhead - 60,
                     Gdk.Constants.KEY_Home => 0,
-                    Gdk.Constants.KEY_End => playback.Duration,
+                    Gdk.Constants.KEY_End => SeekRange - 1,
                     _ => null
                 };
                 if (target != null) { Seek(target.Value); return true; }
@@ -263,11 +263,11 @@ internal sealed partial class MainWindow
             volume.SetValue(preferences.ReceiverVolume);
             time.Visible = CanSeek;
             time.SetLabel("Playback position " + PlayheadText);
-            position.Visible = CanSeek && playback.Duration != null;
+            position.Visible = CanSeek;
             position.Sensitive = InternalPlayer?.Recording != true;
-            if (playback.Duration is int duration)
+            if (CanSeek)
             {
-                position.SetRange(0, Math.Max(1, duration - 1));
+                position.SetRange(0, Math.Max(1, SeekRange - 1));
                 position.SetValue(Playhead);
             }
             updating = false;

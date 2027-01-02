@@ -12,6 +12,7 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        DirectoryClient.Identify("Linux", Version);
         if (args is ["--self-test"]) return SelfTest.Run();
         if (args is ["--version"]) { Console.WriteLine($"{Name} {Version}"); return 0; }
         if (args.FirstOrDefault() == "--apply-update") return AppUpdate.Apply(args);

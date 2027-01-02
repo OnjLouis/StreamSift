@@ -126,7 +126,111 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
     private int blocks;
     private readonly AudioSpectrum spectrum = new();
     internal byte[] Spectrum() => IsPlaying ? spectrum.Read(rate) : [];
-    internal int Position => Volatile.Read(ref blocks) / 50;
+    private const int BlocksPerSecond = 50;
+    private volatile TrackBuffer? track;
+    internal int Position => track?.Position ?? Volatile.Read(ref blocks) / BlocksPerSecond;
+    internal int BufferedSeconds => track?.BufferedSeconds ?? 0;
+    internal int? Duration => track?.Duration ?? (source as MediaInput)?.Duration;
+    internal bool TrySeek(int seconds) => IsPlaying && !Recording && track?.Seek(seconds) == true;
+
+    // Only finite media has a producer. The sink, meter and recorder still consume in real time.
+    private sealed class TrackBuffer(int size, int start, Action<byte[]> decode, CancellationTokenSource read) : IDisposable
+    {
+        private const int AheadSeconds = 120;
+        // Includes read-ahead, at most 88 MiB for 48 kHz stereo.
+        private const int HistorySeconds = 480;
+        private readonly byte[][] pages = new byte[HistorySeconds][];
+        private readonly object sync = new();
+        private int written, cursor = start * BlocksPerSecond;
+        private Exception? end;
+        private Task? producer;
+        internal int Position => Volatile.Read(ref cursor) / BlocksPerSecond;
+        internal int BufferedSeconds => Volatile.Read(ref written) / BlocksPerSecond;
+        internal int? Duration
+        {
+            get
+            {
+                lock (sync) return end is EndOfStreamException && written > 0
+                    ? Math.Max(1, (written + BlocksPerSecond / 2) / BlocksPerSecond) : null;
+            }
+        }
+
+        internal void Start() => producer = Task.Factory.StartNew(Produce, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        private void Produce()
+        {
+            var data = new byte[size];
+            try
+            {
+                while (true)
+                {
+                    read.Token.ThrowIfCancellationRequested();
+                    decode(data);
+                    read.CancelAfter(Timeout.Infinite);
+                    lock (sync)
+                    {
+                        // A rewind during decoding may have moved the playhead backwards.
+                        while (written - cursor >= AheadSeconds * BlocksPerSecond)
+                        {
+                            read.Token.ThrowIfCancellationRequested();
+                            Monitor.Wait(sync, 200);
+                        }
+                        int page = written / BlocksPerSecond % HistorySeconds;
+                        pages[page] ??= new byte[size * BlocksPerSecond];
+                        data.CopyTo(pages[page], written % BlocksPerSecond * size);
+                        written++;
+                        Monitor.PulseAll(sync);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (sync)
+                {
+                    end = ex;
+                    Monitor.PulseAll(sync);
+                }
+            }
+        }
+
+        internal bool Seek(int seconds)
+        {
+            lock (sync)
+            {
+                int target = Math.Clamp(seconds, 0, (Duration ?? 604800) - 1) * BlocksPerSecond;
+                if (target < written - HistorySeconds * BlocksPerSecond) return false;
+                if (end != null && target >= written) return false;
+                cursor = target;
+                Monitor.PulseAll(sync);
+                return true;
+            }
+        }
+
+        internal void Take(byte[] data)
+        {
+            lock (sync)
+            {
+                while (cursor >= written)
+                {
+                    if (end != null) throw end;
+                    read.Token.ThrowIfCancellationRequested();
+                    Monitor.Wait(sync, 200);
+                }
+                pages[cursor / BlocksPerSecond % HistorySeconds].AsSpan(cursor % BlocksPerSecond * size, size).CopyTo(data);
+                cursor++;
+                Monitor.PulseAll(sync);
+            }
+        }
+
+        public void Dispose()
+        {
+            read.Cancel();
+            lock (sync) Monitor.PulseAll(sync);
+            producer?.GetAwaiter().GetResult();
+            Array.Clear(pages, 0, pages.Length);
+        }
+    }
     internal string SourceName { get; init; } = "";
     internal Uri? FmAddress { get; init; }
     private decimal RecordingFrequency => source is ISessionReceiverTuning session ? session.Frequency :
@@ -203,13 +307,17 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
                 read.Token.ThrowIfCancellationRequested();
             }
 
-            if (source is MediaInput { Finite: true })
+            using var buffer = source is MediaInput { Finite: true }
+                ? new TrackBuffer(size, StartPosition, Fill, read) : null;
+            track = buffer;
+            buffer?.Start();
+            void Next(byte[] data)
             {
-                for (int i = 0; i < StartPosition * 50; i++) Fill(a);
-                blocks = StartPosition * 50;
+                if (buffer == null) Fill(data);
+                else buffer.Take(data);
             }
-            Fill(a);
-            Fill(b);
+            Next(a);
+            Next(b);
             string requested = settings.Device;
             var scaled = new byte[size];
             IReceiverSink OpenDevice(string id) => (open ?? ReceiverOutput.Open)(rate, channels, id);
@@ -278,7 +386,7 @@ internal sealed class DirectReceiver(ReceiverAudioStream source, Action changed,
             ready.TrySetResult(true);
             while (true)
             {
-                Fill(a);
+                Next(a);
                 PlayBlock(a);
             }
         }

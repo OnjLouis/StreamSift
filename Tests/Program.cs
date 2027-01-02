@@ -201,6 +201,13 @@ Require(LocalMedia.TryInput("http://100.64.17.5:8073/", out var localReceiver) &
     !LocalMedia.TryInput("http://user:password@192.168.1.1/radio", out _),
     "An explicit local URL uses the scoped path while public discovery still refuses private or metadata targets.");
 
+DirectoryClient.Identify("Windows", "1.6.5.42");
+if (DirectoryClient.UserAgent != "StreamSift/1.6.5 (Windows)") throw new Exception("Directory release format");
+DirectoryClient.Identify("private-name", "1.6.5");
+if (DirectoryClient.UserAgent != "StreamSift") throw new Exception("Unknown platform leaked");
+DirectoryClient.Identify("Android", "invalid");
+if (DirectoryClient.UserAgent != "StreamSift") throw new Exception("Invalid release leaked");
+
 void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);

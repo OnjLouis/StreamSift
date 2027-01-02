@@ -27,8 +27,10 @@ internal sealed partial class MainWindow
     private int? seeking;
     private int Playhead => seeking ?? (InternalPlayer is { IsPlaying: true } player ? player.Position : playback.Position);
     private bool CanSeek => preferences.InternalAudio && playback.Current?.IsTrack == true;
+    private int SeekRange => playback.Duration ?? Math.Max(Playhead + 1, InternalPlayer?.BufferedSeconds ?? 0);
     private string PlayheadText => TimeSpan.FromSeconds(Playhead).ToString("c") +
-        (playback.Duration is int seconds ? " / " + TimeSpan.FromSeconds(seconds).ToString("c") : "");
+        (playback.Duration is int seconds ? " / " + TimeSpan.FromSeconds(seconds).ToString("c") :
+            InternalPlayer is { BufferedSeconds: > 0 } player ? " / buffered to " + TimeSpan.FromSeconds(player.BufferedSeconds).ToString("c") : "");
 
     private void Seek(int seconds)
     {
@@ -36,6 +38,14 @@ internal sealed partial class MainWindow
         if (InternalPlayer is { IsPlaying: true } player)
         {
             if (player.Recording) { SetStatus("Stop recording before seeking."); return; }
+            if (player.TrySeek(target))
+            {
+                mediaOpening?.Cancel();
+                seeking = null;
+                UpdatePlayerView();
+                SetStatus(PlayheadText);
+                return;
+            }
             _ = StartMediaAsync(item, target, playback.Queue, seek: true);
         }
         else
@@ -146,6 +156,7 @@ internal sealed partial class MainWindow
         paused = false;
         fmTitle = null;
         playback.Start(item, queue ?? visibleResults, player.Position);
+        playback.LearnDuration(player.Duration);
         playback.Remember(player.Position, true);
         _ = MonitorPlayer(player, receiver);
         UpdatePlayerView();
@@ -168,6 +179,7 @@ internal sealed partial class MainWindow
             }
             for (int i = 0; i < 10 && !closing && InternalPlayer == player && player.IsPlaying; i++)
             {
+                playback.LearnDuration(player.Duration);
                 UpdatePlaybackCaption();
                 await Task.Delay(1000);
             }

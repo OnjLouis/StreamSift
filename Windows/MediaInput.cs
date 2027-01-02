@@ -13,6 +13,30 @@ internal class MediaInput : ReceiverAudioStream
     private int left;
     internal string? Title { get; private set; }
     internal bool Finite { get; }
+    private volatile int duration;
+    internal int? Duration => duration > 0 ? duration : null;
+
+    // The decoder reads a pipe, so it cannot infer the duration from the file size.
+    internal static int WaveSeconds(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 12 || !bytes[..4].SequenceEqual("RIFF"u8) || !bytes[8..12].SequenceEqual("WAVE"u8)) return 0;
+        uint rate = 0;
+        for (int offset = 12; offset <= bytes.Length - 8;)
+        {
+            var chunk = bytes[offset..];
+            uint length = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(chunk[4..]);
+            if (chunk[..4].SequenceEqual("data"u8) && rate > 0 && length != uint.MaxValue)
+            {
+                long seconds = (length + (long)rate / 2) / rate;
+                return seconds is > 0 and <= 604800 ? (int)seconds : 0;
+            }
+            if (length > chunk.Length - 8) break;
+            if (chunk[..4].SequenceEqual("fmt "u8) && length >= 16)
+                rate = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(chunk[16..]);
+            offset += 8 + (int)length + (int)(length & 1);
+        }
+        return 0;
+    }
     internal bool Ended { get; private set; }
 
     private MediaInput(HttpClient client, HttpResponseMessage response, Stream body, bool finite)
@@ -138,10 +162,21 @@ internal class MediaInput : ReceiverAudioStream
             using var input = decoder.StandardInput.BaseStream;
             if (hls) { await Segments(input, token).ConfigureAwait(false); return; }
             byte[] buffer = new byte[16384];
+            byte[]? header = Finite ? new byte[65536] : null;
+            int collected = 0;
             while (true)
             {
                 int n = await ReadAudioAsync(buffer, token).ConfigureAwait(false);
                 if (n == 0) return;
+                if (header != null)
+                {
+                    int take = Math.Min(n, header.Length - collected);
+                    Array.Copy(buffer, 0, header, collected, take);
+                    collected += take;
+                    duration = WaveSeconds(header.AsSpan(0, collected));
+                    if (duration > 0 || collected == header.Length || collected >= 4 && !header.AsSpan(0, 4).SequenceEqual("RIFF"u8))
+                        header = null;
+                }
                 await input.WriteAsync(buffer.AsMemory(0, n), token).ConfigureAwait(false);
             }
         }

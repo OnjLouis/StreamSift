@@ -13,6 +13,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if STREAMSIFT_WINDOWS7
+        DirectoryClient.Identify("Windows7", Version);
+#else
+        DirectoryClient.Identify("Windows", Version);
+#endif
         ApplicationConfiguration.Initialize();
         bool checkingControls = args is ["--check-controls"];
         bool updateWorker = args.FirstOrDefault() == "--apply-update";

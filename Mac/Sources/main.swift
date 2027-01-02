@@ -152,6 +152,7 @@ enum DesktopQueue {
     private var playingItem: Station?
     private var playingQueue: [Station] = []
     private var elapsed = 0
+    private var bufferedSeconds = 0
     private var seekTask: Task<Void, Never>?
     private var seeking: Int?
     private var paused = false
@@ -1400,6 +1401,7 @@ enum DesktopQueue {
         recordingPending = false
         recordingStatus = ""
         elapsed = seconds
+        bufferedSeconds = 0
         defaults.set(DesktopQueue.encode(playingQueue), forKey: "LastAudioQueue")
         saveAudio(active: true)
         updatePlayerPanel()
@@ -1420,9 +1422,17 @@ enum DesktopQueue {
             pendingFM = nil
             seeking = target
             seekTask = Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled, fmPlaying, !recording, playingItem?.url == item.url else { return }
-                startMedia(item, seconds: target, queue: playingQueue, seek: true)
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled, fmPlaying, !recording, playingItem?.url == item.url, let session = fmSession else { return }
+                let reply = await session.request("seek \(target)")
+                guard !Task.isCancelled, fmSession === session, fmPlaying, !recording else { return }
+                if reply == "ok" {
+                    elapsed = target
+                    seeking = nil
+                    updatePlayerPanel()
+                } else {
+                    startMedia(item, seconds: target, queue: playingQueue, seek: true)
+                }
             }
         } else {
             elapsed = target
@@ -1539,7 +1549,7 @@ enum DesktopQueue {
         playerPanel?.update(title + (streamTitle.isEmpty ? "" : "\n" + streamTitle) + detail, active, recording,
                             canGoBack: neighbour(-1) != nil, canGoForward: neighbour(1) != nil,
                             preferences, track: preferences.internalAudio && playingItem?.isTrack == true,
-                            elapsed: seeking ?? elapsed, duration: playingItem?.episodeDurationSeconds,
+                            elapsed: seeking ?? elapsed, duration: playingItem?.episodeDurationSeconds, buffered: bufferedSeconds,
                             tunable: fmSession.map { canTuneFM($0.receiver) } ?? false, autoAdvance: autoAdvance, pending: recordingPending)
         var caption = "StreamSift"
         if active, let item = playingItem {
@@ -1904,14 +1914,18 @@ enum DesktopQueue {
                 guard !Task.isCancelled, fmSession === session else { return }
                 fmPlaying = reply == "yes"
                 if fmPlaying && session.builtIn, let state = await session.request("status"), fmSession === session {
-                    let parts = state.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
-                    if parts.count == 4 {
+                    let parts = state.split(separator: "\t", maxSplits: 5, omittingEmptySubsequences: false)
+                    if parts.count == 6 {
                         let before = elapsed
                         elapsed = playingItem?.isTrack == true ? (Int(parts[0]) ?? elapsed) : 0
                         recording = parts[1] == "1"
                         recordingPending = parts[1] == "2"
                         recordingStatus = String(parts[2])
-                        streamTitle = String(parts[3])
+                        if playingItem?.isTrack == true {
+                            if let length = Int(parts[3]), length > 0 { playingItem?.episodeDurationSeconds = length }
+                            bufferedSeconds = Int(parts[4]) ?? 0
+                        }
+                        streamTitle = String(parts[5])
                         if before / 10 != elapsed / 10 { saveAudio(active: true) }
                         updatePlayerPanel()
                     }

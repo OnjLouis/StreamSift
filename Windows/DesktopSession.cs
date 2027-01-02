@@ -117,6 +117,12 @@ internal sealed class DesktopSession
     internal int? Duration => Current is { IsTrack: true, EpisodeDurationSeconds: > 0 and <= 604800 } item
         ? item.EpisodeDurationSeconds : null;
 
+    internal void LearnDuration(int? duration)
+    {
+        if (Current is { IsTrack: true } item && duration is > 0 and <= 604800 && duration != Duration)
+            Current = item with { EpisodeDurationSeconds = duration };
+    }
+
     internal int? SeekTarget(int seconds) => Current?.IsTrack == true
         ? Math.Clamp(seconds, 0, (Duration ?? 604800) - 1) : null;
 

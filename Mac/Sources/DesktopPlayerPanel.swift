@@ -207,7 +207,7 @@ import Carbon.HIToolbox
     }
 
     func update(_ text: String, _ playing: Bool, _ recording: Bool, canGoBack: Bool, canGoForward: Bool, _ settings: Preferences,
-                track: Bool, elapsed: Int, duration: Int?, tunable: Bool = false, autoAdvance: Bool = false, pending: Bool = false) {
+                track: Bool, elapsed: Int, duration: Int?, buffered: Int = 0, tunable: Bool = false, autoAdvance: Bool = false, pending: Bool = false) {
         self.recording = recording
         self.pending = pending
         self.playing = playing
@@ -220,13 +220,14 @@ import Carbon.HIToolbox
         seconds = elapsed
         func time(_ value: Int) -> String { String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60) }
         clock.isHidden = !track
-        clock.stringValue = time(elapsed) + (duration.map { " / " + time($0) } ?? "")
-        position.isHidden = !track || duration == nil
+        let total = duration.map { " / " + time($0) } ?? (buffered > 0 ? " / buffered to " + time(buffered) : "")
+        clock.stringValue = time(elapsed) + total
+        position.isHidden = !track
         position.isEnabled = !recording
-        if let duration {
-            position.maxValue = Double(max(0, duration - 1))
+        if track {
+            position.maxValue = Double(max(0, (duration ?? max(buffered, elapsed + 1)) - 1))
             if Int(position.doubleValue.rounded()) != elapsed { position.integerValue = elapsed }
-            position.setAccessibilityValueDescription(time(elapsed))
+            position.setAccessibilityValueDescription(clock.stringValue)
         }
         if title.string != text { title.string = text }
         if Int(volume.doubleValue.rounded()) != level { volume.integerValue = level }

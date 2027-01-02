@@ -44,8 +44,10 @@ internal static class ReceiverPlayerChecks
     {
         internal readonly SemaphoreSlim Writes = new(0);
         internal byte[] Last = [];
+        internal SemaphoreSlim? Pace;
         public void Write(byte[] data, int count, CancellationToken token)
         {
+            Pace?.Wait(token);
             Last = data[..count];
             Writes.Release();
         }
@@ -107,6 +109,48 @@ internal static class ReceiverPlayerChecks
             while (resumed.IsPlaying) await Task.Delay(10, token);
             check(resumed.Completed && episodeSink.Writes.CurrentCount is >= 95 and <= 102,
                 "A resumed MP3 episode reaches a natural end after the remaining audio");
+
+            // Same PCM layout as the KK Access episode. No duration supplied by the page.
+            using var wav = new MemoryStream();
+            using var writer = new BinaryWriter(wav);
+            const int seconds = 8, bytesPerSecond = 48000;
+            writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+            writer.Write(36 + seconds * bytesPerSecond);
+            writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)1);
+            writer.Write(24000);
+            writer.Write(bytesPerSecond);
+            writer.Write((short)2);
+            writer.Write((short)16);
+            writer.Write(Encoding.ASCII.GetBytes("data"));
+            writer.Write(seconds * bytesPerSecond);
+            for (int n = 0; n < 24000 * seconds; n++) writer.Write((short)((n / 24000 + 1) * 1000));
+            server = Respond("episode.wav", wav.ToArray());
+            var file = episode with { Url = new Uri(url, "episode.wav"), Format = "WAV" };
+            var header = wav.ToArray()[..44];
+            BitConverter.GetBytes(19873920).CopyTo(header, 40);
+            check(MediaInput.WaveSeconds(header) == 414 && MediaInput.WaveSeconds(header.AsSpan(0, 43)) == 0,
+                "24 kHz mono WAV duration works without the payload");
+            var wavInput = await MediaInput.OpenAsync(file, token);
+            var paced = new Sink { Pace = new SemaphoreSlim(2) };
+            using var buffered = new DirectReceiver(wavInput, () => { }, (_, _, _) => paced);
+            await buffered.StartAsync(token);
+            await server;
+            check(buffered.Duration == seconds, "A WAV file without feed metadata supplies its duration");
+            while (buffered.BufferedSeconds < seconds) await Task.Delay(5, token);
+            await paced.Writes.WaitAsync(token);
+            await paced.Writes.WaitAsync(token);
+            foreach (int target in new[] { 6, 1, 5 })
+            {
+                check(buffered.TrySeek(target), "Buffered seeking uses the existing connection");
+                paced.Pace.Release(3);
+                for (int n = 0; n < 3; n++) await paced.Writes.WaitAsync(token);
+                check(buffered.Position == target && Math.Abs(BitConverter.ToInt16(paced.Last, 100) - (target + 1) * 707) < 20,
+                    "Seek delivers the selected second of decoded audio");
+            }
+            check(!listener.Pending(), "Seeking never reopened the test file");
         }
         finally
         {

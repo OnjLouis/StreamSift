@@ -137,6 +137,7 @@ internal sealed class ReceiverCatalogue
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "https://onj.me/streamsift/availability.txt");
+            request.Headers.UserAgent.ParseAdd(DirectoryClient.UserAgent);
             request.Headers.CacheControl = new() { NoCache = true };
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
@@ -177,7 +178,9 @@ internal sealed class ReceiverCatalogue
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
-            using var response = await client.GetAsync("https://onj.me/streamsift/receivers.txt",
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://onj.me/streamsift/receivers.txt");
+            request.Headers.UserAgent.ParseAdd(DirectoryClient.UserAgent);
+            using var response = await client.SendAsync(request,
                 HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             await response.Content.LoadIntoBufferAsync(DirectoryLimit).WaitAsync(deadline.Token).ConfigureAwait(false);

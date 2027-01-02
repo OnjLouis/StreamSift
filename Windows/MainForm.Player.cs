@@ -296,11 +296,13 @@ internal sealed partial class MainForm
             level.Text = $"Volume {volume.Value}%";
             time.Visible = main.CanSeek;
             time.Text = main.PlayheadText;
-            position.Visible = main.CanSeek && main.playback.Duration != null;
+            position.Visible = main.CanSeek;
             position.Enabled = player?.Recording != true;
-            if (main.playback.Duration is int duration)
+            if (main.CanSeek)
             {
-                position.Maximum = duration - 1;
+                position.Maximum = main.SeekRange - 1;
+                string description = ContextGuide.PlaybackPosition(main.preferences.SkipBack, main.preferences.SkipForward);
+                if (position.AccessibleDescription != description) position.AccessibleDescription = description;
                 position.Value = Math.Min(position.Maximum, main.Playhead);
             }
             updating = false;
@@ -347,7 +349,7 @@ internal sealed partial class MainForm
                     Keys.PageUp => main.Playhead + 60,
                     Keys.PageDown => main.Playhead - 60,
                     Keys.Home => 0,
-                    Keys.End => main.playback.Duration,
+                    Keys.End => main.SeekRange - 1,
                     _ => null
                 };
                 if (target != null) { main.Seek(target.Value); return true; }

@@ -3,6 +3,19 @@ using System.Text;
 
 namespace StreamSift;
 
+// Only used for the signed directory files on onj.me.
+public static class DirectoryClient
+{
+    public static string UserAgent { get; private set; } = "StreamSift";
+
+    public static void Identify(string platform, string? release)
+    {
+        UserAgent = platform is ("Windows" or "Windows7" or "macOS" or "Linux" or "Android" or "iOS")
+            && Version.TryParse(release, out var version) && version.Build >= 0
+            ? $"StreamSift/{version.ToString(3)} ({platform})" : "StreamSift";
+    }
+}
+
 internal static class ScheduleUpdates
 {
     internal const long BundledRevision = 2026123001;
@@ -93,7 +106,7 @@ internal static class ScheduleUpdates
             File.WriteAllText(LastCheck, "");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             using var client = PublicNetwork.CreateClient();
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("StreamSift");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(DirectoryClient.UserAgent);
             async Task<byte[]> Download(string suffix, int limit)
             {
                 using var reply = await client.GetAsync(Site + suffix, HttpCompletionOption.ResponseHeadersRead, timeout.Token);

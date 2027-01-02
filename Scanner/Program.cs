@@ -3,6 +3,9 @@ using System.Text.Json.Serialization;
 using System.Runtime.InteropServices;
 using StreamSift;
 
+if (OperatingSystem.IsMacOS())
+    DirectoryClient.Identify("macOS", Environment.GetEnvironmentVariable("STREAMSIFT_RELEASE"));
+
 static string Argument(SearchMethod method) => method switch
 {
     SearchMethod.Browser => "--browser-json",
@@ -98,6 +101,12 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
         }
         while (await Console.In.ReadLineAsync() is { } command)
         {
+            if (relay is DirectReceiver audioPlayer && command.StartsWith("seek ", StringComparison.Ordinal) &&
+                int.TryParse(command[5..], out int seekSeconds))
+            {
+                Console.WriteLine(audioPlayer.TrySeek(seekSeconds) ? "ok" : "unavailable");
+                continue;
+            }
             if (command == "spectrum")
             {
                 Console.WriteLine(relay is DirectReceiver playing ? Convert.ToBase64String(playing.Spectrum()) : "");
@@ -147,7 +156,7 @@ if (args is ["--fm-receivers"] or ["--radio-receivers"] or ["--fm-relay"] or ["-
                     }
                 }
                 string title = monitor.Title ?? rds ?? "";
-                Console.WriteLine($"{monitor.Position}\t{(monitor.Recording ? 1 : monitor.Scheduled ? 2 : 0)}\t{monitor.RecordingStatus}\t{title.ReplaceLineEndings(" ")}");
+                Console.WriteLine($"{monitor.Position}\t{(monitor.Recording ? 1 : monitor.Scheduled ? 2 : 0)}\t{monitor.RecordingStatus}\t{monitor.Duration ?? 0}\t{monitor.BufferedSeconds}\t{title.ReplaceLineEndings(" ")}");
                 continue;
             }
             if (command == "playing")

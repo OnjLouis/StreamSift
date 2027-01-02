@@ -158,6 +158,9 @@ final class FMReceiverSession: @unchecked Sendable {
                 let output = Pipe()
                 process.executableURL = scanner
                 process.arguments = ["--radio-receivers"]
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    process.environment = ProcessInfo.processInfo.environment.merging(["STREAMSIFT_RELEASE": version]) { _, new in new }
+                }
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
                 do {
